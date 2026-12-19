@@ -56,8 +56,9 @@ they cannot negotiate private command features. The macOS backend uses a
 separate experimental framework implementation and has narrower limits.
 Hosted CI and macOS hardware results require their respective runners.
 
-See [performance work](../todo.md) for prepared versus one-shot benchmarks,
-clock and thermal tracking, and regression thresholds.
+See [M1 performance measurements](performance.md#m1-characterization-and-engineering-decisions)
+for prepared versus one-shot benchmarks, clock and thermal tracking, and
+regression threshold guidance.
 
 ## Reference checks
 

@@ -38,8 +38,10 @@ the map's fixed descriptor offsets do not apply to all four tasks.
 
 ## Host tiling
 
-`freeane_prepare` divides positive N and K into output stripes of up to
-16,384 columns and reduction chunks of up to 4,096 terms. For each tile
+`freeane_prepare` divides positive N and K into reduction chunks of up to
+4,096 terms and output stripes of up to 16,384 columns, capped (in multiples
+of 32) so each tile's padded FP16 weight buffer stays at or below 64 MiB
+(e.g., 8,192 columns at K=4,096 to avoid the measured 2× cliff above 64 MiB). For each tile
 it rounds the pitches up to multiples of 32 (starting at 32),
 transposes the corresponding FP16 weight rectangle into `[K,N]` with
 zero padding and calculates a scaling bound. The source stride remains

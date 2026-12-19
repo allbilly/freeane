@@ -124,3 +124,141 @@ uv run --no-project --with matplotlib==3.11.2 python scripts/plot_roofline.py \
 
 To redraw only the published chart, pass `docs/results/roofline.csv` as input.
 Matplotlib is needed only to plot. The sweep uses the hardware plugins directly.
+
+## M1 characterization and engineering decisions
+
+The measurements below characterize the base M1 (T8103, Asahi Linux `7.1.13+`,
+`schedutil` governor at 2,064 MHz E-cores / 2,988 MHz P-cores, pinned to
+CPUs 4–7).
+
+### Single-tile ANE vs tiled ANE, trial alternation and variance
+
+[scripts/ci_hardware.py](../scripts/ci_hardware.py) now alternates CPU and
+FreeANE trials across rounds (`-r 1` per round), records `cpufreq` governors
+and frequencies alongside `hwmon` thermal sensors and `loadavg`, and reports
+per-runner coefficient of variation (CV%).
+
+To isolate the 3-tile vocabulary projection (`49152×576`), we ran a 3-way
+alternated SmolLM2 benchmark on the same dynamic build (`taskset -c 4-7`,
+`-fa 1`) comparing CPU (`-dev none -ngl 0`), single-tile FreeANE
+(`-dev FreeANE -ngl 99 -ot output.weight=CPU`), and tiled FreeANE
+(`-dev FreeANE -ngl 99`). During that run the shared host experienced heavy
+background contention (1-minute load `11.97–16.03`, NAND `62.0–64.4 C`),
+demonstrating runner variance directly:
+
+| Backend | `pp512` median (CV) | `pp512` / CPU | `tg128` median (CV) | `tg128` / CPU |
+| --- | ---: | ---: | ---: | ---: |
+| CPU | 34.904 tok/s (25.6%) | 1.00× | 1.225 tok/s (4.3%) | 1.00× |
+| FreeANE single-tile (`output.weight=CPU`) | 148.169 tok/s (26.5%) | 4.24× | 1.288 tok/s (27.4%) | 1.05× |
+| FreeANE tiled (with vocabulary) | 156.482 tok/s (21.8%) | 4.48× | 1.122 tok/s (18.4%) | 0.92× |
+
+On `pp512`, single-tile and tiled FreeANE perform comparably because prefill
+evaluates the vocabulary projection only for the final token. On `tg128`,
+keeping `output.weight` on CPU avoids three `16384×576` ANE submissions per
+token, matching the `M=1` roofline (`1.32 ms` CPU vs `4.39 ms` ANE).
+
+**Variance and regression threshold policy:** Under quiet host conditions
+(`load 2.1–2.9`, [smollm2.json](results/smollm2.json)), FreeANE CV was **0.8%**
+on `pp512` and **1.7%** on `tg128`. Under shared-host contention (`load 11–16`),
+absolute throughput dropped 10×–75× and CV rose to 18%–57%. Do not enforce an
+absolute tok/s regression threshold on a shared runner; gate only on alternated
+ANE/CPU ratios collected at low host load (`1-min load < 3`) with a ≥15% margin.
+
+### One-shot vs prepared latency
+
+Five trials per shape on base M1 (shared host, 1-minute load `11.1`, comparing
+`freeane_prepare`, prepared `freeane_run`, and one-shot `freeane_matmul`):
+
+| Shape | M | `freeane_prepare` (µs) | Prepared `freeane_run` (µs) | One-shot `freeane_matmul` (µs) | One-shot / Prepared |
+| --- | --: | ---: | ---: | ---: | ---: |
+| Q/O (`576×576`) | 1 | 635.2 | 78.3 | 960.9 | 12.27× |
+| K/V (`192×576`) | 1 | 234.4 | 54.9 | 356.7 | 6.49× |
+| FFN up/gate (`1536×576`) | 1 | 3,254.2 | 128.5 | 3,847.0 | 29.94× |
+| FFN down (`576×1536`) | 1 | 5,087.9 | 113.7 | 5,638.4 | 49.60× |
+| Vocabulary (`49152×576`) | 1 | 115,002.9 | 2,888.8 | 125,047.0 | 43.29× |
+| Vocabulary (`49152×576`) | 512 | 115,002.9 | 397,824.4 | 523,838.5 | 1.32× |
+
+At `M=1`, BO allocation and weight transposition dominate one-shot calls
+(6.5×–49.6× slower than prepared runs). Repeated inference should always reuse
+prepared plans.
+
+### 32-row padding cost and smaller schedules
+
+- **4-task TileDMA row sweep:** Probing `rows = 4, 8, 16, 32, 64` in
+  `h13g::linear` (with `OCGSize` codes `0..3` for `R=16`) showed that only
+  `rows = 32` is bit-exact across all rows (`R=1, E=1` faults). Even on raw
+  `ioctl` latency, `R=4` and `R=8` were within ~7% of `R=32` (`16384×576`:
+  601–611 µs vs 647 µs) because `M=1` is dominated by ~33 µs dispatch overhead
+  and weight reads rather than compute.
+- **1-task KernelDMA (`rows = 1`, 16 engines) vs 4-task TileDMA (`rows = 32`, 4 engines):**
+  Warm median `ioctl` times across SmolLM2 shapes:
+
+| Shape | 1-task KernelDMA (`R=1`) | 4-task TileDMA (`R=32`) |
+| --- | ---: | ---: |
+| `192×576` | 43.00 µs | 50.42 µs |
+| `576×576` | 57.59 µs | 68.80 µs |
+| `1536×576` | 103.84 µs | 100.22 µs |
+| `576×1536` | 102.55 µs | 103.09 µs |
+| `16384×576` | 795.02 µs | 651.84 µs |
+
+Summed over one SmolLM2 decode token (60 Q/O + 60 K/V + 60 up/gate + 30 down +
+3 vocabulary tiles), 1-task KernelDMA totals **17.73 ms** vs **18.21 ms** for
+4-task TileDMA (**2.6% difference**, with 4-task **1.22× faster** on the
+vocabulary tiles) while KernelDMA would require a second 16-engine interleaved
+weight copy (2× RAM). FreeANE retains the unified 4-task `R=32` schedule.
+
+### SRAM capacity, bank conflicts, strides and engine utilization
+
+- **64 MiB weight-buffer cliff:** Cross-checking `K = 2048, 3072, 4096`
+  isolated a sharp **2.0× bandwidth cliff** at **64 MiB** of weights
+  (`2 × N × K > 67,108,864` bytes), independent of L2 estimate:
+
+| `K` | `N` | L2 est. | Weight BO | Median µs | Weight GB/s | GFLOP/s |
+| --: | --: | ------: | --------: | --------: | ----------: | ------: |
+| 2,048 | 16,384 | 1,568 KiB | 64.0 MiB | 2,017.18 | **33.27** | 1,064.6 |
+| 3,072 | 10,240 | 1,428 KiB | 60.0 MiB | 1,877.13 | **33.52** | 1,072.5 |
+| 3,072 | 11,264 | 1,494 KiB | 66.0 MiB | 2,418.76 | **28.61** | 915.6 |
+| 3,072 | 12,288 | 1,560 KiB | 72.0 MiB | 4,509.74 | **16.74** | 535.7 |
+| 4,096 | 8,192 | 1,552 KiB | 64.0 MiB | 1,980.97 | **33.88** | 1,084.1 |
+| 4,096 | 8,704 | 1,585 KiB | 68.0 MiB | 3,235.04 | **22.04** | 705.3 |
+| 4,096 | 9,216 | 1,618 KiB | 72.0 MiB | 4,888.52 | **15.44** | 494.2 |
+
+  `freeane_prepare` now caps tile width `tile_n` (rounded down to 32) so each
+  tile's padded weight buffer stays ≤ 64 MiB (`8,192` wide at `K=4096`,
+  `10,912` at `K=3072`, unchanged `16,384` for `K ≤ 2048`). SmolLM2's largest
+  tile (`16384×576`, `18.0 MiB`) is unaffected.
+- **Bank conflicts:** Sweeping power-of-2 vs +32 non-power-of-2 `N`
+  (`512/544`, `1024/1056`, `2048/2080`, `4096/4128`, `8192/8224` at `K=1024`)
+  showed no measurable bank-conflict penalty in this range (`4096`: 303.0 µs vs
+  `4128`: 302.9 µs; `8192`: 555.3 µs vs `8224`: 553.3 µs).
+- **Engine utilization:** Large tiles (`4096×4096`, `8192×4096`) reach
+  **1,048–1,084 GFLOP/s** at **32.8–33.9 GB/s** weight bandwidth — matching the
+  32 FLOP/byte memory roof (`32 × 33.86 = 1,083.5 GFLOP/s`), ~10% of the
+  11 TFLOPS compute peak and ~82% of ANE DRAM bandwidth.
+- **L2 strides and slices:** Increasing `inL2` from 1024 to 2048 (`93.6` vs
+  `92.9 µs`) or `matL2` from 256 to 512 (`102.8` vs `102.4 µs`) changed latency
+  by <1% while shrinking `inL2` to 128 or raising coefficient slices `E` from 4
+  to 8 faulted. The fixed `inL2=1024`, `matL2=256`, `E=4` schedule is retained;
+  host-side DMA overlap is implemented via double-buffered output BOs and a
+  preemption-resilient `copy_pool`.
+
+### Packed input reuse across N tiles and K-accumulation accuracy
+
+- **N-tile input reuse (`49152×576`, 3 tiles):** With vectorized `scale_row`,
+  redundant input packing for tiles 1–2 costs **1.32 µs at M=1** (0.045% of
+  runtime), **37.87 µs at M=32** (0.225%), and **610.15 µs at M=512** (<0.8% of
+  the 80.8 ms low-load roofline time). Switching to batch-outer order to share
+  `d->input.data` would thrash 56 MiB of weights out of SLC and force a shared
+  conservative scale across N tiles. Tile-outer per-tile scaling is retained.
+- **K-accumulation (`M=32, N=576`, 16× scale drop after K=4096):**
+
+| K (chunks) | Host FP32 relative L2 | Simulated on-device FP16 relative L2 |
+| --- | ---: | ---: |
+| 4,096 (1) | 0.000277 | 0.000277 |
+| 8,192 (2) | 0.000273 | 0.000343 |
+| 16,384 (4) | 0.000277 | 0.000454 |
+
+Host FP32 K-accumulation preserves flat accuracy across chunks while adding
+only ~36 KiB/chunk of output readout (overlapped behind ~600 µs `ioctl`).
+On-device FP16 accumulation degrades accuracy under varying chunk magnitudes
+and is not adopted.

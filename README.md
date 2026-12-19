@@ -12,7 +12,7 @@ The C API may change.
 - [ ] Linux hardware support is limited to the base M1 (T8103). See the
   [proposal for other ANE generations](docs/omarchy-ane.md).
 - [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
-  See the [performance work list](todo.md).
+  See the [M1 characterization and schedule measurements](docs/performance.md#m1-characterization-and-engineering-decisions).
 - [ ] The macOS backend is experimental. Apple SDK and hardware validation
   are pending. Private APIs can change and are unsuitable for the Mac App Store.
 
@@ -113,9 +113,10 @@ value. Input and output must be disjoint.
 
 - M is positive. The llama.cpp adapter accepts M up to 512.
 - Linux accepts positive N and K. Each ANE submission handles up to 32 rows,
-  16,384 output columns and 4,096 reduction terms. FreeANE pads edge tiles
-  and adds rescaled K partials on the host. All prepared tiles must
-  fit in memory. `freeane_supported` checks geometry, not allocation success.
+  16,384 output columns and 4,096 reduction terms (capped so each tile's
+  weight buffer stays ≤ 64 MiB, e.g., 8,192 columns at K=4,096). FreeANE
+  pads edge tiles and adds rescaled K partials on the host. All prepared tiles
+  must fit in memory. `freeane_supported` checks geometry, not allocation success.
 - On macOS, N and K must be multiples of 32 from 192 to 4096, with
   N × K at most 8,388,608. Check
   `freeane_supported(n, k)` before preparing a matrix.
