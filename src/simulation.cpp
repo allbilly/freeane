@@ -25,11 +25,14 @@ static uint16_t encode(int64_t sum) {
     uint64_t a = std::abs(sum);
     if (a < 4) return sign | (a << 8);
     int msb = 63 - __builtin_clzll(a);
-    if (msb >= 31) return sign | 0x7c00;
+    // A finite signed minimum and a finite value rounded up to 32768
+    // survive readout. Only the accumulator's overflow states yield Inf.
+    const int64_t limit = 1ll << 31;
+    if (sum < -limit || sum >= limit) return sign | 0x7c00;
     unsigned sig = msb <= 10 ? a << (10-msb) :
                    (a + (1ull << (msb-11))) >> (msb-10);
     unsigned bits = ((msb-2) << 10) + sig;
-    return sign | (bits >= 0x7800 ? 0x7c00 : bits);
+    return sign | bits;
 }
 #endif
 

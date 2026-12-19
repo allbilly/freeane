@@ -10,9 +10,9 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
-#include <unistd.h>
+#ifndef FREEANE_SIM
+#include "ane_linux.h"
+#endif
 
 namespace {
 constexpr int batch = 32, max_k = 4096, max_n = 16384, td_size = 504;
@@ -28,41 +28,10 @@ struct buffer {
 struct connection { int fd = 0; };
 #else
 using half_t = __fp16;
-// Asahi ane_accel UAPI (Eileen Yoon; GPL-2.0-only OR MIT).
-struct bo_init { uint32_t handle, pad; uint64_t size, offset; };
-struct bo_free { uint32_t handle, pad; };
-struct submit {
-    uint64_t tsk_size;
-    uint32_t td_count, td_size, handles[32], btsp_handle, pad;
-};
-static_assert(sizeof(bo_init) == 24 && sizeof(submit) == 152 && cmd_size == 2304, "ANE ABI");
-
-struct buffer {
-    int fd = -1;
-    bo_init bo {};
-    void * data = MAP_FAILED;
-    bool allocate(int device, size_t bytes) {
-        fd = device;
-        const size_t page = getpagesize();
-        bo.size = (bytes + page - 1) & ~(page - 1);
-        if (ioctl(fd, _IOWR('d', 0x41, bo_init), static_cast<void *>(&bo)) || !bo.handle) return false;
-        data = mmap(nullptr, bo.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, bo.offset);
-        return data != MAP_FAILED;
-    }
-    ~buffer() {
-        if (data != MAP_FAILED) munmap(data, bo.size);
-        if (bo.handle) {
-            bo_free request {bo.handle, 0};
-            ioctl(fd, _IOWR('d', 0x42, bo_free), static_cast<void *>(&request));
-        }
-    }
-};
-
-struct connection {
-    int fd = -1;
-    ~connection() { if (fd >= 0) close(fd); }
-};
-
+using h13g::buffer;
+using h13g::connection;
+using h13g::submit;
+static_assert(cmd_size == 2304, "ANE program size");
 #endif
 }
 
@@ -79,7 +48,8 @@ struct linear_tile {
     buffer command, weights;
     int col, inner;
     int n, k, pitch_n, pitch_k;
-    float limit;
+    int split;
+    float limit[2];
 };
 
 struct freeane_weight {
@@ -127,25 +97,36 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
     std::memcpy(p->command.data, program.data(), cmd_size);
 
     // Transpose into contiguous DMA writes, padding the final tile.
-    std::unique_ptr<float[]> sums(new (std::nothrow) float[n]());
+    std::unique_ptr<float[]> sums(new (std::nothrow) float[2*n]());
     if (!sums) return false;
     auto packed = static_cast<uint16_t *>(p->weights.data);
     if (K != k || N != n) std::memset(packed, 0, K*N*2);
     for (int j = 0; j < k; ++j) {
+        float * partial = sums.get() + (j < k/2 ? 0 : n);
         for (int i = 0; i < n; ++i) {
             uint16_t bits = w[i*stride+j];
             half_t v;
             std::memcpy(&v, &bits, 2);
-            sums[i] += std::fabs(float(v));
+            partial[i] += std::fabs(float(v));
             packed[j*N+i] = bits;
         }
     }
-    float bound = 1;
+    float bound = 1, left = 0, right = 0;
     for (int i = 0; i < n; ++i) {
-        if (!std::isfinite(sums[i])) return false;
-        bound = std::max(bound, sums[i]);
+        const float total = sums[i] + sums[n+i];
+        if (!std::isfinite(total)) return false;
+        bound = std::max(bound, total);
+        left = std::max(left, sums[i]);
+        right = std::max(right, sums[n+i]);
     }
-    p->limit = 32768.f / bound;
+    // The positive endpoint is already Inf on M1. Leave room for binary16
+    // input rounding (up to 16 at this magnitude), norm and product rounding.
+    constexpr float safe = 32736.f;
+    // Split high-gain reductions when both halves lower the worst prefix
+    // bound for unit activations. A concentrated product needs scaling alone.
+    p->split = bound >= 32768.f && std::max(left, right) < bound ? k/2 : 0;
+    p->limit[0] = safe / (p->split ? std::max(1.f, left) : bound);
+    p->limit[1] = safe / std::max(1.f, right);
     return true;
 }
 
@@ -182,8 +163,12 @@ void freeane_weight_free(freeane_weight * p) {
 template<class Input>
 static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const Input * x, float * y, size_t x_stride, size_t y_stride,
-                    const uint16_t * raw_x, uint16_t * raw_y) {
+                    const uint16_t * raw_x, uint16_t * raw_y, int part = 0) {
     const int K = p->pitch_k, N = p->pitch_n;
+    // Reuse the packed matrix, masking the other K interval with zeros.
+    // The raw hardware probe always submits the original dot product.
+    const int start = part ? p->split : 0;
+    const int end = !part && p->split && !raw_x ? p->split : p->k;
     std::memcpy(d->bootstrap.data, p->command.data, td_size);
     auto header = static_cast<uint32_t *>(d->bootstrap.data);
     header[0] = (header[0] & ~(0xffu<<16)) | (0x40u<<16);
@@ -193,7 +178,8 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
         std::memset(d->x, 0, batch*K*2);
         for (int i = 0; i < rows; ++i) {
             if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
-            else if (!scale_row(x+i*x_stride, p->k, p->limit, d->x+i*K, scale[i])) return 0;
+            else if (!scale_row(x+i*x_stride+start, end-start, p->limit[part],
+                                d->x+i*K+start, scale[i])) return 0;
         }
         std::memcpy(d->input.data, d->x, batch*K*2);
         // Poison output with NaNs so incomplete submissions cannot return stale results.
@@ -228,7 +214,7 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
             for (int j = 0; j < p->n; ++j) {
                 float value = float(d->y[i*N+j]) / scale[i];
                 float &result = y[i*y_stride+j];
-                if (p->inner) value += result;
+                if (p->inner || part) value += result;
                 if (!std::isfinite(value)) return 0;
                 result = value;
             }
@@ -253,7 +239,9 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) {
     // the output; later chunks add their independently rescaled FP32 values.
     for (size_t i = 0; i < p->count; ++i) {
         const auto &tile = p->tiles[i];
-        if (!run_tile(p->device, &tile, m, x+tile.inner, y+tile.col, p->k, p->n, nullptr, nullptr)) return 0;
+        for (int part = 0; part < (tile.split ? 2 : 1); ++part)
+            if (!run_tile(p->device, &tile, m, x+tile.inner, y+tile.col,
+                          p->k, p->n, nullptr, nullptr, part)) return 0;
     }
     return 1;
 }

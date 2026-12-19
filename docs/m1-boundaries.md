@@ -1,0 +1,116 @@
+# Base M1 accumulator and KernelDMA measurements
+
+Tested on T8103 under Asahi Linux `7.1.13+`. These are two separate
+experiments. The accumulator tests exercise the production linear schedule.
+The DMA benchmark uses a separate, single-task matrix-vector schedule.
+
+## Accumulator
+
+We reproduced [Eileen Yoon's M1 result](https://eiln.github.io/posts/ane.html)
+with 256 binary16 ones and a constant weight. Both the C++ oracle and
+Verilator now match the M1 **before** host scaling and splitting.
+
+| Weight | Exact dot | Raw M1 bits | Raw value | FreeANE FP32 result |
+|---:|---:|---:|---:|---:|
+| 127.9375 | 32752 | `77ff` | 32752 | 32752 |
+| 128 | 32768 | `7c00` | +Inf | 32768 |
+| −128 | −32768 | `f800` | −32768 | −32768 |
+| −128.125 | −32800 | `fc00` | −Inf | −32800 |
+
+With 128 weights of +256 followed by 128 of −256 the raw output is +Inf.
+Reversing the order gives zero. The public paths yield zero in both orders.
+Changing the second half to −128 yields raw +Inf and public 16384.
+The observations distinguish product, accumulator and readout:
+
+- A single product of −32768 gives −Inf, while two products of −16384
+  sum to finite −32768. This is consistent with a signed Q16.16 running
+  sum and a separate product overflow check.
+- The finite sum 32752 + 8 rounds to 32768 at FP16 readout. The generic
+  M2 converter and previous oracle clamped that rounded value to infinity.
+  The M1 readout preserves finite exponent 30 and passes through the
+  accumulator's sticky infinity states.
+
+During preparation FreeANE measures the largest absolute row sum of W
+and the corresponding maxima for the two K halves. If the full bound
+reaches 32768 for unit activations and both half bounds are smaller,
+the runtime makes two passes over the same packed weights, zeroing
+the inactive activation interval each time. It reverses each pass's
+power-of-two scaling and adds partials in FP32. For the +128 example
+this gives 16384 + 16384. A concentrated single product cannot benefit
+from splitting. All passes target a conservative magnitude of 32736,
+leaving 32 units for activation conversion and arithmetic rounding.
+Partial results still undergo FP16 rounding.
+
+```sh
+cmake -S . -B build/probes -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/probes -j4
+flock "$HOME/ane.lock" build/probes/test-accumulator
+```
+
+Run `test-accumulator` in the [ORACLE and RTL builds](simulation.md) as well.
+Without `FREEANE_RAW_PROBES`, the test checks only the public API paths.
+
+## KernelDMA
+
+The [M3 prefetch investigation](https://eiln.github.io/posts/ane-dma.html)
+motivated this sweep. The usual FreeANE program streams the weight matrix
+through **TileDMA**. Its four active coefficient channels read activation
+scratch, each `32*K*2/4` bytes, at most 64 KiB. Sweeping the matrix size
+there cannot test the proposed 1 MiB KernelDMA boundary.
+
+[`bench-kernel-dma`](../scripts/kernel_dma.cpp) instead generates a 1×1
+matvec using the H13 single-task register layout documented in
+[`allbilly/ane`'s GEMM example](https://github.com/allbilly/ane/blob/ddead94/examples/gemm.py).
+It checks the 16 enabled coefficient channels, offsets and buffer sizes
+in the generated descriptor. The kernel payload starts at byte 640 in
+the command BO. All channels use configuration `0x81`, 64-byte-aligned
+equal slices of `2*N*K/16` bytes and binary16 weights of 0.5. K stays at
+2048 throughout the sweep. Bit 27, labeled `PrefetchParticipateEn` in the
+provisional H13 register map, is clear in `0x81`. This test does not establish
+whether M3-style speculative prefetch is active. Each input is 1. Every output channel must be
+1024 after each submission; buffers are poisoned before timing. The split
+control partitions N across two separate weight BOs and concatenates the
+output channels. Both alternatives read 16 MiB of weights at the 1 MiB
+point and perform the same number of MACs.
+
+```sh
+cmake --build build/probes --target bench-kernel-dma -j4
+for r in 1 2 3; do
+    flock "$HOME/ane.lock" taskset -c 6 build/probes/bench-kernel-dma > "dma-$r.csv"
+done
+```
+
+Three runs of 101 shuffled rounds after five warm-ups each. Table entries
+are pooled medians. [Per-run percentiles and medians](results/m1-kernel-dma.csv).
+Wall time covers blocking submission through completion, excluding buffer
+preparation, output poisoning and checks. GB/s is total encoded weight
+bytes divided by wall time. Thread CPU time measures caller work during
+that interval; it does not isolate enqueue time or device cycles.
+
+| KiB/engine × submissions | Wall µs | Thread µs | Effective GB/s |
+|---:|---:|---:|---:|
+| 256 | 119.79 | 45.75 | 35.01 |
+| 512 | 214.55 | 73.62 | 39.10 |
+| 960 | 378.97 | 122.12 | 41.50 |
+| 1024 | 404.01 | 129.62 | 41.53 |
+| 1088 | 426.01 | 135.71 | 41.84 |
+| 1984 | 757.43 | 234.18 | 42.92 |
+| 2048 | 782.18 | 241.27 | 42.90 |
+| 2112 | 804.85 | 248.00 | 42.99 |
+| 480 × 2 | 404.13 | 139.62 | 38.92 |
+| 512 × 2 | 429.55 | 147.12 | 39.06 |
+| 544 × 2 | 449.13 | 152.70 | 39.69 |
+
+At 1024 KiB the split was slower in all 303 paired rounds. The median
+extra wall time was 25.63 µs, comparable to the 25.38 and 23.25 µs at
+the neighboring controls. This cost includes an extra dispatch, rereading
+the input and any scheduling differences. A separate small 512×512 control
+took 35.08 µs including its computation. The driver did not expose separate
+enqueue and execution timestamps.
+
+No M3-like discontinuity was observed at either boundary. No DMA workaround
+is enabled. The host thread was pinned to CPU 6, with `schedutil` active.
+The driver exposed neither ANE frequency control nor die temperature.
+The battery hotspot sensor read 41.2 °C at the start of each run; it cannot
+establish a constant die temperature. Randomized order limits drift, but
+this is not a frequency-locked experiment or a conclusion about other DMA modes.

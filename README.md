@@ -167,5 +167,6 @@ definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
 GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
+- [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)
 - [FreeRKNPU comparison](docs/freerknpu-review.md)
 - [Linux driver and generation proposal](docs/omarchy-ane.md)

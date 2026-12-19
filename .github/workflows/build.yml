@@ -26,6 +26,11 @@ jobs:
       - run: bash scripts/ci_build.sh shared
       - if: runner.os == 'Linux'
         run: CXX=clang++ UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
+      - if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build .ci/oracle -j4
+          ctest --test-dir .ci/oracle --output-on-failure
 
   adapter:
     runs-on: ubuntu-24.04
