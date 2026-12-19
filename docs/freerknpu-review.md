@@ -19,7 +19,8 @@ clocks and drivers differ; throughput numbers are specific to each platform.
 | Distribution | Static/shared CMake packages | Static by default, optional shared, versioned CMake package |
 
 FreeANE splits M, N and K into native submissions. K partials are rescaled
-and added in FP32 on the host. See the [encoder and tiling notes](h13g-linear.md).
+and added on the host, normally in FP32 with wider sums for extreme FP32
+inputs. See the [encoder and tiling notes](h13g-linear.md).
 The FP16 activation path reads binary16 bit patterns directly, applies the
 same finite-value checks and power-of-two scaling as FP32 inputs, and uses
 the same prepared plans. The test-only raw probe bypasses scaling.

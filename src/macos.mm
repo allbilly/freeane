@@ -215,7 +215,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     }
     while (m) {
         int rows = std::min(m, batch);
-        float scale[batch];
+        row_scale scale[batch];
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i])) return 0;
         }
@@ -233,7 +233,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         ++p->device->submissions;
         if (!op.result.transfer(op.output.data(), true)) return 0;
         for (int i = 0; i < rows*p->n; ++i) {
-            y[i] = op.output[i] / scale[i/p->n];
+            y[i] = scale[i/p->n].undo(op.output[i]);
             if (!std::isfinite(y[i])) return 0;
         }
         m -= rows;

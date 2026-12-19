@@ -115,7 +115,7 @@ value. Input and output must be disjoint.
 - M is positive. The llama.cpp adapter accepts M up to 512.
 - Linux accepts positive N and K. Each ANE submission handles up to 32 rows,
   16,384 output columns and 4,096 reduction terms. FreeANE pads edge tiles
-  and adds rescaled K partials in FP32 on the host. All prepared tiles must
+  and adds rescaled K partials on the host. All prepared tiles must
   fit in memory. `freeane_supported` checks geometry, not allocation success.
 - On macOS, N and K must be multiples of 32 from 192 to 4096, with
   N × K at most 8,388,608. Check
@@ -147,7 +147,9 @@ use `freeane_matmul_fp16` or `freeane_run_fp16` with the same weight plan.
 Both variants return FP32 output and apply the same scaling. `freeane_run`
 returns 1 on success. Discard the output on failure. Free plans before
 closing the device. FreeANE scales rows by powers of two before FP16
-conversion and reverses that scaling on output. Expect rounding differences.
+conversion and reverses that scaling on output. On Linux it also rescales
+tiny weight channels. FP16 readout and fixed-point products still introduce
+[rounding and underflow](docs/m1-boundaries.md#precision-sweep).
 
 After a Linux submission error, release all plans, close the device and
 open it again. Invalid inputs and allocation failures leave it usable.

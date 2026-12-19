@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -46,6 +47,10 @@ struct freeane_device {
 
 struct linear_tile {
     buffer command, weights;
+#ifdef FREEANE_RAW_PROBES
+    buffer unscaled;
+#endif
+    std::unique_ptr<int[]> weight_shift;
     int col, inner;
     int n, k, pitch_n, pitch_k;
     int split;
@@ -55,7 +60,8 @@ struct linear_tile {
 struct freeane_weight {
     freeane_device * device;
     int n, k;
-    size_t count;
+    size_t count, chunks;
+    bool has_reduction;
     std::unique_ptr<linear_tile[]> tiles;
 };
 
@@ -111,11 +117,39 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
             packed[j*N+i] = bits;
         }
     }
-    float bound = 1, left = 0, right = 0;
+    float bound = 1;
     for (int i = 0; i < n; ++i) {
         const float total = sums[i] + sums[n+i];
         if (!std::isfinite(total)) return false;
         bound = std::max(bound, total);
+    }
+    // A shared activation scale can leave small output channels with fewer
+    // than ten fractional bits on the 2^-16 product grid. Lift such weight
+    // rows by an exact power of two, keeping the original tile bound.
+    const float target = std::min(bound, 16384.f);
+    float left = 0, right = 0;
+    for (int i = 0; i < n; ++i) {
+        const float total = sums[i] + sums[n+i];
+        if (total > 0 && total < target/1024) {
+            if (!p->weight_shift) {
+                p->weight_shift.reset(new (std::nothrow) int[n]());
+                if (!p->weight_shift) return false;
+#ifdef FREEANE_RAW_PROBES
+                if (!p->unscaled.allocate(fd, K*N*2)) return false;
+                std::memcpy(p->unscaled.data, packed, K*N*2);
+#endif
+            }
+            int shift = std::ilogb(target)-std::ilogb(total);
+            if (std::ldexp(total, shift) > target) --shift;
+            p->weight_shift[i] = shift;
+            const float gain = std::ldexp(1.f, shift);
+            sums[i] *= gain;
+            sums[n+i] *= gain;
+            for (int j = 0; j < k; ++j) {
+                half_t v = static_cast<half_t>(activation(packed[j*N+i])*gain);
+                std::memcpy(packed+j*N+i, &v, 2);
+            }
+        }
         left = std::max(left, sums[i]);
         right = std::max(right, sums[n+i]);
     }
@@ -141,6 +175,8 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     p->k = k;
     const size_t columns = 1 + (n-1)/max_n, chunks = 1 + (k-1)/max_k;
     p->count = columns*chunks;
+    p->chunks = chunks;
+    p->has_reduction = chunks > 1;
     p->tiles.reset(new (std::nothrow) linear_tile[p->count]);
     if (!p->tiles) return nullptr;
     for (size_t i = 0; i < p->count; ++i) {
@@ -150,6 +186,7 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
         if (!prepare_tile(&tile, d->driver.fd, std::min(max_n, n-tile.col),
                           std::min(max_k, k-tile.inner), w + size_t(tile.col)*k + tile.inner, k))
             return nullptr;
+        if (tile.split) p->has_reduction = true;
     }
     return p.release();
 }
@@ -163,8 +200,14 @@ void freeane_weight_free(freeane_weight * p) {
 template<class Input>
 static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const Input * x, float * y, size_t x_stride, size_t y_stride,
-                    const uint16_t * raw_x, uint16_t * raw_y, int part = 0) {
+                    const uint16_t * raw_x, uint16_t * raw_y, int part = 0,
+                    double * wide = nullptr) {
     const int K = p->pitch_k, N = p->pitch_n;
+#ifdef FREEANE_RAW_PROBES
+    const auto &weights = raw_x && p->weight_shift ? p->unscaled : p->weights;
+#else
+    const auto &weights = p->weights;
+#endif
     // Reuse the packed matrix, masking the other K interval with zeros.
     // The raw hardware probe always submits the original dot product.
     const int start = part ? p->split : 0;
@@ -174,7 +217,7 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
     header[0] = (header[0] & ~(0xffu<<16)) | (0x40u<<16);
     while (m) {
         int rows = std::min(m, batch);
-        float scale[batch];
+        row_scale scale[batch];
         std::memset(d->x, 0, batch*K*2);
         for (int i = 0; i < rows; ++i) {
             if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
@@ -187,11 +230,11 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #ifdef FREEANE_SIM
         // The RTL writes pairs. For an odd tail the partner is a padded column.
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
-        if (!simulate_linear(p->command.data, d->input.data, p->weights.data,
+        if (!simulate_linear(p->command.data, d->input.data, weights.data,
                              d->output.data, rows, (p->n+1)&~1, K, N)) return 0;
 #else
         submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
-            d->scratch.bo.handle, d->input.bo.handle, p->weights.bo.handle, d->bias.bo.handle,
+            d->scratch.bo.handle, d->input.bo.handle, weights.bo.handle, d->bias.bo.handle,
             d->output.bo.handle}, d->bootstrap.bo.handle, 0};
         if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
             d->retired = true;
@@ -212,7 +255,12 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
         }
         for (int i = 0; i < rows; ++i) {
             for (int j = 0; j < p->n; ++j) {
-                float value = float(d->y[i*N+j]) / scale[i];
+                const int shift = p->weight_shift ? p->weight_shift[j] : 0;
+                if (wide) {
+                    wide[i*p->n+j] += std::ldexp(double(d->y[i*N+j]), -scale[i].shift-shift);
+                    continue;
+                }
+                float value = scale[i].undo(float(d->y[i*N+j]), shift);
                 float &result = y[i*y_stride+j];
                 if (p->inner || part) value += result;
                 if (!std::isfinite(value)) return 0;
@@ -235,6 +283,38 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) {
         size_t(m) > PTRDIFF_MAX/sizeof(float)/size_t(p->n)) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
     if (p->device->retired) return 0;
+    // A finite FP32 result can have unrepresentable intermediate K sums.
+    // 2^80 * INT_MAX * max_binary16 still fits in FP32. Only extreme
+    // activation exponents need a wider scratch stripe for host reduction.
+    if (sizeof(Input) == sizeof(float) && p->has_reduction &&
+        std::any_of(x, x+size_t(m)*p->k, [](Input v) {
+            float a = std::fabs(activation(v));
+            return a >= std::ldexp(1.f, 80) || (a && a < std::ldexp(1.f, -100));
+        })) {
+        std::unique_ptr<double[]> sums(new (std::nothrow) double[std::min(batch,m)*std::min(max_n,p->n)]);
+        if (!sums) return 0;
+        for (int rows; m; m -= rows) {
+            rows = std::min(m, batch);
+            for (size_t base = 0; base < p->count; base += p->chunks) {
+                const auto &stripe = p->tiles[base];
+                std::fill_n(sums.get(), rows*stripe.n, 0.);
+                for (size_t i = base; i < base+p->chunks; ++i) {
+                    const auto &tile = p->tiles[i];
+                    for (int part = 0; part < (tile.split ? 2 : 1); ++part)
+                        if (!run_tile(p->device, &tile, rows, x+tile.inner, y, p->k, p->n,
+                                      nullptr, nullptr, part, sums.get())) return 0;
+                }
+                for (int i = 0; i < rows; ++i) for (int j = 0; j < stripe.n; ++j) {
+                    const double value = sums[i*stripe.n+j];
+                    if (!(std::fabs(value) <= std::numeric_limits<float>::max())) return 0;
+                    y[size_t(i)*p->n+stripe.col+j] = float(value);
+                }
+            }
+            x += size_t(rows)*p->k;
+            y += size_t(rows)*p->n;
+        }
+        return 1;
+    }
     // K chunks for each output stripe are consecutive. The first overwrites
     // the output; later chunks add their independently rescaled FP32 values.
     for (size_t i = 0; i < p->count; ++i) {

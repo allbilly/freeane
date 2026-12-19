@@ -50,6 +50,50 @@ flock "$HOME/ane.lock" build/probes/test-accumulator
 Run `test-accumulator` in the [ORACLE and RTL builds](simulation.md) as well.
 Without `FREEANE_RAW_PROBES`, the test checks only the public API paths.
 
+## Precision sweep
+
+Run `test-precision` in each of the same three builds. The raw test crosses
+all 31 finite FP16 exponent fields, both signs and fraction fields
+0, 1, 511, 512 and 1023. That gives 310 × 310 one-term products, including
+signed zero and subnormals. The independent reference decodes each operand
+to double, applies the exponent gate, rounds to the 2⁻¹⁶ grid and models
+FP16 readout. It does not call the C++ simulation.
+
+| Raw observation | Products |
+| --- | ---: |
+| Exact, including zeros | 24,932 |
+| Nonzero exact product became zero | 10,160 |
+| Finite nonzero rounded result | 46,660 |
+| Overflow to infinity | 14,348 |
+| Mismatches against expected M1 bits | 0 |
+
+The physical M1, ORACLE and RTL agreed. The product gate discards effective
+exponent-field sums below 14 (subnormals use field 1). Surviving products
+round to the fixed-point grid, with ties away from zero. The counts describe
+this deliberately boundary-heavy sample, not an error rate for model weights.
+
+The scaled test crosses the same 310 activations with 40 individual
+power-of-two weights from 2⁻²⁴ through 2¹⁵. All 12,400 expected products
+are exactly representable in FP32. Before the fix, 790 results differed
+per input API. All now match on all three backends. Another 500 cases check
+signed cancellation with a small residual, varying lane offset, operand
+order and magnitude. These tests do not imply exact general dot products.
+
+On Linux the packer lifts small weight rows by an exact power of two when
+their absolute sum is below 1/1024 of the tile target (the maximum absolute
+row sum clamped to [1, 16384]). The resulting sum stays within that target.
+Each output channel reverses its own shift before K reduction. Raw probes
+use the original weight bits. A single scale cannot preserve every term
+when the elements within a row differ greatly in magnitude.
+
+For FP32 activations the runtime retains the scaling exponent even when
+the factor itself would underflow or overflow. When multiple K partials
+are required and any nonzero input magnitude is below 2⁻¹⁰⁰ or at least
+2⁸⁰, it uses a bounded FP64 host scratch stripe to avoid losing tiny
+partials or overflowing before cancellation. The final output must still
+fit FP32. The tests include opposite `2¹²⁷ × 16384` terms within one tile
+and across K=4096, and reject a final sum outside the FP32 range.
+
 ## KernelDMA
 
 The [M3 prefetch investigation](https://eiln.github.io/posts/ane-dma.html)
