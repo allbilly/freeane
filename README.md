@@ -1,83 +1,150 @@
 # FreeANE
 
-C API for prepared FP16 matrix multiplication on Apple silicon. CMake selects
-the platform implementation. Both build `libfreeane.a` without Python, `ane.so`
-or a third-party ANE SDK. Use one device per process and one process at a time.
+FreeANE runs FP16 matrix multiplication on the Apple Neural Engine from C or
+C++. It uses the `ane` kernel driver directly on Asahi Linux and Apple's
+private `AppleNeuralEngine.framework` on macOS. The static library needs no
+Python, `ane.so` or third-party ANE SDK.
 
-## macOS (experimental)
+The C API may change.
 
-Use native arm64 with Apple Command Line Tools and CMake. FreeANE loads the
-private `AppleNeuralEngine.framework` directly, compiles an FP16 MIL matmul
-per shape, and passes activations, weights and results via IOSurfaces. Changing
-layers with the same shape updates the weight surface. Private selectors and
-tensor layouts can change between OS versions. Unsupported layouts or compiler
-failures cause preparation to fail. This path still needs macOS hardware validation.
-Private APIs are unsuitable for Mac App Store distribution.
+## Known issues
 
-## Asahi Linux
+- [ ] Linux hardware support is limited to the base M1 (T8103). See the
+  [proposal for other ANE generations](docs/omarchy-ane.md).
+- [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
+- [ ] The macOS backend is experimental. Apple SDK and hardware validation
+  are pending. Private APIs can change and are unsuitable for the Mac App Store.
 
-The static library talks to the Linux ANE driver directly through buffer and
-submission ioctls.
-It targets base M1 (T8103) and requires the Asahi `ane` kernel module and firmware.
+## Quick start
 
-Check that `/dev/accel/accel0`
-is readable and writable. FreeANE checks for `apple,t8103` in the device tree
-and an `ane` driver binding for `accel0` in sysfs.
-On a machine with the driver installed, `sudo modprobe ane`
-loads it.
-
-## Build and test on either platform
+On Asahi Linux, load the installed driver and check device access. On M1,
+iBoot preloads the firmware. Use one ANE process at a time.
 
 ```sh
-cd ~/freeane
+sudo modprobe ane
+test -r /dev/accel/accel0 && test -w /dev/accel/accel0
+```
+
+Build from the FreeANE root with CMake and a native ARM64 compiler.
+On macOS, use Apple Command Line Tools.
+
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
-cmake --build build
+cmake --build build -j4
 ctest --test-dir build --output-on-failure
 cmake --install build
 ```
 
-## llama.cpp CI
+The `api` test runs without a device. The `hardware` test requires a working
+ANE. To run just the API test, use `ctest --test-dir build -R '^api$'`.
 
-Use the `freeane` branch of `allbilly/llama.cpp`. From the FreeANE root:
+### Matrix multiplication
+
+SmolLM2 projection shapes on the base M1, Asahi Linux. Each row reports the
+median of three trials of eight GGML calls each. Weight preparation is outside
+the timed calls. GFLOP/s counts useful work before padding.
+
+| Shape         |   M |    N |    K | us/call  | GFLOP/s |
+| ------------- | --: | ---: | ---: | -------: | ------: |
+| Attention Q/O | 512 |  576 |  576 |  7943.38 |   42.77 |
+| Attention K/V | 512 |  192 |  576 |  5583.72 |   20.28 |
+| FFN up/gate   | 512 | 1536 |  576 | 12925.07 |   70.09 |
+| FFN down      | 512 |  576 | 1536 |  7102.74 |  127.55 |
+| Attention Q/O |   1 |  576 |  576 |    93.46 |    7.10 |
+| Attention K/V |   1 |  192 |  576 |    77.12 |    2.87 |
+| FFN up/gate   |   1 | 1536 |  576 |   177.30 |    9.98 |
+| FFN down      |   1 |  576 | 1536 |   165.52 |   10.69 |
+
+### llama.cpp inference
+
+With the [FreeANE branch of llama.cpp](https://github.com/allbilly/llama.cpp/tree/freeane)
+at `~/llama.cpp`, run the paired benchmark from the FreeANE root:
 
 ```sh
-bash scripts/ci_build.sh
-CXX=clang++ bash scripts/ci_build.sh sanitize   # Linux ASan + UBSan
-bash scripts/ci_llamacpp.sh ~/llama.cpp --build-only
-bash scripts/ci_llamacpp.sh ~/llama.cpp         # physical ANE required
+# Build both backends, fetch and verify SmolLM2-135M-Instruct F16, then test.
+bash scripts/ci_llamacpp.sh ~/llama.cpp
+
+# Repeat only the FreeANE benchmark on Asahi Linux.
+taskset -c 4-7 .ci/dl/bin/llama-bench \
+  -m "$HOME/.cache/freeane/models/SmolLM2-135M-Instruct-F16.gguf" \
+  -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
 ```
 
-The final command needs Python 3.9+, curl and, on Linux, taskset with CPUs 4-7
-available. It builds both linked and dynamically loaded GGML backends, requires
-successful `MUL_MAT` and real device submissions, and verifies the checksum of
-the pinned SmolLM2-135M-Instruct F16 model. It compares eight-token greedy
-completion text against a CPU-only plugin directory and reports three pp512
-and tg128 trials plus medians for each backend. Timings are informational.
-Logs and raw results go to `.ci/results/`.
+| Test (tokens/s)     | FreeANE                    | CPU-only                   | FreeANE / CPU |
+| ------------------- | -------------------------- | -------------------------- | ------------: |
+| `llama-bench` pp512 | 376.904 (375.751–378.082)  | 244.355 (225.439–270.570)  |     **1.54×** |
+| `llama-bench` tg128 | 51.956 (51.780–52.024)     | 122.340 (118.354–127.307)  |     **0.42×** |
 
-Hosted jobs build on ARM64 Linux and macOS, run the device-independent API
-test, and compile both GGML configurations against one resolved llama.cpp SHA.
-Publish the adapter branch before enabling integration CI. For `allbilly/freeane`,
-configure the `hardware` environment with required reviewers, and restrict
-isolated self-hosted runners to the trusted hardware workflow. Use the labels
-`self-hosted`, `ARM64` and either `freeane-asahi` or `freeane-macos`.
-Default-branch pushes request Asahi hardware after hosted checks pass.
-Manual runs on the default branch can select macOS. Review both commit SHAs
-before approval. Pull requests run only on hosted infrastructure.
+Median (range) of three trials after warm-up, CPUs 4-7, Flash Attention on.
+FreeANE was **1.54× faster at prefill** and CPU was **2.35× faster at decode**.
+The eight-token greedy completion matched CPU with 1,680 ANE submissions.
+Clocks were unpinned on a shared host. [All trials and host conditions](docs/performance.md).
 
-## Library details
+| Hardware          | OS / kernel            | Interface                 | Status                                          |
+| ----------------- | ---------------------- | ------------------------- | ----------------------------------------------- |
+| Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 16/16 `MUL_MAT` cases passed, linked and dynamic |
+| Apple silicon     | macOS                  | `AppleNeuralEngine`       | Experimental; hardware validation pending       |
 
-The Linux driver code adapts [qwen3.c/ane](https://github.com/allbilly/qwen3.c/tree/9735730e5ed88e8d3d7544a5da18ac48e942d395/ane).
-See `LICENSE.qwen3.c` and `src/template-provenance.json` for the original license
-and the origin of the embedded register template.
+### Roofline
 
-See `include/freeane.h` and `tests/matmul.cpp`. Link with `freeane::freeane` after
-`find_package(freeane CONFIG REQUIRED)`. Prepare row-major `[N,K]` weights once,
-then run `[M,K]` float inputs in batches of up to 32 rows internally. Input and
-output buffers must be disjoint. N and K
-must be multiples of 32, N in 192..16384 and K in 192..4096. On Linux dimensions below
-768 are zero-padded internally. On macOS N is limited to 4096 and N*K to 8388608.
-The library scales
-each row by a power of two before FP16 conversion and reverses that scaling on
-output. Expect rounding differences. Free plans before closing the device; never
-destroy a plan or device while in use.
+![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
+
+*Prepared weights, 44 shapes. CPU led all four single-row projections; FreeANE
+led all four at 512 rows. Dashed lines bound the measured sweep, not hardware
+peaks.* [Raw data](docs/results/roofline.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
+
+## Use
+
+The [C API](include/freeane.h) computes `Y = X W^T` synchronously.
+
+| Array | Dimensions | Element type        |
+| ----- | ---------- | ------------------- |
+| X     | M × K      | `float`             |
+| W     | N × K      | `uint16_t` binary16 |
+| Y     | M × N      | `float`             |
+
+Use contiguous row-major arrays. Each `uint16_t` holds the bits of an FP16
+value. Input and output must be disjoint.
+
+- M is positive. The llama.cpp adapter accepts M up to 512.
+- N and K are multiples of 32. On Linux, N is 192–16384 and K is 192–4096.
+  Dimensions below 768 are padded internally.
+- On macOS, N is limited to 4096 and N × K to 8,388,608. Check
+  `freeane_supported(n, k)` before preparing a matrix.
+
+```c
+#include <freeane.h>
+#include <stdio.h>
+
+int main(void) {
+    static const uint16_t w[576 * 576] = {0x3800}; // 0.5, then zeros
+    float x[576] = {1.0f}, y[576];
+    freeane_device *dev = freeane_open();
+    if (!dev) return 1;
+
+    freeane_weight *plan = freeane_prepare(dev, 576, 576, w);
+    int ok = plan && freeane_run(plan, 1, x, y);
+    if (ok) printf("%g\n", y[0]); // 0.5
+    freeane_weight_free(plan);
+    freeane_close(dev);
+    return ok ? 0 : 1;
+}
+```
+
+Prepare `W` once and reuse the plan for subsequent inputs. `freeane_run`
+returns 1 on success. Discard the output on failure. Free plans before
+closing the device. FreeANE scales rows by powers of two before FP16
+conversion and reverses that scaling on output. Expect rounding differences.
+
+For CMake, use `find_package(freeane CONFIG REQUIRED)` and link
+`freeane::freeane`. See [tests/matmul.cpp](tests/matmul.cpp) for plan reuse.
+
+## License and references
+
+The Linux implementation adapts [qwen3.c/ane](https://github.com/allbilly/qwen3.c/tree/9735730e5ed88e8d3d7544a5da18ac48e942d395/ane).
+See the [upstream license](LICENSE.qwen3.c) and [register template provenance](src/template-provenance.json).
+A project-wide license for original FreeANE code is pending.
+
+- [Build and hardware CI](docs/ci.md)
+- [FreeRKNPU comparison](docs/freerknpu-review.md)
+- [Linux driver and generation proposal](docs/omarchy-ane.md)
