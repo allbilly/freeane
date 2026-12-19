@@ -169,5 +169,6 @@ GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
 - [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)
+- [Why KernelDMA splitting stays disabled on base M1, with M1 Max comparison](docs/m1-boundaries.md#independent-base-m1-and-m1-max-results)
 - [FreeRKNPU comparison](docs/freerknpu-review.md)
 - [Linux driver and generation proposal](docs/omarchy-ane.md)

@@ -158,3 +158,26 @@ The driver exposed neither ANE frequency control nor die temperature.
 The battery hotspot sensor read 41.2 °C at the start of each run; it cannot
 establish a constant die temperature. Randomized order limits drift, but
 this is not a frequency-locked experiment or a conclusion about other DMA modes.
+
+### Independent base M1 and M1 Max results
+
+[ANEMLL’s cross-chip profile](https://gist.github.com/Anemll/39f657dc48b402747bdd96458edd415f/08bfe6e16cc41f5b9e8e161bcb7fffbfef8a3ee1)
+also found no slowdown on base M1. With 16 cores and FP16 weights, ANEMLL
+held `Cout=4096` and varied `Cin` from 2016 to 2048. FreeANE held `K=2048`
+and varied `N` from 3840 to 4096 for the comparison below.
+
+| Chip and test | KiB/core | Below boundary | At 1 MiB | Latency ratio (at / below) |
+| --- | ---: | ---: | ---: | ---: |
+| M1, ANEMLL (MacBookPro17,1) | 1008 → 1024 | 520 µs | 493 µs | 0.95× |
+| M1, FreeANE (T8103) | 960 → 1024 | 378.97 µs | 404.01 µs | 1.07× |
+| M1 Max, ANEMLL (MacBookPro18,2) | 1008 → 1024 | 458 µs | 1381 µs | 3.02× |
+
+FreeANE’s latency rose in proportion to the 6.7% increase in weight bytes:
+effective bandwidth held at 41.50–41.53 GB/s. ANEMLL used native macOS
+`eval_us`; FreeANE measured blocking Linux submissions. Compare the change
+within each row, since the timing intervals and control shapes differ.
+
+The M1 Max result rules out generalizing the base M1 observation to the
+whole family. Keep splitting disabled on base M1 and measure the encoded
+transfer size and split cost on each new chip and DMA configuration before
+enabling a workaround. These measurements do not establish why the chips differ.
