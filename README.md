@@ -12,6 +12,7 @@ The C API may change.
 - [ ] Linux hardware support is limited to the base M1 (T8103). See the
   [proposal for other ANE generations](docs/omarchy-ane.md).
 - [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
+  See the [performance work list](todo.md).
 - [ ] The macOS backend is experimental. Apple SDK and hardware validation
   are pending. Private APIs can change and are unsuitable for the Mac App Store.
 
@@ -70,6 +71,9 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
   -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
 ```
 
+The following measurements predate support for tiled N and K. The current
+adapter can also offload the vocabulary projection.
+
 | Test (tokens/s)     | FreeANE                    | CPU-only                   | FreeANE / CPU |
 | ------------------- | -------------------------- | -------------------------- | ------------: |
 | `llama-bench` pp512 | 376.904 (375.751–378.082)  | 244.355 (225.439–270.570)  |     **1.54×** |
@@ -107,9 +111,12 @@ Use contiguous row-major arrays. Each `uint16_t` holds the bits of an FP16
 value. Input and output must be disjoint.
 
 - M is positive. The llama.cpp adapter accepts M up to 512.
-- N and K are multiples of 32. On Linux, N is 192–16384 and K is 192–4096.
-  Dimensions below 768 are padded internally.
-- On macOS, N is limited to 4096 and N × K to 8,388,608. Check
+- Linux accepts positive N and K. Each ANE submission handles up to 32 rows,
+  16,384 output columns and 4,096 reduction terms. FreeANE pads edge tiles
+  and adds rescaled K partials in FP32 on the host. All prepared tiles must
+  fit in memory. `freeane_supported` checks geometry, not allocation success.
+- On macOS, N and K must be multiples of 32 from 192 to 4096, with
+  N × K at most 8,388,608. Check
   `freeane_supported(n, k)` before preparing a matrix.
 
 ```c
@@ -141,9 +148,13 @@ For CMake, use `find_package(freeane CONFIG REQUIRED)` and link
 
 ## License and references
 
-The Linux implementation adapts [qwen3.c/ane](https://github.com/allbilly/qwen3.c/tree/9735730e5ed88e8d3d7544a5da18ac48e942d395/ane).
-See the [upstream license](LICENSE.qwen3.c) and [register template provenance](src/template-provenance.json).
-A project-wide license for original FreeANE code is pending.
+Original FreeANE code is MIT-licensed; see [LICENSE](LICENSE) and the
+[licensing note](license_note.md).
+
+The [M1 register encoder](docs/h13g-linear.md) generates four linked tasks
+from the padded tile dimensions. The Linux ABI
+definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
+GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
 - [FreeRKNPU comparison](docs/freerknpu-review.md)

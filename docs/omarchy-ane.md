@@ -32,8 +32,8 @@ does not add an ABI 1 command interpreter to the M2 driver.
 | M3–M5 / H15–H17        | ABI 3 on supported Aurora nodes       | Family-compatible HWX sections and surfaces                 |
 | M6 / H18               | Experimental resident program path    | Separate resident program format and execution interface    |
 
-The [M1 template](../src/linear_template.h) contains a specific instruction
-stream. Patching dimensions changes a known H13 matmul. It cannot produce
+The [M1 encoder](../src/h13g_linear.cpp) generates a specific H13 matmul
+schedule from the matrix dimensions. It cannot produce
 H14 firmware sections or turn an H15 program into H16 code. Even devices
 sharing ABI 3 need the right HWX subtype. On macOS, Apple's compiler and
 private framework handle that translation; the Linux kernel interface does

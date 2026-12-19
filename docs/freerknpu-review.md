@@ -23,7 +23,7 @@ not a controlled hardware comparison.
 
 | Priority | Gap                     | Smallest useful change                                                                                                        |
 | -------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 1        | Distribution rights     | Choose a license for original FreeANE code. Audit the embedded stream's provenance and notices. `LICENSE.qwen3.c` covers upstream material only. |
+| 1        | Distribution rights     | Original FreeANE code is MIT-licensed (`LICENSE`, `license_note.md`). Preserve the Asahi UAPI notice (`LICENSE.ane-uapi`). |
 | 2        | Reproducible dependency | Publish matching revisions, add a CMake package version file and test a clean install. Pin a tested FreeANE version in llama.cpp. |
 | 3        | Consumer compatibility  | Compile and run independent C and C++ consumers against the installed package. Check C++ runtime linkage from a C-only project.  |
 | 4        | Error handling          | Specify status codes, invalid arguments, device loss, partial-output validity and reopen behavior. Test allocation and ioctl failures without hardware. |

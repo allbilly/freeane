@@ -1,7 +1,7 @@
 # Development simulations
 
 The default `FREEANE_BACKEND=HW` uses the physical device. Two explicit
-development builds reuse the Linux weight packing, command template and row
+development builds reuse the Linux weight packing, register encoder and row
 scaling without opening an accelerator. Neither simulator is installed.
 
 ```sh

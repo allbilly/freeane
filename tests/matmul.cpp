@@ -17,7 +17,7 @@ static bool check(int n, int k) {
     auto d = freeane_open();
     if (!d) return false;
     auto p = freeane_prepare(d, n, k, w.data());
-    bool ok = p && !freeane_supported(n, k+1);
+    bool ok = p != nullptr;
     for (int rows : {m, 1}) {
         x[0] *= -1;
         ok = ok && freeane_run(p, rows, x.data(), y.data());
@@ -31,7 +31,7 @@ static bool check(int n, int k) {
     ok = ok && other && freeane_run(other, 1, x.data(), y.data()) && y[0] == -0.5f*x[0];
     ok = ok && freeane_run(p, 1, x.data(), y.data()) && y[0] == 0.5f*x[0];
     freeane_weight_free(other);
-    int expected = 5;
+    uint64_t expected = 5;
 #ifdef FREEANE_RAW_PROBES
     if (n == 192) {
         // The raw path must skip padding between rows and advance at row 32.
@@ -49,14 +49,54 @@ static bool check(int n, int k) {
     return ok && count == expected;
 }
 
+#ifdef FREEANE_TILED
+// Small integer dot products are exactly representable after row scaling.
+// Include nonzero terms on both sides of every reduction boundary.
+static bool dense(int m, int n, int k, uint64_t submissions) {
+    std::vector<uint16_t> w(size_t(n)*k);
+    std::vector<float> x(size_t(m)*k), y(size_t(m)*n, NAN);
+    for (size_t i = 0; i < w.size(); ++i) w[i] = i%7 < 3 ? 0x3800 : 0xb800;
+    for (size_t i = 0; i < x.size(); ++i) x[i] = int(i%5)-2;
+    auto d = freeane_open();
+    auto p = freeane_prepare(d, n, k, w.data());
+    bool ok = p && freeane_run(p, m, x.data(), y.data()) && freeane_submissions(d) == submissions;
+    for (int i = 0; ok && i < m; ++i) {
+        for (int j = 0; j < n; ++j) {
+            float sum = 0;
+            for (int t = 0; t < k; ++t)
+                sum += x[i*k+t] * (w[j*k+t] == 0x3800 ? 0.5f : -0.5f);
+            if (y[i*n+j] != sum) {
+                std::fprintf(stderr, "Y[%d,%d]: %g expected %g\n", i, j, y[i*n+j], sum);
+                ok = false;
+                break;
+            }
+        }
+    }
+    std::printf("M=%d N=%d K=%d: %s\n", m, n, k, ok ? "PASS" : "FAIL");
+    freeane_weight_free(p);
+    freeane_close(d);
+    return ok;
+}
+#endif
+
 int main(int argc, char ** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--api")) {
         float x = 1, y = 2;
         return freeane_supported(192, 576) && freeane_supported(576, 1536) &&
+#ifdef FREEANE_TILED
+               freeane_supported(1, 1) && freeane_supported(16385, 4097) &&
+#else
                !freeane_supported(191, 576) && !freeane_supported(576, 577) &&
                !freeane_supported(576, 4128) && !freeane_supported(16416, 576) &&
+#endif
+               !freeane_supported(0, 32) && !freeane_supported(32, -1) &&
                !freeane_prepare(nullptr, 576, 576, nullptr) &&
                !freeane_run(nullptr, 1, &x, &y) && y == 2 ? 0 : 1;
     }
+#ifdef FREEANE_TILED
+    if (!dense(1, 1, 1, 1) || !dense(3, 771, 801, 1) ||
+        !dense(33, 5, 4099, 4) || !dense(2, 16387, 7, 2) ||
+        !dense(2, 33, 8193, 3)) return 1;
+#endif
     return check(1536, 1024) && check(192, 576) && check(576, 1536) ? 0 : 1;
 }

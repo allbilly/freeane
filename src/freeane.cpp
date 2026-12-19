@@ -1,7 +1,6 @@
-// M1 register stream and Linux ABI adapted from qwen3.c/ane (LICENSE.qwen3.c).
 #include "freeane.h"
 #include "scaling.h"
-#include "linear_template.h"
+#include "h13g_linear.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -17,7 +16,7 @@
 
 namespace {
 constexpr int batch = 32, max_k = 4096, max_n = 16384, td_size = 504;
-constexpr size_t cmd_size = sizeof(ane_linear_template);
+constexpr size_t cmd_size = h13g::Program{}.size();
 
 #ifdef FREEANE_SIM
 using half_t = _Float16;
@@ -29,7 +28,7 @@ struct buffer {
 struct connection { int fd = 0; };
 #else
 using half_t = __fp16;
-// Asahi ane_accel UAPI (Eileen Yoon).
+// Asahi ane_accel UAPI (Eileen Yoon; GPL-2.0-only OR MIT).
 struct bo_init { uint32_t handle, pad; uint64_t size, offset; };
 struct bo_free { uint32_t handle, pad; };
 struct submit {
@@ -85,11 +84,18 @@ struct freeane_device {
     uint64_t submissions = 0;
 };
 
-struct freeane_weight {
-    freeane_device * device;
+struct linear_tile {
     buffer command, weights;
+    int col, inner;
     int n, k, pitch_n, pitch_k;
     float limit;
+};
+
+struct freeane_weight {
+    freeane_device * device;
+    int n, k;
+    size_t count;
+    std::unique_ptr<linear_tile[]> tiles;
 };
 
 freeane_device * freeane_open() {
@@ -117,36 +123,28 @@ uint64_t freeane_submissions(freeane_device * d) {
 }
 
 int freeane_supported(int n, int k) {
-    return n >= 192 && n <= max_n && n % 32 == 0 && k >= 192 && k <= max_k && k % 32 == 0;
+    return n > 0 && k > 0 && size_t(n) <= PTRDIFF_MAX/sizeof(uint16_t)/size_t(k);
 }
 
-freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) {
-    if (!d || !w || !freeane_supported(n, k)) return nullptr;
-    std::lock_guard<std::mutex> lock(d->mutex);
-    std::unique_ptr<freeane_weight> p(new (std::nothrow) freeane_weight);
-    if (!p) return nullptr;
-    p->device = d;
+// Each tile owns one command and its transposed, zero-padded weight surface.
+static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t * w, size_t stride) {
     p->k = k;
     p->n = n;
-    int K = p->pitch_k = std::max(768, k);
-    int N = p->pitch_n = std::max(768, n);
-    if (!p->command.allocate(d->driver.fd, cmd_size+1) ||
-        !p->weights.allocate(d->driver.fd, K*N*2)) return nullptr;
-    uint32_t program[cmd_size/4];
-    std::memcpy(program, ane_linear_template, cmd_size);
-    for (auto a : ane_k_patches) program[a.offset/4] += (K-768)*a.scale;
-    for (auto a : ane_n_patches) program[a.offset/4] += (N-768)*a.scale;
-    program[0x37c/4] = program[0x384/4] = program[0x388/4] = K*N*2;
-    std::memcpy(p->command.data, program, cmd_size);
+    const int K = p->pitch_k = std::max(768, (k+31) & ~31);
+    const int N = p->pitch_n = std::max(768, (n+31) & ~31);
+    if (!p->command.allocate(fd, cmd_size+1) ||
+        !p->weights.allocate(fd, K*N*2)) return false;
+    const auto program = h13g::linear(N, K);
+    std::memcpy(p->command.data, program.data(), cmd_size);
 
-    // Transpose into contiguous DMA writes, padding small SmolLM projections.
+    // Transpose into contiguous DMA writes, padding the final tile.
     std::unique_ptr<float[]> sums(new (std::nothrow) float[n]());
-    if (!sums) return nullptr;
+    if (!sums) return false;
     auto packed = static_cast<uint16_t *>(p->weights.data);
     if (K != k || N != n) std::memset(packed, 0, K*N*2);
     for (int j = 0; j < k; ++j) {
         for (int i = 0; i < n; ++i) {
-            uint16_t bits = w[i*k+j];
+            uint16_t bits = w[i*stride+j];
             half_t v;
             std::memcpy(&v, &bits, 2);
             sums[i] += std::fabs(float(v));
@@ -155,10 +153,33 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     }
     float bound = 1;
     for (int i = 0; i < n; ++i) {
-        if (!std::isfinite(sums[i])) return nullptr;
+        if (!std::isfinite(sums[i])) return false;
         bound = std::max(bound, sums[i]);
     }
     p->limit = 32768.f / bound;
+    return true;
+}
+
+freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) {
+    if (!d || !w || !freeane_supported(n, k)) return nullptr;
+    std::lock_guard<std::mutex> lock(d->mutex);
+    std::unique_ptr<freeane_weight> p(new (std::nothrow) freeane_weight);
+    if (!p) return nullptr;
+    p->device = d;
+    p->n = n;
+    p->k = k;
+    const size_t columns = 1 + (n-1)/max_n, chunks = 1 + (k-1)/max_k;
+    p->count = columns*chunks;
+    p->tiles.reset(new (std::nothrow) linear_tile[p->count]);
+    if (!p->tiles) return nullptr;
+    for (size_t i = 0; i < p->count; ++i) {
+        auto &tile = p->tiles[i];
+        tile.col = int(i/chunks)*max_n;
+        tile.inner = int(i%chunks)*max_k;
+        if (!prepare_tile(&tile, d->driver.fd, std::min(max_n, n-tile.col),
+                          std::min(max_k, k-tile.inner), w + size_t(tile.col)*k + tile.inner, k))
+            return nullptr;
+    }
     return p.release();
 }
 
@@ -168,11 +189,9 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
-static int run_linear(const freeane_weight * p, int m, const float * x, float * y,
-                      const uint16_t * raw_x, uint16_t * raw_y) {
-    if (!p || m < 1 || (raw_x ? !raw_y : (!x || !y))) return 0;
-    auto d = p->device;
-    std::lock_guard<std::mutex> lock(d->mutex);
+static int run_tile(freeane_device * d, const linear_tile * p, int m,
+                    const float * x, float * y, size_t x_stride, size_t y_stride,
+                    const uint16_t * raw_x, uint16_t * raw_y) {
     const int K = p->pitch_k, N = p->pitch_n;
     std::memcpy(d->bootstrap.data, p->command.data, td_size);
     auto header = static_cast<uint32_t *>(d->bootstrap.data);
@@ -182,16 +201,17 @@ static int run_linear(const freeane_weight * p, int m, const float * x, float * 
         float scale[batch];
         std::memset(d->x, 0, batch*K*2);
         for (int i = 0; i < rows; ++i) {
-            if (raw_x) std::memcpy(d->x+i*K, raw_x+i*p->k, p->k*2);
-            else if (!scale_row(x+i*p->k, p->k, p->limit, d->x+i*K, scale[i])) return 0;
+            if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
+            else if (!scale_row(x+i*x_stride, p->k, p->limit, d->x+i*K, scale[i])) return 0;
         }
         std::memcpy(d->input.data, d->x, batch*K*2);
         // Poison output with NaNs so incomplete submissions cannot return stale results.
         std::memset(d->output.data, 0xff, rows*N*2);
 #ifdef FREEANE_SIM
+        // The RTL writes pairs. For an odd tail the partner is a padded column.
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
         if (!simulate_linear(p->command.data, d->input.data, p->weights.data,
-                             d->output.data, rows, p->n, K, N)) return 0;
+                             d->output.data, rows, (p->n+1)&~1, K, N)) return 0;
 #else
         submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
             d->scratch.bo.handle, d->input.bo.handle, p->weights.bo.handle, d->bias.bo.handle,
@@ -204,33 +224,50 @@ static int run_linear(const freeane_weight * p, int m, const float * x, float * 
         ++d->submissions;
         std::memcpy(d->y, d->output.data, rows*N*2);
         if (raw_x) {
-            for (int i=0; i<rows; ++i) std::memcpy(raw_y+i*p->n, d->y+i*N, p->n*2);
-            raw_x += rows*p->k;
-            raw_y += rows*p->n;
+            for (int i=0; i<rows; ++i) std::memcpy(raw_y+i*y_stride, d->y+i*N, p->n*2);
             m -= rows;
+            if (m) {
+                raw_x += rows*x_stride;
+                raw_y += rows*y_stride;
+            }
             continue;
         }
         for (int i = 0; i < rows; ++i) {
             for (int j = 0; j < p->n; ++j) {
                 float value = float(d->y[i*N+j]) / scale[i];
+                float &result = y[i*y_stride+j];
+                if (p->inner) value += result;
                 if (!std::isfinite(value)) return 0;
-                y[i*p->n+j] = value;
+                result = value;
             }
         }
-        x += rows*p->k;
-        y += rows*p->n;
         m -= rows;
+        if (m) {
+            x += rows*x_stride;
+            y += rows*y_stride;
+        }
     }
     return 1;
 }
 
 int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
-    return run_linear(p, m, x, y, nullptr, nullptr);
+    if (!p || m < 1 || !x || !y ||
+        size_t(m) > PTRDIFF_MAX/sizeof(float)/size_t(std::max(p->n, p->k))) return 0;
+    std::lock_guard<std::mutex> lock(p->device->mutex);
+    // K chunks for each output stripe are consecutive. The first overwrites
+    // the output; later chunks add their independently rescaled FP32 values.
+    for (size_t i = 0; i < p->count; ++i) {
+        const auto &tile = p->tiles[i];
+        if (!run_tile(p->device, &tile, m, x+tile.inner, y+tile.col, p->k, p->n, nullptr, nullptr)) return 0;
+    }
+    return 1;
 }
 
 #ifdef FREEANE_RAW_PROBES
 // Test-only: finite binary16 inputs, no scale or nonfinite output filtering.
 extern "C" int freeane_probe(const freeane_weight * p, int m, const uint16_t * x, uint16_t * y) {
-    return run_linear(p, m, nullptr, nullptr, x, y);
+    if (!p || p->count != 1 || m < 1 || !x || !y) return 0;
+    std::lock_guard<std::mutex> lock(p->device->mutex);
+    return run_tile(p->device, &p->tiles[0], m, nullptr, nullptr, p->k, p->n, x, y);
 }
 #endif

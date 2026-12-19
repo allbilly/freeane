@@ -3,7 +3,7 @@
 #include <cstring>
 #include <cmath>
 #include <initializer_list>
-#include "linear_template.h"
+#include "h13g_linear.h"
 #ifdef FREEANE_RTL
 #include "Vlinear_engine.h"
 #else
@@ -42,21 +42,14 @@ bool simulate_linear(const void * command, const void * input, const void * weig
 #endif
     (void)notice;
     auto cmd = static_cast<const uint32_t *>(command);
-    // Decode the two pitch fields of the supported four-task template.
-    auto dimension = [&](int off) {
-        return 768u + cmd[off/4] - ane_linear_template[off/4];
-    };
-    if (dimension(0xac) != unsigned(K) || dimension(0x32c) != unsigned(N) ||
+    // Input and matrix InDim contain width in bits 0..14.
+    if ((cmd[0xac/4] & 0x7fff) != unsigned(K) || (cmd[0x32c/4] & 0x7fff) != unsigned(N) ||
         rows < 1 || rows > 32 || n > N || n%2) return false;
     for (int off : {0x37c, 0x384, 0x388})
         if (cmd[off/4] != unsigned(K*N*2)) return false;
     // Reject unrelated descriptors and inconsistent DMA strides.
-    uint32_t expected[sizeof(ane_linear_template)/sizeof(uint32_t)];
-    std::memcpy(expected, ane_linear_template, sizeof expected);
-    for (auto a : ane_k_patches) expected[a.offset/4] += (K-768)*a.scale;
-    for (auto a : ane_n_patches) expected[a.offset/4] += (N-768)*a.scale;
-    for (int off : {0x37c, 0x384, 0x388}) expected[off/4] = K*N*2;
-    if (std::memcmp(expected, cmd, sizeof expected)) return false;
+    const auto expected = h13g::linear(N, K);
+    if (std::memcmp(expected.data(), cmd, expected.size())) return false;
     auto x = static_cast<const uint16_t *>(input);
     auto w = static_cast<const uint16_t *>(weights);
     auto y = static_cast<uint16_t *>(output);
