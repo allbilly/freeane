@@ -66,7 +66,7 @@ int main(int argc, char ** argv) {
     std::uniform_real_distribution<float> random(-1.f, 1.f);
     std::puts("m,n,k,trial,first,cpu_us,ane_us,relative_l2");
     int order = 0;
-    for (auto [n,k] : {std::array<int,2>{576,576}, {192,576}, {1536,576}, {576,1536}}) {
+    for (auto [n,k] : {std::array<int,2>{576,576}, {192,576}, {1536,576}, {576,1536}, {49152,576}}) {
         std::vector<ggml_fp16_t> w(n*k);
         std::vector<float> x(512*k), ref(512*n), out(512*n);
         for (auto & v : w) v = ggml_fp32_to_fp16(random(rng)/32);

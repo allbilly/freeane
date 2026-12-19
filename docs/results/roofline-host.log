@@ -1,5 +1,5 @@
-2026-12-19 03:18:25.026553+00:00 7.1.13+ load (4.9267578125, 3.65185546875, 2.79833984375) NAND Flash Temperature mC 61069
+2026-12-19 05:27:23.455089+00:00 7.1.13+ load (1.3076171875, 1.27197265625, 1.38134765625) NAND Flash Temperature mC 50032
 load_backend: loaded FreeANE backend from .ci/dl/bin/libggml-freeane.so
 load_backend: loaded CPU backend from .ci/dl/bin/libggml-cpu.so
-FreeANE: 3800 device submissions
-2026-12-19 03:18:34.155313+00:00 7.1.13+ load (5.25341796875, 3.74072265625, 2.83203125) NAND Flash Temperature mC 61348
+FreeANE: 6650 device submissions
+2026-12-19 05:28:16.451312+00:00 7.1.13+ load (2.92578125, 1.71142578125, 1.52587890625) NAND Flash Temperature mC 55442

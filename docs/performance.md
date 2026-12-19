@@ -16,25 +16,24 @@ the two medians, with no discarded trials.
 
 | Workload | Backend | Trial 1 | Trial 2 | Trial 3 | Median tok/s | Relative to CPU |
 | -------- | ------- | ------: | ------: | ------: | -----------: | --------------: |
-| pp512    | CPU     | 270.570 | 244.355 | 225.439 |      244.355 |           1.00x |
-| pp512    | FreeANE | 378.082 | 375.751 | 376.904 |      376.904 |           1.54x |
-| tg128    | CPU     | 127.307 | 122.340 | 118.354 |      122.340 |           1.00x |
-| tg128    | FreeANE |  51.780 |  51.956 |  52.024 |       51.956 |           0.42x |
+| pp512    | CPU     | 177.715 | 218.260 | 206.423 |      206.423 |           1.00x |
+| pp512    | FreeANE | 348.453 | 344.238 | 349.706 |      348.453 |           1.69x |
+| tg128    | CPU     | 117.618 | 113.248 | 109.862 |      113.248 |           1.00x |
+| tg128    | FreeANE |  42.538 |  33.211 |  43.317 |       42.538 |           0.38x |
 
 The [saved samples and host readings](results/smollm2.json) are from the
-2026-12-19 03:09 UTC paired run. The binaries report the llama.cpp base
-`98c03e148` because the adapter was still in the working tree at build time.
-The adapter was subsequently committed as `233c344b8` and FreeANE's Linux
-runtime as `c7dd2fc`. These measurements precede any simulation changes.
+2026-12-19 05:22 UTC paired run with llama.cpp `7c36cef95` and the Linux
+runtime committed as `d85e45a`. The same hardware plugins were used for
+the separate matrix sweep below.
 
-One-minute load before CPU and FreeANE was 0.98 and 1.68 respectively. The
-NAND sensor read 50.4 and 51.8 C. CPU and ANE temperatures were unavailable.
-CPU throughput fell across the three prefill samples. Treat the speedup as
+One-minute load before CPU and FreeANE was 1.66 and 2.39 respectively. The
+NAND sensor read 50.2 and 51.8 C. CPU and ANE temperatures were unavailable.
+CPU prefill varied from 177.7 to 218.3 tokens/s. Treat the speedup as
 specific to this shared, unpinned-clock run. It is not a regression threshold.
 
 The separate `llama-simple` check compared the greedy completion after the same
 32-token prompt. Both produced ` people to read.\n\nThe first` in eight tokens.
-FreeANE reported 1,680 submissions. This checks one continuation, not general
+FreeANE reported 1,704 submissions. This checks one continuation, not general
 model quality. The benchmark timing excludes this check.
 
 ### Reproduce
@@ -57,18 +56,24 @@ separate benchmark rows.
 
 For `Y[M,N] = X[M,K] W[N,K]^T`, `X` and `Y` are FP32 and `W` is FP16.
 The following are median microseconds per synchronous `ggml_backend_graph_compute`
-call. Shorter is better. The [CSV](results/roofline.csv) includes all 132
-paired trials across 44 shapes.
+call. Shorter is better. The [CSV](results/roofline.csv) includes all 165
+paired trials across 55 shapes.
 
 | Projection  | N    | K    | CPU M=1 | ANE M=1 | CPU M=512 | ANE M=512 |
 | ----------- | ---: | ---: | ------: | ------: | --------: | --------: |
-| Q / O       |  576 |  576 |   55.76 |   93.46 |  20062.11 |   7943.38 |
-| K / V       |  192 |  576 |   44.77 |   77.12 |   6824.87 |   5583.72 |
-| FFN up/gate | 1536 |  576 |  117.58 |  177.30 |  58988.41 |  12925.07 |
-| FFN down    |  576 | 1536 |  110.11 |  165.52 |  55001.98 |   7102.74 |
+| Q / O       |   576 |  576 |   34.29 |   86.88 |   5752.85 |   4979.31 |
+| K / V       |   192 |  576 |   30.17 |   83.73 |   1969.20 |   4952.74 |
+| FFN up/gate |  1536 |  576 |   54.29 |  161.60 |  15292.61 |   9165.02 |
+| FFN down    |   576 | 1536 |   47.34 |  153.03 |  15372.36 |   6244.56 |
+| Vocabulary  | 49152 |  576 | 1341.71 | 5002.57 | 721425.89 | 276302.86 |
+
+At M=512, FreeANE led on four projections, reaching 145.08 GFLOP/s on
+FFN down. CPU led on K/V and reached 59.24 GFLOP/s on FFN up/gate.
+The vocabulary projection uses three 16,384-column stripes. Its 512-row
+point measures computing logits for every row; inference can request fewer.
 
 At M=1 the driver still processes a 32-row tile and pads N and K below 768.
-Only one output row is useful. At M=512 all 16 tiles are full. This helps
+Only one output row is useful. At M=512 all 16 row batches are full. This helps
 explain the direction of the model results, but the sweep does not isolate
 submission, padding or memory costs. The synthetic benchmark uses writable
 weights, so FreeANE also checks cached weight snapshots on reuse. Read-only
@@ -78,9 +83,8 @@ The CPU uses a persistent four-thread pool. Each graph gets one untimed call
 to prepare weights and compare results. Each trial averages eight calls;
 the first backend alternates between trials. The maximum relative L2 error
 against GGML CPU was 0.00031238 (limit 0.01). The [run log](results/roofline-host.log)
-records 3,800 submissions, load 4.93 to 5.25 and NAND temperatures 61.1 to
-61.3 C. Other processes were active. This was a separate, busier run than
-the model benchmark.
+records 6,650 submissions, load 1.31 to 2.93 and NAND temperatures 50.0 to
+55.4 C. The sweep ran separately from the model benchmark on the shared host.
 
 The chart counts one multiply and one add as two useful operations:
 

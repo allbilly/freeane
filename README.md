@@ -49,14 +49,16 @@ the timed calls. GFLOP/s counts useful work before padding.
 
 | Shape         |   M |    N |    K | us/call  | GFLOP/s |
 | ------------- | --: | ---: | ---: | -------: | ------: |
-| Attention Q/O | 512 |  576 |  576 |  7943.38 |   42.77 |
-| Attention K/V | 512 |  192 |  576 |  5583.72 |   20.28 |
-| FFN up/gate   | 512 | 1536 |  576 | 12925.07 |   70.09 |
-| FFN down      | 512 |  576 | 1536 |  7102.74 |  127.55 |
-| Attention Q/O |   1 |  576 |  576 |    93.46 |    7.10 |
-| Attention K/V |   1 |  192 |  576 |    77.12 |    2.87 |
-| FFN up/gate   |   1 | 1536 |  576 |   177.30 |    9.98 |
-| FFN down      |   1 |  576 | 1536 |   165.52 |   10.69 |
+| Attention Q/O | 512 |   576 |  576 |   4979.31 |   68.23 |
+| Attention K/V | 512 |   192 |  576 |   4952.74 |   22.87 |
+| FFN up/gate   | 512 |  1536 |  576 |   9165.02 |   98.85 |
+| FFN down      | 512 |   576 | 1536 |   6244.56 |  145.08 |
+| Vocabulary    | 512 | 49152 |  576 | 276302.86 |  104.92 |
+| Attention Q/O |   1 |   576 |  576 |     86.88 |    7.64 |
+| Attention K/V |   1 |   192 |  576 |     83.73 |    2.64 |
+| FFN up/gate   |   1 |  1536 |  576 |    161.60 |   10.95 |
+| FFN down      |   1 |   576 | 1536 |    153.03 |   11.56 |
+| Vocabulary    |   1 | 49152 |  576 |   5002.57 |   11.32 |
 
 ### llama.cpp inference
 
@@ -73,31 +75,28 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
   -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
 ```
 
-The following measurements predate support for tiled N and K. The current
-adapter can also offload the vocabulary projection.
-
 | Test (tokens/s)     | FreeANE                    | CPU-only                   | FreeANE / CPU |
 | ------------------- | -------------------------- | -------------------------- | ------------: |
-| `llama-bench` pp512 | 376.904 (375.751–378.082)  | 244.355 (225.439–270.570)  |     **1.54×** |
-| `llama-bench` tg128 | 51.956 (51.780–52.024)     | 122.340 (118.354–127.307)  |     **0.42×** |
+| `llama-bench` pp512 | 348.453 (344.238–349.706)  | 206.423 (177.715–218.260)  |     **1.69×** |
+| `llama-bench` tg128 | 42.538 (33.211–43.317)     | 113.248 (109.862–117.618)  |     **0.38×** |
 
 Median (range) of three trials after warm-up, CPUs 4-7, Flash Attention on.
-FreeANE was **1.54× faster at prefill** and CPU was **2.35× faster at decode**.
-The eight-token greedy completion matched CPU with 1,680 ANE submissions.
+FreeANE was **1.69× faster at prefill** and CPU was **2.66× faster at decode**.
+The eight-token greedy completion matched CPU with 1,704 ANE submissions.
 Clocks were unpinned on a shared host. [All trials and host conditions](docs/performance.md).
 
 | Hardware          | OS / kernel            | Interface                 | Status                                          |
 | ----------------- | ---------------------- | ------------------------- | ----------------------------------------------- |
-| Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 16/16 `MUL_MAT` cases passed, linked and dynamic |
+| Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 161/161 `MUL_MAT` cases passed, linked and dynamic |
 | Apple silicon     | macOS                  | `AppleNeuralEngine`       | Experimental; hardware validation pending       |
 
 ### Roofline
 
 ![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
 
-*Prepared weights, 44 shapes. CPU led all four single-row projections; FreeANE
-led all four at 512 rows. Dashed lines bound the measured sweep, not hardware
-peaks.* [Raw data](docs/results/roofline.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
+*Prepared weights, 55 shapes. CPU led all five single-row projections. At
+512 rows FreeANE led four of five; CPU led attention K/V. Dashed lines
+show empirical bounds for this sweep.* [Raw data](docs/results/roofline.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
 
 ## Use
 
