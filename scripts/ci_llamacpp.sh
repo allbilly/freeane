@@ -17,6 +17,7 @@ for mode in linked dl; do
     fi
     cmake -S "$llama" -B ".ci/$mode" -DCMAKE_BUILD_TYPE=Release \
         -DGGML_FREEANE=ON -Dfreeane_DIR="$PWD/.ci/prefix/lib/cmake/freeane" \
+        -UFREEANE_SOURCE -UFREEANE_BACKEND -UFREEANE_SUM_ROWS \
         -DGGML_BACKEND_DL="$dl" -DBUILD_SHARED_LIBS=ON -DGGML_METAL=OFF \
         -DGGML_BLAS=OFF -DLLAMA_BUILD_SERVER=OFF
     cmake --build ".ci/$mode" -j4 --target "${targets[@]}"
