@@ -13,6 +13,11 @@
 #include <new>
 #ifndef FREEANE_SIM
 #include "ane_linux.h"
+#include <atomic>
+#include <condition_variable>
+#include <sched.h>
+#include <thread>
+#include <vector>
 #endif
 
 namespace {
@@ -33,13 +38,99 @@ using h13g::buffer;
 using h13g::connection;
 using h13g::submit;
 static_assert(cmd_size == 2304, "ANE program size");
+
+struct copy_pool {
+    std::vector<std::thread> threads;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::atomic<uint64_t> epoch{0};
+    std::atomic<size_t> next{0};
+    std::atomic<int> active{0}, sleeping{0};
+    std::atomic<bool> hot{false};
+    bool init = false, stop = false, running = false;
+    uint8_t * dst = nullptr;
+    const uint8_t * src = nullptr;
+    size_t total = 0, step = 1024;
+
+    static void pause() {
+#if defined(__aarch64__)
+        asm volatile("yield");
+#endif
+    }
+    void work() {
+        for (;;) {
+            size_t off = next.fetch_add(step, std::memory_order_relaxed);
+            if (off >= total) break;
+            std::memcpy(dst + off, src + off, std::min(step, total - off));
+        }
+    }
+    void start(void * d, const void * s, size_t bytes, bool keep_hot) {
+        dst = static_cast<uint8_t *>(d);
+        src = static_cast<const uint8_t *>(s);
+        total = bytes;
+        if (bytes < 8192) { std::memcpy(dst, src, bytes); return; }
+        if (!init) {
+            init = true;
+            cpu_set_t set;
+            int cpus = sched_getaffinity(0, sizeof(set), &set) == 0 ? CPU_COUNT(&set) : 1;
+            int n = std::max(0, std::min(3, cpus - 1));
+            for (int i = 0; i < n; ++i) threads.emplace_back([this] {
+                uint64_t seen = 0;
+                for (;;) {
+                    uint64_t e = epoch.load(std::memory_order_acquire);
+                    for (int k = 0; e == seen && hot.load(std::memory_order_relaxed) && k < 20000; ++k) {
+                        pause();
+                        e = epoch.load(std::memory_order_acquire);
+                    }
+                    if (e == seen) {
+                        std::unique_lock<std::mutex> lk(mu);
+                        sleeping.fetch_add(1);
+                        cv.wait(lk, [&] { return stop || epoch.load() != seen; });
+                        sleeping.fetch_sub(1, std::memory_order_relaxed);
+                        if (stop) return;
+                        e = epoch.load(std::memory_order_acquire);
+                    }
+                    seen = e;
+                    work();
+                    active.fetch_sub(1, std::memory_order_release);
+                }
+            });
+        }
+        if (threads.empty()) { std::memcpy(dst, src, bytes); return; }
+        hot.store(keep_hot, std::memory_order_relaxed);
+        step = std::max<size_t>(1024, (bytes / 16) & ~size_t(63));
+        next.store(0, std::memory_order_relaxed);
+        active.store(int(threads.size()), std::memory_order_relaxed);
+        running = true;
+        epoch.fetch_add(1);
+        if (sleeping.load()) { std::lock_guard<std::mutex> lk(mu); cv.notify_all(); }
+    }
+    void finish(bool cool = false) {
+        if (cool) hot.store(false, std::memory_order_relaxed);
+        if (!running) return;
+        running = false;
+        work();
+        while (active.load(std::memory_order_acquire) > 0) pause();
+    }
+    ~copy_pool() {
+        finish(true);
+        if (!threads.empty()) {
+            { std::lock_guard<std::mutex> lk(mu); stop = true; }
+            cv.notify_all();
+            for (auto & t : threads) t.join();
+        }
+    }
+};
 #endif
 }
 
 struct freeane_device {
     std::mutex mutex;
     connection driver;
-    buffer input, output, bootstrap, scratch, bias, constants;
+    buffer input, output, output2, bootstrap, scratch, bias, constants;
+#ifndef FREEANE_SIM
+    copy_pool pool;
+#endif
     half_t x[max_k*batch], y[max_n*batch];
     uint64_t submissions = 0;
     bool retired = false;
@@ -50,6 +141,7 @@ struct linear_tile {
 #ifdef FREEANE_RAW_PROBES
     buffer unscaled;
 #endif
+    uint8_t boot[td_size];
     std::unique_ptr<int[]> weight_shift;
     int col, inner;
     int n, k, pitch_n, pitch_k;
@@ -76,6 +168,7 @@ freeane_device * freeane_open() {
     if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, sizeof(d->y)) ||
         !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
         !d->bias.allocate(fd, max_n*2) || !d->constants.allocate(fd, 16384)) return nullptr;
+    std::memset(d->input.data, 0, sizeof(d->x));
     return d.release();
 }
 
@@ -95,12 +188,17 @@ int freeane_supported(int n, int k) {
 static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t * w, size_t stride) {
     p->k = k;
     p->n = n;
-    const int K = p->pitch_k = std::max(768, (k+31) & ~31);
-    const int N = p->pitch_n = std::max(768, (n+31) & ~31);
+    const int K = p->pitch_k = (k+31) & ~31;
+    const int N = p->pitch_n = (n+31) & ~31;
     if (!p->command.allocate(fd, cmd_size+1) ||
         !p->weights.allocate(fd, K*N*2)) return false;
     const auto program = h13g::linear(N, K);
     std::memcpy(p->command.data, program.data(), cmd_size);
+    std::memcpy(p->boot, program.data(), td_size);
+    uint32_t h0;
+    std::memcpy(&h0, p->boot, 4);
+    h0 = (h0 & ~(0xffu<<16)) | (0x40u<<16);
+    std::memcpy(p->boot, &h0, 4);
 
     // Transpose into contiguous DMA writes, padding the final tile.
     std::unique_ptr<float[]> sums(new (std::nothrow) float[2*n]());
@@ -197,6 +295,52 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
+template<bool Add>
+static uint32_t store_row(const half_t * src, float * dst, int n, float inv) {
+    uint32_t bad = 0;
+    for (int j = 0; j < n; ++j) {
+        float v = float(src[j]) * inv;
+        if (Add) v += dst[j];
+        uint32_t b;
+        std::memcpy(&b, &v, 4);
+        bad |= (b & 0x7f800000u) == 0x7f800000u;
+        dst[j] = v;
+    }
+    return bad;
+}
+
+static bool unpack_tile(const freeane_device * d, const linear_tile * p, int rows,
+                        const row_scale * scale, float * y, size_t y_stride,
+                        uint16_t * raw_y, int part, double * wide) {
+    const int N = p->pitch_n;
+    if (raw_y) {
+        for (int i = 0; i < rows; ++i) std::memcpy(raw_y+i*y_stride, d->y+i*N, p->n*2);
+        return true;
+    }
+    const bool add = p->inner || part;
+    for (int i = 0; i < rows; ++i) {
+        const half_t * src = d->y + i*N;
+        float * dst = y + i*y_stride;
+        if (!wide && !p->weight_shift && scale[i].inv) {
+            if (add ? store_row<true>(src, dst, p->n, scale[i].inv)
+                    : store_row<false>(src, dst, p->n, scale[i].inv)) return false;
+            continue;
+        }
+        for (int j = 0; j < p->n; ++j) {
+            const int shift = p->weight_shift ? p->weight_shift[j] : 0;
+            if (wide) {
+                wide[i*p->n+j] += std::ldexp(double(src[j]), -scale[i].shift-shift);
+                continue;
+            }
+            float value = scale[i].undo(float(src[j]), shift);
+            if (add) value += dst[j];
+            if (!std::isfinite(value)) return false;
+            dst[j] = value;
+        }
+    }
+    return true;
+}
+
 template<class Input>
 static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const Input * x, float * y, size_t x_stride, size_t y_stride,
@@ -212,68 +356,87 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
     // The raw hardware probe always submits the original dot product.
     const int start = part ? p->split : 0;
     const int end = !part && p->split && !raw_x ? p->split : p->k;
-    std::memcpy(d->bootstrap.data, p->command.data, td_size);
-    auto header = static_cast<uint32_t *>(d->bootstrap.data);
-    header[0] = (header[0] & ~(0xffu<<16)) | (0x40u<<16);
+    std::memcpy(d->bootstrap.data, p->boot, td_size);
+#ifndef FREEANE_SIM
+    if (m > batch && !d->output2.bo.handle) d->output2.allocate(d->driver.fd, sizeof(d->y));
+    const bool dbl = m > batch && d->output2.data != MAP_FAILED;
+#else
+    const bool dbl = false;
+#endif
+    bool pending = false;
+    int p_rows = 0, step = 0;
+    row_scale p_scale[batch];
+    float * p_y = nullptr;
+    uint16_t * p_raw_y = nullptr;
+    auto drain = [&]() -> bool {
+        if (!pending) return true;
+        pending = false;
+#ifndef FREEANE_SIM
+        d->pool.finish();
+#endif
+        return unpack_tile(d, p, p_rows, p_scale, p_y, y_stride, p_raw_y, part, wide);
+    };
     while (m) {
         int rows = std::min(m, batch);
         row_scale scale[batch];
-        std::memset(d->x, 0, batch*K*2);
+        std::memset(d->x, 0, rows*K*2);
         for (int i = 0; i < rows; ++i) {
             if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
             else if (!scale_row(x+i*x_stride+start, end-start, p->limit[part],
-                                d->x+i*K+start, scale[i])) return 0;
+                                d->x+i*K+start, scale[i])) {
+#ifndef FREEANE_SIM
+                d->pool.finish(true);
+#endif
+                return 0;
+            }
         }
-        std::memcpy(d->input.data, d->x, batch*K*2);
+        std::memcpy(d->input.data, d->x, rows*K*2);
+        auto & out = (dbl && (step & 1)) ? d->output2 : d->output;
         // Poison output with NaNs so incomplete submissions cannot return stale results.
-        std::memset(d->output.data, 0xff, rows*N*2);
+        std::memset(out.data, 0xff, rows*N*2);
 #ifdef FREEANE_SIM
         // The RTL writes pairs. For an odd tail the partner is a padded column.
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
         if (!simulate_linear(p->command.data, d->input.data, weights.data,
-                             d->output.data, rows, (p->n+1)&~1, K, N)) return 0;
+                             out.data, rows, (p->n+1)&~1, K, N)) return 0;
 #else
         submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
             d->scratch.bo.handle, d->input.bo.handle, weights.bo.handle, d->bias.bo.handle,
-            d->output.bo.handle}, d->bootstrap.bo.handle, 0};
+            out.bo.handle}, d->bootstrap.bo.handle, 0};
         if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
+            d->pool.finish(true);
             d->retired = true;
             std::perror("FreeANE submit");
             return 0;
         }
 #endif
         ++d->submissions;
-        std::memcpy(d->y, d->output.data, rows*N*2);
-        if (raw_x) {
-            for (int i=0; i<rows; ++i) std::memcpy(raw_y+i*y_stride, d->y+i*N, p->n*2);
-            m -= rows;
-            if (m) {
-                raw_x += rows*x_stride;
-                raw_y += rows*y_stride;
-            }
-            continue;
+        if (!drain()) {
+#ifndef FREEANE_SIM
+            d->pool.finish(true);
+#endif
+            return 0;
         }
-        for (int i = 0; i < rows; ++i) {
-            for (int j = 0; j < p->n; ++j) {
-                const int shift = p->weight_shift ? p->weight_shift[j] : 0;
-                if (wide) {
-                    wide[i*p->n+j] += std::ldexp(double(d->y[i*N+j]), -scale[i].shift-shift);
-                    continue;
-                }
-                float value = scale[i].undo(float(d->y[i*N+j]), shift);
-                float &result = y[i*y_stride+j];
-                if (p->inner || part) value += result;
-                if (!std::isfinite(value)) return 0;
-                result = value;
-            }
-        }
+#ifdef FREEANE_SIM
+        std::memcpy(d->y, out.data, rows*N*2);
+#else
+        if (rows > 1) d->pool.start(d->y, out.data, size_t(rows)*N*2, m > rows);
+        else std::memcpy(d->y, out.data, size_t(rows)*N*2);
+#endif
+        pending = true;
+        p_rows = rows;
+        if (!raw_x) std::memcpy(p_scale, scale, rows*sizeof(row_scale));
+        p_y = y;
+        p_raw_y = raw_y;
+        if (!dbl && !drain()) return 0;
         m -= rows;
+        ++step;
         if (m) {
-            x += rows*x_stride;
-            y += rows*y_stride;
+            if (raw_x) { raw_x += rows*x_stride; raw_y += rows*y_stride; }
+            else { x += rows*x_stride; y += rows*y_stride; }
         }
     }
-    return 1;
+    return drain() ? 1 : 0;
 }
 
 template<class Input>

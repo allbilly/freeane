@@ -47,18 +47,18 @@ SmolLM2 projection shapes on the base M1, Asahi Linux. Each row reports the
 median of three trials of eight GGML calls each. Weight preparation is outside
 the timed calls. GFLOP/s counts useful work before padding.
 
-| Shape         |   M |    N |    K | us/call  | GFLOP/s |
+| Shape         |   M |    N |    K |  us/call | GFLOP/s |
 | ------------- | --: | ---: | ---: | -------: | ------: |
-| Attention Q/O | 512 |   576 |  576 |   4979.31 |   68.23 |
-| Attention K/V | 512 |   192 |  576 |   4952.74 |   22.87 |
-| FFN up/gate   | 512 |  1536 |  576 |   9165.02 |   98.85 |
-| FFN down      | 512 |   576 | 1536 |   6244.56 |  145.08 |
-| Vocabulary    | 512 | 49152 |  576 | 276302.86 |  104.92 |
-| Attention Q/O |   1 |   576 |  576 |     86.88 |    7.64 |
-| Attention K/V |   1 |   192 |  576 |     83.73 |    2.64 |
-| FFN up/gate   |   1 |  1536 |  576 |    161.60 |   10.95 |
-| FFN down      |   1 |   576 | 1536 |    153.03 |   11.56 |
-| Vocabulary    |   1 | 49152 |  576 |   5002.57 |   11.32 |
+| Attention Q/O | 512 |   576 |  576 |  1032.55 |  329.03 |
+| Attention K/V | 512 |   192 |  576 |   641.30 |  176.59 |
+| FFN up/gate   | 512 |  1536 |  576 |  2542.81 |  356.29 |
+| FFN down      | 512 |   576 | 1536 |  1575.42 |  575.06 |
+| Vocabulary    | 512 | 49152 |  576 | 80780.66 |  358.89 |
+| Attention Q/O |   1 |   576 |  576 |    66.04 |   10.05 |
+| Attention K/V |   1 |   192 |  576 |    38.68 |    5.72 |
+| FFN up/gate   |   1 |  1536 |  576 |   137.31 |   12.89 |
+| FFN down      |   1 |   576 | 1536 |   130.11 |   13.60 |
+| Vocabulary    |   1 | 49152 |  576 |  4390.95 |   12.90 |
 
 ### llama.cpp inference
 
@@ -75,13 +75,13 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
   -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
 ```
 
-| Test (tokens/s)     | FreeANE                    | CPU-only                   | FreeANE / CPU |
-| ------------------- | -------------------------- | -------------------------- | ------------: |
-| `llama-bench` pp512 | 348.453 (344.238–349.706)  | 206.423 (177.715–218.260)  |     **1.69×** |
-| `llama-bench` tg128 | 42.538 (33.211–43.317)     | 113.248 (109.862–117.618)  |     **0.38×** |
+| Test (tokens/s)     | FreeANE                      | CPU-only                   | FreeANE / CPU |
+| ------------------- | ---------------------------- | -------------------------- | ------------: |
+| `llama-bench` pp512 | 1255.370 (1239.910–1259.380) | 180.274 (175.851–206.174)  |     **6.96×** |
+| `llama-bench` tg128 | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |
 
 Median (range) of three trials after warm-up, CPUs 4-7, Flash Attention on.
-FreeANE was **1.69× faster at prefill** and CPU was **2.66× faster at decode**.
+FreeANE was **6.96× faster at prefill** and CPU was **1.41× faster at decode**.
 The eight-token greedy completion matched CPU with 1,704 ANE submissions.
 Clocks were unpinned on a shared host. [All trials and host conditions](docs/performance.md).
 
@@ -95,7 +95,7 @@ Clocks were unpinned on a shared host. [All trials and host conditions](docs/per
 ![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
 
 *Prepared weights, 55 shapes. CPU led all five single-row projections. At
-512 rows FreeANE led four of five; CPU led attention K/V. Dashed lines
+512 rows FreeANE led all five projections (3.0×–11.3× faster than CPU). Dashed lines
 show empirical bounds for this sweep.* [Raw data](docs/results/roofline.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
 
 ## Use

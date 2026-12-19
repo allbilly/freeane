@@ -7,7 +7,8 @@
   one-shot and prepared latency, and establish per-runner variance before
   enforcing a regression threshold.
 - Reduce the cost of short prompts and single-token decode. Measure the
-  cost of padding to 32 rows and 768 channels, and test smaller schedules.
+  cost of padding to 32 rows, and test smaller schedules (N/K now pad to
+  multiples of 32 instead of 768).
 - Measure SRAM capacity, bank conflicts and engine utilization before tuning
   L2 strides, coefficient slices, DMA overlap and the four-task schedule.
 - Benchmark reusing packed inputs across N tiles and reducing host traffic
