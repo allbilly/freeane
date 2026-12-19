@@ -1,0 +1,104 @@
+{
+  "CPU": [
+    {
+      "build_commit": "98c03e148",
+      "model_n_params": 134515008,
+      "backends": "CPU",
+      "n_threads": 4,
+      "n_gpu_layers": 0,
+      "flash_attn": 1,
+      "n_prompt": 512,
+      "n_gen": 0,
+      "test_time": "2026-12-19T03:09:05Z",
+      "samples_ns": [
+        1892301134,
+        2095310272,
+        2271123913
+      ],
+      "samples_ts": [
+        270.57,
+        244.355,
+        225.439
+      ]
+    },
+    {
+      "build_commit": "98c03e148",
+      "model_n_params": 134515008,
+      "backends": "CPU",
+      "n_threads": 4,
+      "n_gpu_layers": 0,
+      "flash_attn": 1,
+      "n_prompt": 0,
+      "n_gen": 128,
+      "test_time": "2026-12-19T03:09:13Z",
+      "samples_ns": [
+        1005445858,
+        1046265022,
+        1081499187
+      ],
+      "samples_ts": [
+        127.307,
+        122.34,
+        118.354
+      ]
+    }
+  ],
+  "FreeANE": [
+    {
+      "build_commit": "98c03e148",
+      "model_n_params": 134515008,
+      "backends": "FreeANE",
+      "n_threads": 4,
+      "n_gpu_layers": 99,
+      "flash_attn": 1,
+      "n_prompt": 512,
+      "n_gen": 0,
+      "test_time": "2026-12-19T03:09:17Z",
+      "samples_ns": [
+        1354203907,
+        1362604080,
+        1358437283
+      ],
+      "samples_ts": [
+        378.082,
+        375.751,
+        376.904
+      ]
+    },
+    {
+      "build_commit": "98c03e148",
+      "model_n_params": 134515008,
+      "backends": "FreeANE",
+      "n_threads": 4,
+      "n_gpu_layers": 99,
+      "flash_attn": 1,
+      "n_prompt": 0,
+      "n_gen": 128,
+      "test_time": "2026-12-19T03:09:22Z",
+      "samples_ns": [
+        2472019531,
+        2463603067,
+        2460398109
+      ],
+      "samples_ts": [
+        51.7795,
+        51.9564,
+        52.0241
+      ]
+    }
+  ],
+  "host": [
+    "CPU Linux-7.1.13+-aarch64-with-glibc2.43 load (0.98486328125, 2.349609375, 2.2568359375)",
+    "Composite 48850 mC",
+    "WiFi/BT Module Temp 53846 mC",
+    "NAND Flash Temperature 50403 mC",
+    "Battery Hotspot 40899 mC",
+    "Charge Regulator Temp 53645 mC",
+    "FreeANE Linux-7.1.13+-aarch64-with-glibc2.43 load (1.67626953125, 2.4541015625, 2.2919921875)",
+    "Composite 50850 mC",
+    "WiFi/BT Module Temp 53451 mC",
+    "NAND Flash Temperature 51750 mC",
+    "Battery Hotspot 40799 mC",
+    "Charge Regulator Temp 55634 mC"
+  ]
+}
