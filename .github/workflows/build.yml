@@ -1,0 +1,74 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Physical ANE runner
+        type: choice
+        options: [asahi, macos]
+        default: asahi
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: bash scripts/ci_build.sh
+      - if: runner.os == 'Linux'
+        run: CXX=clang++ UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
+
+  adapter:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api repos/allbilly/llama.cpp/commits/freeane --jq .sha)
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Review [FreeANE $GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) and [llama.cpp $sha]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$sha)." >> "$GITHUB_STEP_SUMMARY"
+
+  llama:
+    needs: adapter
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: allbilly/llama.cpp
+          ref: ${{ needs.adapter.outputs.sha }}
+          path: .ci/llama.cpp
+          persist-credentials: false
+      - run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
+
+  hardware:
+    needs: [build, adapter, llama]
+    if: >-
+      github.repository == 'allbilly/freeane' && github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !github.event.deleted
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/hardware.yml
+    with:
+      llama_commit: ${{ needs.adapter.outputs.sha }}
+      platform: ${{ inputs.platform || 'asahi' }}

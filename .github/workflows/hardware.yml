@@ -1,0 +1,70 @@
+name: hardware
+on:
+  workflow_call:
+    inputs:
+      llama_commit:
+        type: string
+        required: true
+      platform:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  check:
+    permissions:
+      actions: read
+      contents: read
+    if: >-
+      github.repository == 'allbilly/freeane' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require hardware environment reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.llama_commit }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          [[ $SHA =~ ^[0-9a-f]{40}$ && $PLATFORM =~ ^(asahi|macos)$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/environments/hardware" \
+            --jq '.protection_rules[] | select(.type=="required_reviewers") | .reviewers | length' |
+            grep -Eq '^[1-9][0-9]*$'
+
+  test:
+    needs: check
+    environment: hardware
+    runs-on: [self-hosted, ARM64, "freeane-${{ inputs.platform }}"]
+    concurrency:
+      group: freeane-${{ inputs.platform }}
+      cancel-in-progress: false
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: allbilly/llama.cpp
+          ref: ${{ inputs.llama_commit }}
+          path: .ci/llama.cpp
+          persist-credentials: false
+      - name: Verify revisions and test hardware
+        env:
+          SHA: ${{ inputs.llama_commit }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$SHA"
+          [[ "$PLATFORM:$(uname -s)" =~ ^(asahi:Linux|macos:Darwin)$ ]]
+          mkdir -p .ci/results
+          echo "FreeANE $GITHUB_SHA llama.cpp $SHA" > .ci/results/revisions.log
+          bash scripts/ci_llamacpp.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: freeane-${{ inputs.platform }}-${{ github.sha }}
+          path: .ci/results/
+          include-hidden-files: true
