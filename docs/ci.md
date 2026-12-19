@@ -14,9 +14,13 @@ The final command needs Python 3.9+, curl and, on Linux, taskset with CPUs 4-7
 available. It builds both linked and dynamically loaded GGML backends, requires
 successful `MUL_MAT` and real device submissions, and verifies the checksum of
 the pinned SmolLM2-135M-Instruct F16 model. It compares eight-token greedy
-completion text against a CPU-only plugin directory and reports three pp512
-and tg128 trials plus medians for each backend. Timings are informational.
-Logs and raw results go to `.ci/results/`.
+completion text against a CPU-only plugin directory, runs three alternated
+pp512 and tg128 rounds for each backend with `cpufreq`/thermal/load logging,
+and writes medians, ranges, CV% and FreeANE/CPU ratios to stdout and
+`$GITHUB_STEP_SUMMARY` (when set). Timings are informational; a warning is
+emitted when 1-minute host load reaches 3.0. Logs and raw results go to
+`.ci/results/`. On Linux, the hardware workflow also runs sanitized
+(`ASan`/`UBSan`) hardware CTest cases and collects system diagnostics.
 
 ## Device requirements
 
@@ -35,10 +39,12 @@ versions. Unsupported layouts or compiler failures cause preparation to fail.
 
 ## GitHub Actions
 
-Hosted jobs build static and shared libraries on ARM64 Linux and macOS,
-test installed C and C++ consumers and compile both GGML configurations
-against one resolved llama.cpp SHA. Linux also runs discovery tests and
-mocked allocation, mapping and submission failures without a device.
+Hosted jobs check formatting/shell syntax (`scripts/ci_format.sh`), build static
+and shared libraries on ARM64 Linux (`g++` and `clang++`) and macOS, test
+installed C and C++ consumers, and compile both GGML configurations against one
+resolved llama.cpp SHA. Linux also runs discovery tests, mocked allocation,
+mapping and submission failures without a device, and `ASAN_OPTIONS`+`UBSAN_OPTIONS`
+on sanitized hardware tests.
 Publish the adapter branch before enabling integration CI. For `allbilly/freeane`,
 configure the `hardware` environment with required reviewers, and restrict
 isolated self-hosted runners to the trusted hardware workflow. Use the labels

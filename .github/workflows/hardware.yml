@@ -54,6 +54,7 @@ jobs:
         env:
           SHA: ${{ inputs.llama_commit }}
           PLATFORM: ${{ inputs.platform }}
+          PYTHONUNBUFFERED: "1"
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$SHA"
@@ -62,9 +63,31 @@ jobs:
           echo "FreeANE $GITHUB_SHA llama.cpp $SHA" > .ci/results/revisions.log
           bash scripts/ci_llamacpp.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
         shell: bash
+      - name: Sanitized hardware tests
+        if: always() && runner.os == 'Linux'
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:allocator_may_return_null=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -eo pipefail
+          bash scripts/ci_build.sh sanitize
+          ctest --test-dir .ci/sanitize -R '^hardware' --output-on-failure --no-tests=error 2>&1 | tee .ci/results/sanitize-hw.log
+        shell: bash
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p .ci/results
+          {
+            uname -a
+            tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null || true
+            modinfo ane 2>&1 | head -20 || true
+            dmesg 2>&1 | tail -100 || true
+          } > .ci/results/system.txt 2>&1
+        shell: bash
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: freeane-${{ inputs.platform }}-${{ github.sha }}
           path: .ci/results/
+          if-no-files-found: warn
           include-hidden-files: true

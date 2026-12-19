@@ -35,14 +35,15 @@ def check_ops(mode):
     out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT")
     report = out + log
     cases = re.findall(r"MUL_MAT\(type_a=(\w+),.*OK", report)
-    # The 8192-wide cases exceed the macOS compiler's 4096-wide limit.
-    if len(cases) < (16 if linux else 2) or (linux and not {"q8_0", "f16"}.issubset(cases)):
+    # All 161 M >= 1 MUL_MAT cases on Linux; macOS limit excludes 8192-wide cases.
+    if len(cases) < (161 if linux else 2) or (linux and not {"q8_0", "f16"}.issubset(cases)):
         raise RuntimeError(f"{mode}: unexpected MUL_MAT coverage: {cases}")
     if not re.search(r"Backend FreeANE:.*OK", report) or not re.search(r"FreeANE: [1-9]\d* device submissions", report):
         raise RuntimeError(f"{mode}: missing successful FreeANE execution")
     if mode == "dl" and "loaded FreeANE backend" not in report:
         raise RuntimeError("FreeANE plugin did not load")
-    print(f"{mode}: {len(cases)} MUL_MAT cases passed")
+    print(f"{mode}: {len(cases)} MUL_MAT cases passed", flush=True)
+    return len(cases)
 
 
 def smollm():
@@ -63,29 +64,94 @@ def smollm():
     return model
 
 
-def benchmark(directory, model, backend):
+def log_host(label):
     with (results / "host.log").open("a") as f:
-        print(backend, platform.platform(), "load", os.getloadavg(), file=f)
+        print(label, platform.platform(), "load", os.getloadavg(), file=f)
+        for policy in sorted(Path("/sys/devices/system/cpu/cpufreq").glob("policy*")):
+            freq = policy / "scaling_cur_freq"
+            gov = policy / "scaling_governor"
+            if os.access(freq, os.R_OK) and os.access(gov, os.R_OK):
+                print(policy.name, gov.read_text().strip(), freq.read_text().strip(), "kHz", file=f)
         for sensor in Path("/sys/class/hwmon").glob("hwmon*/temp*_label"):
             value = sensor.with_name(sensor.name.replace("label", "input"))
             if os.access(value, os.R_OK) and os.access(sensor, os.R_OK):
                 print(sensor.read_text().strip(), value.read_text().strip(), "mC", file=f)
-    device, layers = ("none", "0") if backend == "CPU" else ("FreeANE", "99")
-    out, _ = run(directory, backend, "llama-bench", "-m", model, "-dev", device, "-ngl", layers,
-                 "-fa", "1", "-p", "512", "-n", "128", "-t", "4", "-r", "3", "-o", "json")
-    rows = json.loads(out)
-    if [(r["n_prompt"], r["n_gen"]) for r in rows] != [(512, 0), (0, 128)]:
-        raise RuntimeError("Unexpected benchmark rows")
-    for row in rows:
-        samples = row["samples_ts"]
-        if row["backends"] != backend or len(samples) != 3 or not all(math.isfinite(t) and t > 0 for t in samples):
-            raise RuntimeError(f"Invalid {backend} benchmark: {row}")
-        print(f'{backend} pp{row["n_prompt"]} tg{row["n_gen"]}: {samples}, median {statistics.median(samples):.2f} tok/s')
+
+
+def write_summary(ops_summary, smollm_line, merged, host_loads):
+    lines = [
+        "### FreeANE hardware results",
+        "",
+        f"- **Ops:** {ops_summary}",
+        f"- **SmolLM2 greedy:** {smollm_line}",
+    ]
+    if host_loads:
+        lines.append(f"- **1-min host load:** {min(host_loads):.2f}–{max(host_loads):.2f}")
+        if max(host_loads) >= 3.0:
+            print(f"::warning::High host load ({max(host_loads):.2f}) during benchmark; TPS may be noisy.", flush=True)
+    lines += [
+        "",
+        "| Workload | Backend | Median tok/s | Range | CV | FreeANE / CPU |",
+        "| --- | --- | ---: | ---: | ---: | ---: |",
+    ]
+    for wl, np, ng in (("pp512", 512, 0), ("tg128", 0, 128)):
+        cpu_row = next(r for r in merged["CPU"] if (r["n_prompt"], r["n_gen"]) == (np, ng))
+        ane_row = next(r for r in merged["FreeANE"] if (r["n_prompt"], r["n_gen"]) == (np, ng))
+        cpu_med = statistics.median(cpu_row["samples_ts"])
+        for name, row in (("CPU", cpu_row), ("FreeANE", ane_row)):
+            s = row["samples_ts"]
+            med = statistics.median(s)
+            cv = 100.0 * statistics.stdev(s) / statistics.mean(s) if len(s) > 1 else 0.0
+            lines.append(
+                f"| `{wl}` | {name} | {med:.3f} | {min(s):.3f}–{max(s):.3f} | {cv:.1f}% | **{med / cpu_med:.2f}×** |"
+            )
+    text = "\n".join(lines) + "\n"
+    print("\n" + text, end="", flush=True)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a") as f:
+            f.write(text)
+
+
+def benchmark_alternated(cpu_dir, ane_dir, model, rounds=3):
+    merged = {"CPU": None, "FreeANE": None}
+    host_loads = []
+    for r in range(rounds):
+        for backend, directory, device, layers in (
+            ("CPU", cpu_dir, "none", "0"),
+            ("FreeANE", ane_dir, "FreeANE", "99"),
+        ):
+            host_loads.append(os.getloadavg()[0])
+            log_host(f"{backend} round {r + 1}")
+            out, _ = run(directory, f"{backend}-{r + 1}", "llama-bench", "-m", model,
+                         "-dev", device, "-ngl", layers, "-fa", "1", "-p", "512",
+                         "-n", "128", "-t", "4", "-r", "1", "-o", "json")
+            rows = json.loads(out)
+            if [(row["n_prompt"], row["n_gen"]) for row in rows] != [(512, 0), (0, 128)]:
+                raise RuntimeError("Unexpected benchmark rows")
+            if merged[backend] is None:
+                merged[backend] = rows
+            else:
+                for dst, src in zip(merged[backend], rows):
+                    dst["samples_ns"].extend(src["samples_ns"])
+                    dst["samples_ts"].extend(src["samples_ts"])
+    for backend, rows in merged.items():
+        for row in rows:
+            samples = row["samples_ts"]
+            if row["backends"] != backend or len(samples) != rounds or not all(math.isfinite(t) and t > 0 for t in samples):
+                raise RuntimeError(f"Invalid {backend} benchmark: {row}")
+            row["avg_ts"] = statistics.mean(samples)
+            row["stddev_ts"] = statistics.stdev(samples) if len(samples) > 1 else 0.0
+            med = statistics.median(samples)
+            cv = 100.0 * row["stddev_ts"] / row["avg_ts"]
+            print(f'{backend} pp{row["n_prompt"]} tg{row["n_gen"]}: {samples}, median {med:.2f} tok/s (CV {cv:.1f}%)', flush=True)
+        (results / (backend + ".out")).write_text(json.dumps(rows, indent=2) + "\n")
+    return merged, host_loads
 
 
 def main():
-    check_ops("linked")
-    check_ops("dl")
+    linked = check_ops("linked")
+    dl = check_ops("dl")
     model = smollm()
     # GGML searches both the executable directory and cwd for plugins.
     with tempfile.TemporaryDirectory(dir=results.parent) as tmp:
@@ -101,10 +167,11 @@ def main():
             raise RuntimeError("SmolLM2 device isolation or decode failed")
         if not ref.startswith(prompt) or not ref[len(prompt):].strip() or ref != actual:
             raise RuntimeError("SmolLM2 greedy text mismatch")
-        print(f"SmolLM2: matched 8-token completion, {submitted[1]} device submissions")
+        smollm_line = f"matched 8-token completion, {submitted[1]} device submissions"
+        print(f"SmolLM2: {smollm_line}", flush=True)
         (results / "host.log").write_text("")
-        benchmark(cpu, model, "CPU")
-        benchmark(plugins, model, "FreeANE")
+        merged, host_loads = benchmark_alternated(cpu, plugins, model)
+        write_summary(f"linked {linked}, dl {dl} MUL_MAT cases passed", smollm_line, merged, host_loads)
 
 
 if __name__ == "__main__":

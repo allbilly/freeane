@@ -16,17 +16,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
+        include:
+          - os: ubuntu-24.04-arm
+            cxx: g++
+          - os: ubuntu-24.04-arm
+            cxx: clang++
+          - os: macos-15
+            cxx: clang++
+    env:
+      CXX: ${{ matrix.cxx }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - if: runner.os == 'Linux' && matrix.cxx == 'g++'
+        run: bash scripts/ci_format.sh
+      - if: runner.os == 'Linux' && matrix.cxx == 'clang++'
+        run: sudo apt-get update && sudo apt-get install -y clang
       - run: bash scripts/ci_build.sh
       - run: bash scripts/ci_build.sh shared
-      - if: runner.os == 'Linux'
-        run: CXX=clang++ UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.cxx == 'clang++'
+        run: UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
+      - if: runner.os == 'Linux' && matrix.cxx == 'g++'
         run: |
           cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build .ci/oracle -j4
