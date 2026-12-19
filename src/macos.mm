@@ -1,0 +1,245 @@
+#include "freeane.h"
+#include "scaling.h"
+#import <Foundation/Foundation.h>
+#import <IOSurface/IOSurface.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <stdexcept>
+
+// Resolve private classes at runtime; do not link the private framework.
+@protocol FreeANEPrivate
++ (unsigned)numANECores;
++ (id)modelWithMILText:(NSData *)text weights:(NSDictionary *)weights optionsPlist:(id)options;
++ (id)inMemoryModelWithDescriptor:(id)descriptor;
++ (id)objectWithIOSurface:(IOSurfaceRef)surface;
++ (id)requestWithInputs:(NSArray *)inputs inputIndices:(NSArray *)ii outputs:(NSArray *)outputs
+          outputIndices:(NSArray *)oi procedureIndex:(NSNumber *)index;
+- (NSString *)hexStringIdentifier;
+- (NSDictionary *)modelAttributes;
+- (BOOL)compileWithQoS:(unsigned)qos options:(NSDictionary *)opts error:(NSError **)error;
+- (BOOL)loadWithQoS:(unsigned)qos options:(NSDictionary *)opts error:(NSError **)error;
+- (BOOL)evaluateWithQoS:(unsigned)qos options:(NSDictionary *)opts request:(id)req error:(NSError **)error;
+- (BOOL)unloadWithQoS:(unsigned)qos error:(NSError **)error;
+@end
+
+namespace {
+constexpr int batch = 32;
+
+Class<FreeANEPrivate> api(NSString * name) { return (Class<FreeANEPrivate>)NSClassFromString(name); }
+
+struct surface {
+    IOSurfaceRef ref = nullptr;
+    size_t stride = 0, width = 0, height = 0;
+    ~surface() { if (ref) CFRelease(ref); }
+    id bind(NSDictionary * desc, size_t rows, size_t cols) {
+        height = rows;
+        width = cols*2;
+        stride = [desc[@"RowStride"] unsignedLongLongValue];
+        size_t bytes = [desc[@"BatchStride"] unsignedLongLongValue];
+        if (![desc[@"Type"] isEqual:@"Float16"] || [desc[@"Channels"] intValue] != 1 ||
+            [desc[@"Height"] unsignedLongLongValue] != rows || [desc[@"Width"] unsignedLongLongValue] != cols ||
+            stride < width || bytes > (256u<<20) || stride > bytes/rows) return nil;
+        ref = IOSurfaceCreate((__bridge CFDictionaryRef)@{
+            (__bridge id)kIOSurfaceWidth:@(bytes), (__bridge id)kIOSurfaceHeight:@1,
+            (__bridge id)kIOSurfaceBytesPerElement:@1, (__bridge id)kIOSurfaceBytesPerRow:@(bytes),
+            (__bridge id)kIOSurfaceAllocSize:@(bytes)});
+        return ref ? [api(@"_ANEIOSurfaceObject") objectWithIOSurface:ref] : nil;
+    }
+    bool transfer(void * data, bool read) {
+        IOSurfaceLockOptions flags = read ? kIOSurfaceLockReadOnly : (IOSurfaceLockOptions)0;
+        if (IOSurfaceLock(ref, flags, nullptr)) return false;
+        auto base = static_cast<char *>(IOSurfaceGetBaseAddress(ref));
+        for (size_t i = 0; base && i < height; ++i) {
+            auto row = static_cast<char *>(data) + i*width;
+            if (read) std::memcpy(row, base+i*stride, width);
+            else std::memcpy(base+i*stride, row, width);
+        }
+        return !IOSurfaceUnlock(ref, flags, nullptr) && base;
+    }
+};
+
+// Share a compiled MIL program per shape. Weights are a second input.
+struct program {
+    id<FreeANEPrivate> model = nil;
+    id request = nil;
+    NSString * directory = nil;
+    bool loaded = false;
+    surface lhs, rhs, result;
+    std::vector<__fp16> input, output;
+    const freeane_weight * resident = nullptr;
+    ~program() {
+        @autoreleasepool {
+            @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
+            @catch (NSException * ex) { NSLog(@"FreeANE unload: %@", ex); }
+            if (directory) [[NSFileManager defaultManager] removeItemAtPath:directory error:nullptr];
+        }
+    }
+    bool build(int n, int k) {
+        input.resize(batch*k);
+        output.resize(batch*n);
+        NSString * mil = [NSString stringWithFormat:
+            @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
+             " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
+             " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
+             " tensor<fp16,[1,1,%d,%d]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)"
+             "[name=string(\"product\")];\n } -> (product);\n}\n", batch,k,n,k,batch,n];
+        NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
+        id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
+        if (!desc) return false;
+        model = [api(@"_ANEInMemoryModel") inMemoryModelWithDescriptor:desc];
+        NSString * key = [model hexStringIdentifier];
+        if (key.length < 32 || key.length > 240 || [key rangeOfCharacterFromSet:
+            [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF_"] invertedSet]].location != NSNotFound) return false;
+        NSString * path = [NSTemporaryDirectory() stringByAppendingPathComponent:key];
+        if (mkdir(path.fileSystemRepresentation, 0700)) { std::perror("FreeANE staging"); return false; }
+        directory = path;
+        NSError * error = nil;
+        if (![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
+            ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {
+            NSLog(@"FreeANE compile/load: %@", error);
+            return false;
+        }
+        loaded = true;
+        NSDictionary * attrs = [model modelAttributes];
+        NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
+        NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
+        NSArray * outputs = net[@"LiveOutputList"];
+        if (symbols.count != 2 || outputs.count != 1) return false;
+        id x = nil, w = nil;
+        NSUInteger ix = NSNotFound, iw = NSNotFound;
+        for (NSDictionary * port in net[@"LiveInputList"]) {
+            NSUInteger index = [symbols indexOfObject:port[@"Symbol"]];
+            if ([port[@"Name"] isEqual:@"lhs"] && !x) { ix = index; x = lhs.bind(port, batch, k); }
+            else if ([port[@"Name"] isEqual:@"rhs"] && !w) { iw = index; w = rhs.bind(port, n, k); }
+            else return false;
+        }
+        id y = result.bind(outputs[0], batch, n);
+        if (!x || !w || !y || ix >= 2 || iw >= 2 || ix == iw) return false;
+        request = [api(@"_ANERequest") requestWithInputs:@[x,w] inputIndices:@[@(ix),@(iw)]
+                    outputs:@[y] outputIndices:@[@0] procedureIndex:@0];
+        return request != nil;
+    }
+};
+}
+
+struct freeane_device {
+    std::mutex mutex;
+    uint64_t submissions = 0;
+    std::map<std::pair<int,int>, std::weak_ptr<program>> programs;
+};
+
+struct freeane_weight {
+    freeane_device * device;
+    int n, k;
+    float limit;
+    std::vector<uint16_t> data;
+    std::shared_ptr<program> op;
+};
+
+freeane_device * freeane_open() {
+    @autoreleasepool {
+        static void * framework = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW);
+        @try {
+            if (!framework || ![api(@"_ANEDeviceInfo") numANECores] ||
+                ![NSClassFromString(@"_ANERequest") respondsToSelector:@selector(requestWithInputs:inputIndices:outputs:outputIndices:procedureIndex:)] ||
+                ![NSClassFromString(@"_ANEInMemoryModel") instancesRespondToSelector:@selector(evaluateWithQoS:options:request:error:)]) return nullptr;
+            return new (std::nothrow) freeane_device;
+        } @catch (NSException * ex) { NSLog(@"FreeANE probe: %@", ex); return nullptr; }
+    }
+}
+
+void freeane_close(freeane_device * d) { delete d; }
+
+uint64_t freeane_submissions(freeane_device * d) {
+    std::lock_guard<std::mutex> lock(d->mutex);
+    return d->submissions;
+}
+
+int freeane_supported(int n, int k) {
+    return n >= 192 && n <= 4096 && n % 32 == 0 && k >= 192 && k <= 4096 && k % 32 == 0 && n*k <= (1<<23);
+}
+
+freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) try {
+    if (!d || !w || !freeane_supported(n, k)) return nullptr;
+    float bound = 1;
+    for (int i = 0; i < n; ++i) {
+        float sum = 0;
+        for (int j = 0; j < k; ++j) {
+            __fp16 v;
+            std::memcpy(&v, w+i*k+j, 2);
+            sum += std::fabs(float(v));
+        }
+        if (!std::isfinite(sum)) return nullptr;
+        bound = std::max(bound, sum);
+    }
+    std::lock_guard<std::mutex> lock(d->mutex);
+    auto & slot = d->programs[{n,k}];
+    auto op = slot.lock();
+    if (!op) {
+        op = std::make_shared<program>();
+        @autoreleasepool {
+            @try { if (!op->build(n,k)) return nullptr; }
+            @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
+        }
+        slot = op;
+    }
+    return new freeane_weight{d, n, k, 32768.f/bound, {w, w+n*k}, op};
+} catch (const std::exception & e) {
+    std::fprintf(stderr, "FreeANE: prepare %dx%d: %s\n", n, k, e.what());
+    return nullptr;
+}
+
+void freeane_weight_free(freeane_weight * p) {
+    if (!p) return;
+    std::lock_guard<std::mutex> lock(p->device->mutex);
+    if (p->op->resident == p) p->op->resident = nullptr;
+    delete p;
+}
+
+int freeane_run(const freeane_weight * p, int m, const float * x, float * y) try {
+    if (!p || !x || !y || m < 1) return 0;
+    std::lock_guard<std::mutex> lock(p->device->mutex);
+    auto & op = *p->op;
+    if (op.resident != p) {
+        op.resident = nullptr;
+        if (!op.rhs.transfer(const_cast<uint16_t *>(p->data.data()), false)) return 0;
+        op.resident = p;
+    }
+    while (m) {
+        int rows = std::min(m, batch);
+        float scale[batch];
+        for (int i = 0; i < rows; ++i) {
+            if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i])) return 0;
+        }
+        std::fill(op.input.begin()+rows*p->k, op.input.end(), 0.f);
+        if (!op.lhs.transfer(op.input.data(), false)) return 0;
+        @autoreleasepool {
+            NSError * error = nil;
+            @try {
+                if (![op.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
+                    NSLog(@"FreeANE evaluate: %@", error);
+                    return 0;
+                }
+            } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
+        }
+        ++p->device->submissions;
+        if (!op.result.transfer(op.output.data(), true)) return 0;
+        for (int i = 0; i < rows*p->n; ++i) {
+            y[i] = op.output[i] / scale[i/p->n];
+            if (!std::isfinite(y[i])) return 0;
+        }
+        m -= rows;
+        x += rows*p->k;
+        y += rows*p->n;
+    }
+    return 1;
+} catch (const std::exception & e) {
+    std::fprintf(stderr, "FreeANE: evaluate: %s\n", e.what());
+    return 0;
+}
