@@ -19,6 +19,16 @@ namespace {
 constexpr int batch = 32, max_k = 4096, max_n = 16384, td_size = 504;
 constexpr size_t cmd_size = sizeof(ane_linear_template);
 
+#ifdef FREEANE_SIM
+using half_t = _Float16;
+struct buffer {
+    void * data = nullptr;
+    bool allocate(int, size_t bytes) { return (data = std::calloc(1, bytes)) != nullptr; }
+    ~buffer() { std::free(data); }
+};
+struct connection { int fd = 0; };
+#else
+using half_t = __fp16;
 // Asahi ane_accel UAPI (Eileen Yoon).
 struct bo_init { uint32_t handle, pad; uint64_t size, offset; };
 struct bo_free { uint32_t handle, pad; };
@@ -64,13 +74,14 @@ bool supported_host() {
     if (!realpath("/sys/class/accel/accel0/device/driver", data)) return false;
     return std::strcmp(std::strrchr(data, '/'), "/ane") == 0;
 }
+#endif
 }
 
 struct freeane_device {
     std::mutex mutex;
     connection driver;
     buffer input, output, bootstrap, scratch, bias, constants;
-    __fp16 x[max_k*batch], y[max_n*batch];
+    half_t x[max_k*batch], y[max_n*batch];
     uint64_t submissions = 0;
 };
 
@@ -82,10 +93,16 @@ struct freeane_weight {
 };
 
 freeane_device * freeane_open() {
+#ifndef FREEANE_SIM
     if (!supported_host()) return nullptr;
+#endif
     std::unique_ptr<freeane_device> d(new (std::nothrow) freeane_device);
     if (!d) return nullptr;
+#ifdef FREEANE_SIM
+    int fd = 0;
+#else
     int fd = d->driver.fd = open("/dev/accel/accel0", O_RDWR | O_CLOEXEC);
+#endif
     if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, sizeof(d->y)) ||
         !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
         !d->bias.allocate(fd, max_n*2) || !d->constants.allocate(fd, 16384)) return nullptr;
@@ -130,7 +147,7 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     for (int j = 0; j < k; ++j) {
         for (int i = 0; i < n; ++i) {
             uint16_t bits = w[i*k+j];
-            __fp16 v;
+            half_t v;
             std::memcpy(&v, &bits, 2);
             sums[i] += std::fabs(float(v));
             packed[j*N+i] = bits;
@@ -169,6 +186,11 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
         std::memcpy(d->input.data, d->x, batch*K*2);
         // Poison output with NaNs so incomplete submissions cannot return stale results.
         std::memset(d->output.data, 0xff, rows*N*2);
+#ifdef FREEANE_SIM
+        extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
+        if (!simulate_linear(p->command.data, d->input.data, p->weights.data,
+                             d->output.data, rows, p->n, K, N)) return 0;
+#else
         submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
             d->scratch.bo.handle, d->input.bo.handle, p->weights.bo.handle, d->bias.bo.handle,
             d->output.bo.handle}, d->bootstrap.bo.handle, 0};
@@ -176,6 +198,7 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
             std::perror("FreeANE submit");
             return 0;
         }
+#endif
         ++d->submissions;
         std::memcpy(d->y, d->output.data, rows*N*2);
         for (int i = 0; i < rows; ++i) {

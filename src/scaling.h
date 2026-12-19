@@ -13,6 +13,6 @@ bool scale_row(const float * x, int k, float limit, T * out, float & scale) {
     }
     int shift = peak ? int(std::floor(std::log2(limit) - std::log2(peak))) : 0;
     scale = std::ldexp(1.f, std::max(-126, std::min(126, shift)));
-    for (int j = 0; j < k; ++j) out[j] = x[j]*scale;
+    for (int j = 0; j < k; ++j) out[j] = static_cast<T>(x[j]*scale);
     return true;
 }
