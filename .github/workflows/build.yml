@@ -23,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/ci_build.sh
+      - run: bash scripts/ci_build.sh shared
       - if: runner.os == 'Linux'
         run: CXX=clang++ UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
 

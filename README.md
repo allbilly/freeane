@@ -2,7 +2,7 @@
 
 FreeANE runs FP16 matrix multiplication on the Apple Neural Engine from C or
 C++. It uses the `ane` kernel driver directly on Asahi Linux and Apple's
-private `AppleNeuralEngine.framework` on macOS. The static library needs no
+private `AppleNeuralEngine.framework` on macOS. The library needs no
 Python, `ane.so` or third-party ANE SDK.
 
 The C API may change.
@@ -23,7 +23,7 @@ iBoot preloads the firmware. Use one ANE process at a time.
 
 ```sh
 sudo modprobe ane
-test -r /dev/accel/accel0 && test -w /dev/accel/accel0
+ls -l /dev/accel/accel*
 ```
 
 Build from the FreeANE root with CMake and a native ARM64 compiler.
@@ -36,8 +36,10 @@ ctest --test-dir build --output-on-failure
 cmake --install build
 ```
 
-The `api` test runs without a device. The `hardware` test requires a working
-ANE. To run just the API test, use `ctest --test-dir build -R '^api$'`.
+The Linux runtime finds the base M1 ANE by device-tree compatibility and
+checks the opened DRM node. Its number can vary. Use
+`ctest --test-dir build -E '^hardware'` for device-independent checks.
+The default build is static. Use `-DBUILD_SHARED_LIBS=ON` for a shared library.
 
 ### Matrix multiplication
 
@@ -103,7 +105,7 @@ The [C API](include/freeane.h) computes `Y = X W^T` synchronously.
 
 | Array | Dimensions | Element type        |
 | ----- | ---------- | ------------------- |
-| X     | M × K      | `float`             |
+| X     | M × K      | `float` or `uint16_t` binary16 |
 | W     | N × K      | `uint16_t` binary16 |
 | Y     | M × N      | `float`             |
 
@@ -138,13 +140,21 @@ int main(void) {
 }
 ```
 
-Prepare `W` once and reuse the plan for subsequent inputs. `freeane_run`
+For one call use `freeane_matmul(dev, m, n, k, x, w, y)` as in
+[examples/matmul.c](examples/matmul.c). For repeated calls, prepare `W`
+once and reuse the plan for subsequent inputs. For binary16 activations
+use `freeane_matmul_fp16` or `freeane_run_fp16` with the same weight plan.
+Both variants return FP32 output and apply the same scaling. `freeane_run`
 returns 1 on success. Discard the output on failure. Free plans before
 closing the device. FreeANE scales rows by powers of two before FP16
 conversion and reverses that scaling on output. Expect rounding differences.
 
-For CMake, use `find_package(freeane CONFIG REQUIRED)` and link
+After a Linux submission error, release all plans, close the device and
+open it again. Invalid inputs and allocation failures leave it usable.
+
+For CMake, use `find_package(freeane 0.1 CONFIG REQUIRED)` and link
 `freeane::freeane`. See [tests/matmul.cpp](tests/matmul.cpp) for plan reuse.
+Static linking from C requires a C++ compiler, enabled by the package.
 
 ## License and references
 

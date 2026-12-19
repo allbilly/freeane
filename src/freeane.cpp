@@ -1,4 +1,5 @@
 #include "freeane.h"
+#include "device.h"
 #include "scaling.h"
 #include "h13g_linear.h"
 #include <algorithm>
@@ -6,7 +7,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -45,7 +45,7 @@ struct buffer {
         fd = device;
         const size_t page = getpagesize();
         bo.size = (bytes + page - 1) & ~(page - 1);
-        if (ioctl(fd, _IOWR('d', 0x41, bo_init), &bo) || !bo.handle) return false;
+        if (ioctl(fd, _IOWR('d', 0x41, bo_init), static_cast<void *>(&bo)) || !bo.handle) return false;
         data = mmap(nullptr, bo.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, bo.offset);
         return data != MAP_FAILED;
     }
@@ -53,7 +53,7 @@ struct buffer {
         if (data != MAP_FAILED) munmap(data, bo.size);
         if (bo.handle) {
             bo_free request {bo.handle, 0};
-            ioctl(fd, _IOWR('d', 0x42, bo_free), &request);
+            ioctl(fd, _IOWR('d', 0x42, bo_free), static_cast<void *>(&request));
         }
     }
 };
@@ -63,16 +63,6 @@ struct connection {
     ~connection() { if (fd >= 0) close(fd); }
 };
 
-bool supported_host() {
-    char data[4096];
-    int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
-    ssize_t bytes = read(fd, data, sizeof(data));
-    close(fd);
-    if (bytes <= 0 || !memmem(data, bytes, "apple,t8103", sizeof("apple,t8103"))) return false;
-    if (!realpath("/sys/class/accel/accel0/device/driver", data)) return false;
-    return std::strcmp(std::strrchr(data, '/'), "/ane") == 0;
-}
 #endif
 }
 
@@ -82,6 +72,7 @@ struct freeane_device {
     buffer input, output, bootstrap, scratch, bias, constants;
     half_t x[max_k*batch], y[max_n*batch];
     uint64_t submissions = 0;
+    bool retired = false;
 };
 
 struct linear_tile {
@@ -99,15 +90,12 @@ struct freeane_weight {
 };
 
 freeane_device * freeane_open() {
-#ifndef FREEANE_SIM
-    if (!supported_host()) return nullptr;
-#endif
     std::unique_ptr<freeane_device> d(new (std::nothrow) freeane_device);
     if (!d) return nullptr;
 #ifdef FREEANE_SIM
     int fd = 0;
 #else
-    int fd = d->driver.fd = open("/dev/accel/accel0", O_RDWR | O_CLOEXEC);
+    int fd = d->driver.fd = h13g::open_device();
 #endif
     if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, sizeof(d->y)) ||
         !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
@@ -118,6 +106,7 @@ freeane_device * freeane_open() {
 void freeane_close(freeane_device * d) { delete d; }
 
 uint64_t freeane_submissions(freeane_device * d) {
+    if (!d) return 0;
     std::lock_guard<std::mutex> lock(d->mutex);
     return d->submissions;
 }
@@ -163,6 +152,7 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
 freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) {
     if (!d || !w || !freeane_supported(n, k)) return nullptr;
     std::lock_guard<std::mutex> lock(d->mutex);
+    if (d->retired) return nullptr;
     std::unique_ptr<freeane_weight> p(new (std::nothrow) freeane_weight);
     if (!p) return nullptr;
     p->device = d;
@@ -189,8 +179,9 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
+template<class Input>
 static int run_tile(freeane_device * d, const linear_tile * p, int m,
-                    const float * x, float * y, size_t x_stride, size_t y_stride,
+                    const Input * x, float * y, size_t x_stride, size_t y_stride,
                     const uint16_t * raw_x, uint16_t * raw_y) {
     const int K = p->pitch_k, N = p->pitch_n;
     std::memcpy(d->bootstrap.data, p->command.data, td_size);
@@ -216,7 +207,8 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
         submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
             d->scratch.bo.handle, d->input.bo.handle, p->weights.bo.handle, d->bias.bo.handle,
             d->output.bo.handle}, d->bootstrap.bo.handle, 0};
-        if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), &request)) {
+        if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
+            d->retired = true;
             std::perror("FreeANE submit");
             return 0;
         }
@@ -250,10 +242,13 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
     return 1;
 }
 
-int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
+template<class Input>
+static int run(const freeane_weight * p, int m, const Input * x, float * y) {
     if (!p || m < 1 || !x || !y ||
-        size_t(m) > PTRDIFF_MAX/sizeof(float)/size_t(std::max(p->n, p->k))) return 0;
+        size_t(m) > PTRDIFF_MAX/sizeof(Input)/size_t(p->k) ||
+        size_t(m) > PTRDIFF_MAX/sizeof(float)/size_t(p->n)) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
+    if (p->device->retired) return 0;
     // K chunks for each output stripe are consecutive. The first overwrites
     // the output; later chunks add their independently rescaled FP32 values.
     for (size_t i = 0; i < p->count; ++i) {
@@ -263,11 +258,20 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
     return 1;
 }
 
+int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
+    return run(p, m, x, y);
+}
+
+int freeane_run_fp16(const freeane_weight * p, int m, const uint16_t * x, float * y) {
+    return run(p, m, x, y);
+}
+
 #ifdef FREEANE_RAW_PROBES
 // Test-only: finite binary16 inputs, no scale or nonfinite output filtering.
 extern "C" int freeane_probe(const freeane_weight * p, int m, const uint16_t * x, uint16_t * y) {
     if (!p || p->count != 1 || m < 1 || !x || !y) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    return run_tile(p->device, &p->tiles[0], m, nullptr, nullptr, p->k, p->n, x, y);
+    if (p->device->retired) return 0;
+    return run_tile<float>(p->device, &p->tiles[0], m, nullptr, nullptr, p->k, p->n, x, y);
 }
 #endif

@@ -157,6 +157,7 @@ freeane_device * freeane_open() {
 void freeane_close(freeane_device * d) { delete d; }
 
 uint64_t freeane_submissions(freeane_device * d) {
+    if (!d) return 0;
     std::lock_guard<std::mutex> lock(d->mutex);
     return d->submissions;
 }
@@ -202,7 +203,8 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
-int freeane_run(const freeane_weight * p, int m, const float * x, float * y) try {
+template<class Input>
+static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
     auto & op = *p->op;
@@ -242,4 +244,12 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) try
 } catch (const std::exception & e) {
     std::fprintf(stderr, "FreeANE: evaluate: %s\n", e.what());
     return 0;
+}
+
+int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
+    return run(p, m, x, y);
+}
+
+int freeane_run_fp16(const freeane_weight * p, int m, const uint16_t * x, float * y) {
+    return run(p, m, x, y);
 }

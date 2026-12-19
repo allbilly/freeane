@@ -1,64 +1,62 @@
 # FreeANE compared with FreeRKNPU
 
-Review of FreeANE `c7acc1a` plus the [measurement tools](performance.md)
-against [FreeRKNPU `be91d454`](https://github.com/allbilly/freerknpu/tree/be91d45487c7941a61db634d2558efe6870cdfcf).
-This compares capabilities and release checks. The boards, memory systems,
-worker policies and test protocols differ, so their throughput figures are
-not a controlled hardware comparison.
+Compared with [FreeRKNPU `be91d45`](https://github.com/allbilly/freerknpu/tree/be91d45487c7941a61db634d2558efe6870cdfcf),
+the upstream HEAD checked during this review. Both libraries build device
+commands directly and expose synchronous `X Wᵀ` through C. The boards,
+clocks and drivers differ; throughput numbers are specific to each platform.
 
-## What already works
+## Runtime and API
 
-- A synchronous C API with reusable FP16 weights, batched matrix multiplication,
-  a static CMake package and a separate llama.cpp backend. FreeANE accepts
-  FP32 activations and returns FP32 output. FreeRKNPU accepts FP16 activations.
-- Base M1 Linux hardware tests, linked and dynamically loaded GGML tests
-  (16 cases each), checksum-pinned SmolLM2 F16 inference, CPU comparison and
-  a prepared-weight roofline. Q8_0 weights are converted to FP16 by GGML.
-- Workflow definitions for hosted ARM64 builds, Linux sanitizers, pinned
-  llama.cpp revisions, protected physical runners and log artifacts. Local
-  tests passed on M1 Linux. Workflow files alone do not demonstrate a hosted
-  run, reviewer configuration or access to a physical Mac.
+| Capability | FreeRKNPU | FreeANE on Linux |
+| --- | --- | --- |
+| Target | RK3588/S, vendor `rknpu` or mainline `rocket` | Base M1 T8103, Asahi `ane` |
+| Input / weights / output | FP16 / FP16 / FP32 | FP16 or FP32 / FP16 / FP32 |
+| Dimensions | M ≤ 512, K ≤ 4096, positive N | Positive M/N/K, bounded by address space and available memory |
+| Execution | One call or reusable weights | `freeane_matmul[_fp16]` or `freeane_prepare` and `freeane_run[_fp16]` |
+| Discovery | Driver selection and fallback | Scan accelerator nodes, verify device-tree ID, device number, DRM name and major version |
+| Error reporting | Negative errno | Existing null/zero convention; discard output on failure |
+| Ownership | Device close frees live weights | Caller releases plans before device close |
+| Distribution | Static/shared CMake packages | Static by default, optional shared, versioned CMake package |
 
-## Before publishing the first integration
+FreeANE splits M, N and K into native submissions. K partials are rescaled
+and added in FP32 on the host. See the [encoder and tiling notes](h13g-linear.md).
+The FP16 activation path reads binary16 bit patterns directly, applies the
+same finite-value checks and power-of-two scaling as FP32 inputs, and uses
+the same prepared plans. The test-only raw probe bypasses scaling.
 
-| Priority | Gap                     | Smallest useful change                                                                                                        |
-| -------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 1        | Distribution rights     | Original FreeANE code is MIT-licensed (`LICENSE`, `license_note.md`). Preserve the Asahi UAPI notice (`LICENSE.ane-uapi`). |
-| 2        | Reproducible dependency | Publish matching revisions, add a CMake package version file and test a clean install. Pin a tested FreeANE version in llama.cpp. |
-| 3        | Consumer compatibility  | Compile and run independent C and C++ consumers against the installed package. Check C++ runtime linkage from a C-only project.  |
-| 4        | Error handling          | Specify status codes, invalid arguments, device loss, partial-output validity and reopen behavior. Test allocation and ioctl failures without hardware. |
-| 5        | Discovery               | Replace the fixed `accel0` assumption with tested node discovery and ABI checks. Reject wrong drivers and unsupported SoCs.      |
-| 6        | Release evidence        | Record hosted build and approved hardware job links for each supported platform. Keep macOS experimental until tested on a Mac. |
+Linux releases partially prepared buffers on failure. Invalid inputs and
+allocation failures leave the device available. A failed submit retires
+that handle: release the plans, close, reopen and prepare again. Calls on
+one device serialize; callers must finish using a handle before freeing it.
+The API retains these ownership and return conventions for existing clients.
 
-The Linux driver currently returns null or zero on failure. Discard the whole
-output if `freeane_run` fails: earlier row batches may already have completed.
-Destroy weights before closing the device. FreeRKNPU's negative errno codes,
-device retirement rules and close semantics do not transfer to FreeANE.
+## Verification
 
-## Follow-up work
+- `scripts/ci_build.sh` checks C and C++ callers against the installed
+  package, including a C-only CMake project. Use `shared` for shared
+  libraries and `sanitize` for Linux address and undefined-behavior checks.
+- `tests/discovery.cpp` uses temporary sysfs fixtures and mocked DRM version
+  responses. `tests/runtime.cpp` uses file-backed mappings and injected
+  allocation, mapping and submit failures. Neither opens an ANE device.
+- `tests/matmul.cpp` checks dense and sparse matrices, odd tails, scaling,
+  invalid activations, plan reuse and switching weights. The ORACLE and RTL
+  builds exercise the same public API. The physical M1 also runs the
+  [C example](../examples/matmul.c).
+- The [integration pipeline](ci.md) runs linked and dynamically loaded GGML
+  `MUL_MAT` tests and compares SmolLM2 greedy text with a CPU-only run.
+  The GGML adapter resides in the separate llama.cpp repository.
 
-- **Testing.** FreeRKNPU has dedicated C API, discovery, mocked runtime and
-  installed consumer tests. FreeANE's hardware-free API test is limited.
-  Add stale weights, non-finite input, partial initialization, cleanup and
-  failure recovery cases. Test GGML cache invalidation on writable buffers.
-  Compare greedy token IDs in CI; the current script compares completion text.
-- **Performance.** FreeRKNPU's published llama.cpp comparison alternates CPU
-  and accelerator runs with clock checks. Its separate regression gate compares
-  prepared and unprepared accelerator matmul latencies to stored baselines.
-  FreeANE reports three samples without enforcing a threshold. Alternate
-  backend order, record runner-specific variance and establish a repeatable
-  baseline before adding a gate. Track prepared and cold weights separately.
-  The current roofline measures prepared GGML calls only.
-- **Packaging and maintenance.** Add a minimal C example, contributor guide
-  and formatter check. FreeRKNPU tests shared and static libraries. FreeANE
-  currently builds a static archive; the dynamic GGML plugin is a separate
-  artifact. A shared FreeANE library is optional.
-- **Device scope.** FreeRKNPU supports two Linux driver families. FreeANE
-  has one verified Linux target and an experimental macOS implementation.
-  See the [generation proposal](omarchy-ane.md) before adding another device.
+## Platform differences and remaining work
 
-Keep the first llama.cpp PR focused on `MUL_MAT`. A one-shot API, fusion,
-hybrid scheduling and additional ANE generations can be evaluated separately.
+The Rockchip-specific driver selector, vendor exclusive mode and clock
+controls have no verified counterpart on this M1 driver. FreeANE requires
+one ANE client at a time. DRM version checks identify the driver family;
+they cannot negotiate private command features. The macOS backend uses a
+separate experimental framework implementation and has narrower limits.
+Hosted CI and macOS hardware results require their respective runners.
+
+See [performance work](../todo.md) for prepared versus one-shot benchmarks,
+clock and thermal tracking, and regression thresholds.
 
 ## Reference checks
 

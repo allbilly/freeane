@@ -42,6 +42,18 @@ static bool check(int n, int k) {
         expected += 2;
     }
 #endif
+    // Public FP16 activation paths use scaling and FP32 results, including
+    // the first row of the second batch. Failed input validation is recoverable.
+    std::vector<uint16_t> halves(m*k);
+    halves[0] = 0x7e00;
+    ok = ok && !freeane_run_fp16(p, m, halves.data(), y.data());
+    halves[0] = 0x3c00;
+    halves[32*k] = 0xc000;
+    ok = ok && freeane_run_fp16(p, m, halves.data(), y.data()) &&
+         y[0] == 0.5f && y[32*n] == -1.f;
+    ok = ok && freeane_matmul_fp16(d, 1, n, k, halves.data(), w.data(), y.data()) &&
+         y[0] == -0.5f;
+    expected += 3;
     auto count = freeane_submissions(d);
     std::printf("N=%d K=%d submissions: %llu\n", n, k, (unsigned long long)count);
     freeane_weight_free(p);
@@ -60,6 +72,12 @@ static bool dense(int m, int n, int k, uint64_t submissions) {
     auto d = freeane_open();
     auto p = freeane_prepare(d, n, k, w.data());
     bool ok = p && freeane_run(p, m, x.data(), y.data()) && freeane_submissions(d) == submissions;
+    std::vector<uint16_t> halves(x.size());
+    const uint16_t values[] = {0xc000, 0xbc00, 0, 0x3c00, 0x4000};
+    for (size_t i = 0; i < halves.size(); ++i) halves[i] = values[i%5];
+    std::vector<float> from_half(y.size(), NAN);
+    ok = ok && freeane_run_fp16(p, m, halves.data(), from_half.data()) &&
+         from_half == y && freeane_submissions(d) == 2*submissions;
     for (int i = 0; ok && i < m; ++i) {
         for (int j = 0; j < n; ++j) {
             float sum = 0;
