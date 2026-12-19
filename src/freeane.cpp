@@ -168,8 +168,9 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
-int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
-    if (!p || !x || !y || m < 1) return 0;
+static int run_linear(const freeane_weight * p, int m, const float * x, float * y,
+                      const uint16_t * raw_x, uint16_t * raw_y) {
+    if (!p || m < 1 || (raw_x ? !raw_y : (!x || !y))) return 0;
     auto d = p->device;
     std::lock_guard<std::mutex> lock(d->mutex);
     const int K = p->pitch_k, N = p->pitch_n;
@@ -181,7 +182,8 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
         float scale[batch];
         std::memset(d->x, 0, batch*K*2);
         for (int i = 0; i < rows; ++i) {
-            if (!scale_row(x+i*p->k, p->k, p->limit, d->x+i*K, scale[i])) return 0;
+            if (raw_x) std::memcpy(d->x+i*K, raw_x+i*p->k, p->k*2);
+            else if (!scale_row(x+i*p->k, p->k, p->limit, d->x+i*K, scale[i])) return 0;
         }
         std::memcpy(d->input.data, d->x, batch*K*2);
         // Poison output with NaNs so incomplete submissions cannot return stale results.
@@ -201,6 +203,13 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
 #endif
         ++d->submissions;
         std::memcpy(d->y, d->output.data, rows*N*2);
+        if (raw_x) {
+            for (int i=0; i<rows; ++i) std::memcpy(raw_y+i*p->n, d->y+i*N, p->n*2);
+            raw_x += rows*p->k;
+            raw_y += rows*p->n;
+            m -= rows;
+            continue;
+        }
         for (int i = 0; i < rows; ++i) {
             for (int j = 0; j < p->n; ++j) {
                 float value = float(d->y[i*N+j]) / scale[i];
@@ -214,3 +223,14 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
     }
     return 1;
 }
+
+int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
+    return run_linear(p, m, x, y, nullptr, nullptr);
+}
+
+#ifdef FREEANE_RAW_PROBES
+// Test-only: finite binary16 inputs, no scale or nonfinite output filtering.
+extern "C" int freeane_probe(const freeane_weight * p, int m, const uint16_t * x, uint16_t * y) {
+    return run_linear(p, m, nullptr, nullptr, x, y);
+}
+#endif

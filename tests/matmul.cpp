@@ -4,6 +4,10 @@
 #include <cstring>
 #include <vector>
 
+#ifdef FREEANE_RAW_PROBES
+extern "C" int freeane_probe(const freeane_weight *, int, const uint16_t *, uint16_t *);
+#endif
+
 static bool check(int n, int k) {
     constexpr int m = 33;
     std::vector<uint16_t> w(n*k);
@@ -27,11 +31,22 @@ static bool check(int n, int k) {
     ok = ok && other && freeane_run(other, 1, x.data(), y.data()) && y[0] == -0.5f*x[0];
     ok = ok && freeane_run(p, 1, x.data(), y.data()) && y[0] == 0.5f*x[0];
     freeane_weight_free(other);
+    int expected = 5;
+#ifdef FREEANE_RAW_PROBES
+    if (n == 192) {
+        // The raw path must skip padding between rows and advance at row 32.
+        std::vector<uint16_t> raw(m*k), result(m*n);
+        for (int i = 0; i < m; ++i) raw[i*k] = i == 32 ? 0xc000 : 0x3c00;
+        ok = ok && freeane_probe(p, m, raw.data(), result.data());
+        for (int i = 0; i < m; ++i) ok = ok && result[i*n] == (i == 32 ? 0xbc00 : 0x3800);
+        expected += 2;
+    }
+#endif
     auto count = freeane_submissions(d);
     std::printf("N=%d K=%d submissions: %llu\n", n, k, (unsigned long long)count);
     freeane_weight_free(p);
     freeane_close(d);
-    return ok && count == 5;
+    return ok && count == expected;
 }
 
 int main(int argc, char ** argv) {
