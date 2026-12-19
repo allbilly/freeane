@@ -40,35 +40,40 @@ using h13g::submit;
 static_assert(cmd_size == 2304, "ANE program size");
 
 struct copy_pool {
+    struct job {
+        uint8_t * dst = nullptr;
+        const uint8_t * src = nullptr;
+        size_t total = 0, step = 1024;
+        std::atomic<uint64_t> gen{0};
+        std::atomic<size_t> next{0}, done{0};
+        std::atomic<int> busy{0};
+    };
+    job jobs[8];
     std::vector<std::thread> threads;
     std::mutex mu;
     std::condition_variable cv;
     std::atomic<uint64_t> epoch{0};
-    std::atomic<size_t> next{0};
-    std::atomic<int> active{0}, sleeping{0};
+    std::atomic<int> sleeping{0};
     std::atomic<bool> hot{false};
+    uint64_t cur = 0;
     bool init = false, stop = false, running = false;
-    uint8_t * dst = nullptr;
-    const uint8_t * src = nullptr;
-    size_t total = 0, step = 1024;
 
     static void pause() {
 #if defined(__aarch64__)
         asm volatile("yield");
 #endif
     }
-    void work() {
+    static void work(job & j) {
         for (;;) {
-            size_t off = next.fetch_add(step, std::memory_order_relaxed);
-            if (off >= total) break;
-            std::memcpy(dst + off, src + off, std::min(step, total - off));
+            size_t off = j.next.fetch_add(j.step, std::memory_order_relaxed);
+            if (off >= j.total) break;
+            size_t len = std::min(j.step, j.total - off);
+            std::memcpy(j.dst + off, j.src + off, len);
+            j.done.fetch_add(len, std::memory_order_release);
         }
     }
     void start(void * d, const void * s, size_t bytes, bool keep_hot) {
-        dst = static_cast<uint8_t *>(d);
-        src = static_cast<const uint8_t *>(s);
-        total = bytes;
-        if (bytes < 8192) { std::memcpy(dst, src, bytes); return; }
+        if (bytes < 8192) { std::memcpy(d, s, bytes); return; }
         if (!init) {
             init = true;
             cpu_set_t set;
@@ -91,26 +96,39 @@ struct copy_pool {
                         e = epoch.load(std::memory_order_acquire);
                     }
                     seen = e;
-                    work();
-                    active.fetch_sub(1, std::memory_order_release);
+                    job & j = jobs[e & 7];
+                    j.busy.fetch_add(1, std::memory_order_seq_cst);
+                    if (j.gen.load(std::memory_order_seq_cst) == e) work(j);
+                    j.busy.fetch_sub(1, std::memory_order_release);
                 }
             });
         }
-        if (threads.empty()) { std::memcpy(dst, src, bytes); return; }
+        if (threads.empty()) { std::memcpy(d, s, bytes); return; }
+        uint64_t g = ++cur;
+        job & j = jobs[g & 7];
+        j.gen.store(0, std::memory_order_seq_cst);
+        for (int k = 0; j.busy.load(std::memory_order_seq_cst) > 0; ++k)
+            if (k < 2000) pause(); else sched_yield();
+        j.dst = static_cast<uint8_t *>(d);
+        j.src = static_cast<const uint8_t *>(s);
+        j.total = bytes;
+        j.step = std::max<size_t>(1024, (bytes / 16) & ~size_t(63));
+        j.next.store(0, std::memory_order_relaxed);
+        j.done.store(0, std::memory_order_relaxed);
+        j.gen.store(g, std::memory_order_release);
         hot.store(keep_hot, std::memory_order_relaxed);
-        step = std::max<size_t>(1024, (bytes / 16) & ~size_t(63));
-        next.store(0, std::memory_order_relaxed);
-        active.store(int(threads.size()), std::memory_order_relaxed);
         running = true;
-        epoch.fetch_add(1);
+        epoch.store(g);
         if (sleeping.load()) { std::lock_guard<std::mutex> lk(mu); cv.notify_all(); }
     }
     void finish(bool cool = false) {
         if (cool) hot.store(false, std::memory_order_relaxed);
         if (!running) return;
         running = false;
-        work();
-        while (active.load(std::memory_order_acquire) > 0) pause();
+        job & j = jobs[cur & 7];
+        work(j);
+        for (int k = 0; j.done.load(std::memory_order_acquire) < j.total; ++k)
+            if (k < 2000) pause(); else sched_yield();
     }
     ~copy_pool() {
         finish(true);
@@ -128,10 +146,10 @@ struct freeane_device {
     std::mutex mutex;
     connection driver;
     buffer input, output, output2, bootstrap, scratch, bias, constants;
+    half_t x[max_k*batch], y[max_n*batch];
 #ifndef FREEANE_SIM
     copy_pool pool;
 #endif
-    half_t x[max_k*batch], y[max_n*batch];
     uint64_t submissions = 0;
     bool retired = false;
 };
@@ -271,7 +289,8 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     p->device = d;
     p->n = n;
     p->k = k;
-    const size_t columns = 1 + (n-1)/max_n, chunks = 1 + (k-1)/max_k;
+    const int tile_n = std::min(max_n, int((size_t(32) << 20) / size_t((std::min(k, max_k) + 31) & ~31)) & ~31);
+    const size_t columns = 1 + (n-1)/tile_n, chunks = 1 + (k-1)/max_k;
     p->count = columns*chunks;
     p->chunks = chunks;
     p->has_reduction = chunks > 1;
@@ -279,9 +298,9 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     if (!p->tiles) return nullptr;
     for (size_t i = 0; i < p->count; ++i) {
         auto &tile = p->tiles[i];
-        tile.col = int(i/chunks)*max_n;
+        tile.col = int(i/chunks)*tile_n;
         tile.inner = int(i%chunks)*max_k;
-        if (!prepare_tile(&tile, d->driver.fd, std::min(max_n, n-tile.col),
+        if (!prepare_tile(&tile, d->driver.fd, std::min(tile_n, n-tile.col),
                           std::min(max_k, k-tile.inner), w + size_t(tile.col)*k + tile.inner, k))
             return nullptr;
         if (tile.split) p->has_reduction = true;
