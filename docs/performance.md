@@ -124,6 +124,12 @@ matmul-only change:
   3,988 us was an outlier. [scripts/macos_constant_probe.mm](../scripts/macos_constant_probe.mm)
   reproduces it; the gain is too small to justify a separate compile per
   weight and row tier.
+  The int4 LUT form is the larger win: with the same descriptor layout and a
+  shared 16-entry fp16 palette, the 49152x576 vocabulary matmul measured
+  846.0 us against 1,567.8 us for the fp16 runtime surface (1.85x), with the
+  checked output matching. [scripts/macos_int4_probe.mm](../scripts/macos_int4_probe.mm)
+  reproduces it. Integrating it needs an accuracy-gated palette step in the
+  backend and an API that accepts compressed weights.
 - **K-split shaping**: splitting K into slices summed inside one compiled
   program raised long-K layers 3.4x in a published study; FreeANE's K is at
   most 4,608.
