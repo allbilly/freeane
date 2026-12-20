@@ -163,7 +163,8 @@ uint64_t freeane_submissions(freeane_device * d) {
 }
 
 int freeane_supported(int n, int k) {
-    return n >= 192 && n <= 4096 && n % 32 == 0 && k >= 192 && k <= 4096 && k % 32 == 0 && n*k <= (1<<23);
+    // One IOSurface holds each operand; 256 MiB is the transfer limit.
+    return n > 0 && k > 0 && int64_t(n)*k <= (1<<27);
 }
 
 freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) try {
@@ -190,7 +191,7 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
         }
         slot = op;
     }
-    return new freeane_weight{d, n, k, 32768.f/bound, {w, w+n*k}, op};
+    return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
 } catch (const std::exception & e) {
     std::fprintf(stderr, "FreeANE: prepare %dx%d: %s\n", n, k, e.what());
     return nullptr;

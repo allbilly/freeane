@@ -75,35 +75,24 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
   -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
 ```
 
-| Test (tokens/s)     | FreeANE                      | CPU-only                   | FreeANE / CPU |
-| ------------------- | ---------------------------- | -------------------------- | ------------: |
-| `llama-bench` pp512 | 1255.370 (1239.910–1259.380) | 180.274 (175.851–206.174)  |     **6.96×** |
-| `llama-bench` tg128 | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |
+| Test (tokens/s)     | Host        | FreeANE                      | CPU-only                   | FreeANE / CPU | FreeANE GFLOP/s |
+| ------------------- | ----------- | ---------------------------- | -------------------------- | ------------: | --------------: |
+| `llama-bench` pp512 | Asahi Linux | 1255.370 (1239.910–1259.380) | 180.274 (175.851–206.174)  |     **6.96×** |           337.7 |
+| `llama-bench` tg128 | Asahi Linux | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |            17.6 |
+| `llama-bench` pp512 | macOS 27.3  | 623.130 (587.047–645.163)    | 456.456 (456.312–484.557)   |     **1.37×** |           167.6 |
+| `llama-bench` tg128 | macOS 27.3  | 16.272 (15.718–16.938)       | 178.768 (166.611–181.981)   |     **0.09×** |             4.4 |
 
-Median (range) of three trials after warm-up, CPUs 4-7, Flash Attention on.
-FreeANE was **6.96× faster at prefill** and CPU was **1.41× faster at decode**.
-The eight-token greedy completion matched CPU with 1,704 ANE submissions.
-Clocks were unpinned on a shared host. [All trials and host conditions](docs/performance.md).
-
-macOS 27.3 on an Apple M1 MacBook Air, using the same linked and dynamically
-loaded GGML builds. Effective GFLOP/s is `tokens/s × 2 × 134.5M parameters`.
-The eight-token SmolLM2 greedy completion matched CPU with 1,680 submissions,
-and both builds passed the 2/2 supported `MUL_MAT` cases.
-
-| Workload            | Backend | Median tok/s (range)         | Effective GFLOP/s | Relative to CPU |
-| ------------------- | ------- | ---------------------------: | ----------------: | --------------: |
-| `llama-bench` pp512 | CPU     | 282.271 (278.573–323.175)    |              75.9 |           1.00× |
-| `llama-bench` pp512 | FreeANE | 659.634 (534.803–670.054)    |             177.5 |           **2.34×** |
-| `llama-bench` tg128 | CPU     | 137.849 (124.176–163.035)    |              37.1 |           1.00× |
-| `llama-bench` tg128 | FreeANE |  18.096 (13.884–18.680)      |               4.9 |           **0.13×** |
-
-Host load was high (5.43–5.56), so the macOS timings are noisy and specific
-to this shared, unpinned-clock run.
+Median (range) of three trials after warm-up, Flash Attention on. Effective
+GFLOP/s is `tokens/s × 2 × 134.5M parameters`. The Asahi Linux rows used CPUs
+4-7; macOS 27.3 ran on an Apple M1 MacBook Air with four threads and host load
+2.09–3.27. Eight-token greedy completions matched CPU on both systems (1,704
+ANE submissions on Asahi, 1,688 on macOS). Clocks were unpinned on shared
+hosts. [Asahi trials and host conditions](docs/performance.md).
 
 | Hardware          | OS / kernel            | Interface                 | Status                                          |
 | ----------------- | ---------------------- | ------------------------- | ----------------------------------------------- |
 | Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 161/161 `MUL_MAT` cases passed, linked and dynamic |
-| Apple M1 (T8103)  | macOS                  | `AppleNeuralEngine`       | Experimental; 2/2 supported `MUL_MAT` cases passed; SmolLM2 greedy matched CPU |
+| Apple M1 (T8103)  | macOS 27.3             | `AppleNeuralEngine`       | 161/161 `MUL_MAT` cases passed, linked and dynamic; experimental |
 
 ### Roofline
 
@@ -132,8 +121,8 @@ value. Input and output must be disjoint.
   weight buffer stays ≤ 64 MiB, e.g., 8,192 columns at K=4,096). FreeANE
   pads edge tiles and adds rescaled K partials on the host. All prepared tiles
   must fit in memory. `freeane_supported` checks geometry, not allocation success.
-- On macOS, N and K must be multiples of 32 from 192 to 4096, with
-  N × K at most 8,388,608. Check
+- On macOS, N and K must be positive with N × K at most 134,217,728
+  (256 MiB of FP16 weights). Check
   `freeane_supported(n, k)` before preparing a matrix.
 
 ```c

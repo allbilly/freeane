@@ -104,8 +104,7 @@ int main(int argc, char ** argv) {
 #ifdef FREEANE_TILED
                freeane_supported(1, 1) && freeane_supported(16385, 4097) &&
 #else
-               !freeane_supported(191, 576) && !freeane_supported(576, 577) &&
-               !freeane_supported(576, 4128) && !freeane_supported(16416, 576) &&
+               !freeane_supported(1<<14, 1<<14) &&
 #endif
                !freeane_supported(0, 32) && !freeane_supported(32, -1) &&
                !freeane_prepare(nullptr, 576, 576, nullptr) &&

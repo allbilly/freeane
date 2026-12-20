@@ -35,8 +35,8 @@ def check_ops(mode):
     out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT")
     report = out + log
     cases = re.findall(r"MUL_MAT\(type_a=(\w+),.*OK", report)
-    # All 161 M >= 1 MUL_MAT cases on Linux; macOS shape limits leave 2 supported cases.
-    if len(cases) < (161 if linux else 2) or (linux and not {"q8_0", "f16"}.issubset(cases)):
+    # All 161 M >= 1 MUL_MAT cases on both platforms.
+    if len(cases) < 161 or not {"q8_0", "f16"}.issubset(cases):
         raise RuntimeError(f"{mode}: unexpected MUL_MAT coverage: {cases}")
     if not re.search(r"Backend FreeANE:.*OK", report) or not re.search(r"FreeANE: [1-9]\d* device submissions", report):
         raise RuntimeError(f"{mode}: missing successful FreeANE execution")
