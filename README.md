@@ -100,7 +100,7 @@ hosts. [Asahi trials and host conditions](docs/performance.md).
 
 *Prepared weights, 55 shapes per host. CPU led all five single-row projections
 on both. At 512 rows FreeANE led all five on both hosts (Asahi 3.0×–11.3×,
-macOS 1.3×–12.8×). Peak FreeANE throughput: 575.1 GFLOP/s on Asahi, 1191.9 on
+macOS 3.0×–9.2×). Peak FreeANE throughput: 575.1 GFLOP/s on Asahi, 1190.3 on
 macOS. Dashed lines show empirical bounds for each sweep.*
 [Asahi data](docs/results/roofline.csv) ·
 [macOS data](docs/results/roofline-macos.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)

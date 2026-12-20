@@ -79,11 +79,13 @@ up/gate. The vocabulary projection uses three 16,384-column stripes. Its
 fewer.
 
 The same sweep on macOS 27.3 (Apple M1 MacBook Air, four threads on a shared,
-unpinned-clock host) peaks at 1191.93 GFLOP/s for FreeANE and 131.90 GFLOP/s
+unpinned-clock host) peaks at 1190.30 GFLOP/s for FreeANE and 131.45 GFLOP/s
 for the CPU. CPU led all five single-row projections. At M=512 FreeANE led all
-five: Q/O 2.70×, K/V 1.27×, FFN up/gate 4.66×, FFN down 5.39× and vocabulary
-12.75×. The macOS ANE path pays a fixed cost per submission, so single rows lose
-while 512 rows amortize it.
+five: Q/O 6.12×, K/V 3.01×, FFN up/gate 8.95×, FFN down 9.21× and vocabulary
+4.00×. The macOS ANE path pays a fixed cost per submission, so single rows lose
+while 512 rows amortize it. The vocabulary point at 512 rows is the weakest of
+the five (466 GFLOP/s against 1192 for FFN down), so the widest matrix does not
+profit from the largest row tier as much as the others.
 
 The row cap follows that trade-off. On 576×576, a 512-row call takes 2,531 µs
 with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
