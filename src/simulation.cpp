@@ -4,6 +4,7 @@
 #include <cmath>
 #include <initializer_list>
 #include "h13g_linear.h"
+#include "h13g_model.h"
 #ifdef FREEANE_RTL
 #include "Vlinear_engine.h"
 #else
@@ -44,15 +45,18 @@ bool simulate_linear(const void * command, const void * input, const void * weig
     static const int notice = std::fputs("FreeANE simulation: ORACLE (no hardware)\n", stderr);
 #endif
     (void)notice;
-    auto cmd = static_cast<const uint32_t *>(command);
-    // Input and matrix InDim contain width in bits 0..14.
-    if ((cmd[0xac/4] & 0x7fff) != unsigned(K) || (cmd[0x32c/4] & 0x7fff) != unsigned(N) ||
-        rows < 1 || rows > 32 || n > N || n%2) return false;
-    for (int off : {0x37c, 0x384, 0x388})
-        if (cmd[off/4] != unsigned(K*N*2)) return false;
+    // Decode the task chain and take the geometry from the command itself.
+    const auto decoded = h13g::decode(command, h13g::Program{}.size());
+    if (!decoded.ok() || decoded.passes.size() != 1 || n > N || n%2) return false;
+    const auto & pass = decoded.passes[0];
+    // The command always describes a full 32-row pass; shorter calls use
+    // only a prefix of it.
+    constexpr int array_rows = 32;
+    if (pass.rows != array_rows || rows < 1 || rows > array_rows ||
+        pass.n != N || pass.k != K) return false;
     // Reject unrelated descriptors and inconsistent DMA strides.
     const auto expected = h13g::linear(N, K);
-    if (std::memcmp(expected.data(), cmd, expected.size())) return false;
+    if (std::memcmp(expected.data(), command, expected.size())) return false;
     auto x = static_cast<const uint16_t *>(input);
     auto w = static_cast<const uint16_t *>(weights);
     auto y = static_cast<uint16_t *>(output);

@@ -27,8 +27,18 @@ ctest --test-dir build/rtl --output-on-failure
 The RTL build uses the external `FREEANE_LINEAR` MAC and accumulator with
 FreeANE's [M1 readout](../rtl/m2_to_fp16.sv) in place of the generic M2
 converter. Raw probes check the [signed boundary and cancellation cases](m1-boundaries.md)
-before runtime scaling or splitting. Both paths check selected command fields
-and process the requested rows.
+before runtime scaling or splitting.
+
+Both paths decode the command stream before running a row. The decoder follows
+the task links, checks packet structure and register blocks, and requires the
+row count, N and K to agree across the input, matrix, bias and output stages.
+It also checks that the coefficient DMA slices cover exactly the activation
+bytes. The engine is then driven by the geometry read from the command rather
+than by caller arguments alone. A command may contain several linked passes;
+[`test-h13g-model`](../tests/h13g_model.cpp) checks a two-pass stream and
+rejects broken links, mismatched geometry, bad coefficient splits, truncation
+and a missing end of network. See [`h13g_model.cpp`](../src/h13g_model.cpp).
+
 They do not simulate the full driver or firmware. Submission counts in these
 builds count simulated batches. Do not use them for hardware validation or
 performance comparisons. Use a separate build directory for each backend.
