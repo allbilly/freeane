@@ -87,6 +87,12 @@ while 512 rows amortize it. The vocabulary point at 512 rows is the weakest of
 the five (466 GFLOP/s against 1192 for FFN down), so the widest matrix does not
 profit from the largest row tier as much as the others.
 
+Very wide matrices are capped at 128 rows. At 49,152 columns a 512-row program
+takes 55-57 ms against 19.6-19.8 ms for 128 rows in repeated runs, and one
+earlier run returned one wrong element in every row at 512 rows. The cap
+leaves pp512 unchanged within noise (2,538 tok/s after it, 2,489 before). The
+chart's vocabulary point predates the cap and is noisier than the probe.
+
 The row cap follows that trade-off. On 576×576, a 512-row call takes 2,531 µs
 with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 512. A single row does not get cheaper with a smaller program: a 1-row program

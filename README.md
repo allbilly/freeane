@@ -79,14 +79,14 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
 | ------------------- | ----------- | ---------------------------- | -------------------------- | ------------: | --------------: |
 | `llama-bench` pp512 | Asahi Linux | 1255.370 (1239.910–1259.380) | 180.274 (175.851–206.174)  |     **6.96×** |           337.7 |
 | `llama-bench` tg128 | Asahi Linux | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |            17.6 |
-| `llama-bench` pp512 | macOS 27.3  | 2489.140 (2476.990–2494.260) | 558.568 (540.931–560.507)   |     **4.46×** |           669.7 |
-| `llama-bench` tg128 | macOS 27.3  | 25.365 (25.320–25.410)       | 182.194 (182.132–183.176)   |     **0.14×** |             6.8 |
+| `llama-bench` pp512 | macOS 27.3  | 2538.630 (2528.030–2577.620) | 527.990 (524.526–574.128)   |     **4.81×** |           682.9 |
+| `llama-bench` tg128 | macOS 27.3  | 30.726 (28.392–31.432)       | 181.859 (150.421–188.919)   |     **0.17×** |             8.3 |
 
 Median (range) of three trials after warm-up, Flash Attention on. Effective
 GFLOP/s is `tokens/s × 2 × 134.5M parameters`. The Asahi Linux rows used CPUs
 4-7; macOS 27.3 ran on an Apple M1 MacBook Air with four threads and host load
-0.98–2.15. Eight-token greedy completions matched CPU on both systems (1,704
-ANE submissions on Asahi, 1,688 on macOS). Clocks were unpinned on shared
+1.49–2.57. Eight-token greedy completions matched CPU on both systems (1,704
+ANE submissions on Asahi, 1,208 on macOS). Clocks were unpinned on shared
 hosts. [Asahi trials and host conditions](docs/performance.md).
 
 | Hardware          | OS / kernel            | Interface                 | Status                                          |

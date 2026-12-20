@@ -400,6 +400,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
     int tier = 0;
     while (tier < 3 && caps[tier] < m) ++tier;
+    if (p->n > 16384) tier = std::min(tier, 1); // very wide matrices gain less from large row tiers
     std::shared_ptr<binding> holder;
     for (; tier >= 0; --tier) {
         if (tier == 0) { holder = p->op; break; }
