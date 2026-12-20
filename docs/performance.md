@@ -85,6 +85,12 @@ five: Q/O 2.70×, K/V 1.27×, FFN up/gate 4.66×, FFN down 5.39× and vocabulary
 12.75×. The macOS ANE path pays a fixed cost per submission, so single rows lose
 while 512 rows amortize it.
 
+The row cap follows that trade-off. On 576×576, a 512-row call takes 2,531 µs
+with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
+512. A single row does not get cheaper with a smaller program: a 1-row program
+dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
+narrow tier stays at 32 rows.
+
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
 to multiples of 32 instead of 768. Only one output row is useful. The macOS
 backend likewise keeps a 32-row program for single rows and steps up to
