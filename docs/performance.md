@@ -79,15 +79,17 @@ up/gate. The vocabulary projection uses three 16,384-column stripes. Its
 fewer.
 
 The same sweep on macOS 27.3 (Apple M1 MacBook Air, four threads on a shared,
-unpinned-clock host) peaks at
-310.86 GFLOP/s for FreeANE and 130.41 GFLOP/s for the CPU. CPU again led all
-five single-row projections. At M=512 FreeANE led FFN up/gate (1.39×),
-FFN down (1.71×) and vocabulary (2.74×), was level on Q/O (0.99×) and trailed
-on K/V (0.42×). The macOS ANE path pays a fixed cost per 32-row submission, so
-small projections lose more than large ones.
+unpinned-clock host) peaks at 636.09 GFLOP/s for FreeANE and 130.88 GFLOP/s
+for the CPU. CPU led all five single-row projections. At M=512 FreeANE led all
+five: Q/O 1.87×, K/V 1.29×, FFN up/gate 3.15×, FFN down 4.37× and vocabulary
+6.59×. The macOS ANE path pays a fixed cost per submission, so single rows lose
+while 512 rows amortize it.
 
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
-to multiples of 32 instead of 768. Only one output row is useful. At M=512
+to multiples of 32 instead of 768. Only one output row is useful. The macOS
+backend likewise keeps a 32-row program for single rows and switches to a
+128-row program above that, trading dispatch cost for fewer submissions.
+At M=512
 all 16 row batches are full, and batched calls overlap parallel host readout
 of the previous uncached DMA output buffer with the next ANE submission. This
 helps explain the direction of the model results, but the sweep does not

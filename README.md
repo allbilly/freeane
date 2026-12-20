@@ -79,13 +79,13 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
 | ------------------- | ----------- | ---------------------------- | -------------------------- | ------------: | --------------: |
 | `llama-bench` pp512 | Asahi Linux | 1255.370 (1239.910–1259.380) | 180.274 (175.851–206.174)  |     **6.96×** |           337.7 |
 | `llama-bench` tg128 | Asahi Linux | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |            17.6 |
-| `llama-bench` pp512 | macOS 27.3  | 623.130 (587.047–645.163)    | 456.456 (456.312–484.557)   |     **1.37×** |           167.6 |
-| `llama-bench` tg128 | macOS 27.3  | 16.272 (15.718–16.938)       | 178.768 (166.611–181.981)   |     **0.09×** |             4.4 |
+| `llama-bench` pp512 | macOS 27.3  | 1125.320 (1121.460–1132.390) | 495.157 (474.138–524.111)   |     **2.27×** |           302.7 |
+| `llama-bench` tg128 | macOS 27.3  | 17.768 (17.743–17.854)       | 190.168 (186.519–191.644)   |     **0.09×** |             4.8 |
 
 Median (range) of three trials after warm-up, Flash Attention on. Effective
 GFLOP/s is `tokens/s × 2 × 134.5M parameters`. The Asahi Linux rows used CPUs
 4-7; macOS 27.3 ran on an Apple M1 MacBook Air with four threads and host load
-2.09–3.27. Eight-token greedy completions matched CPU on both systems (1,704
+2.26–3.29. Eight-token greedy completions matched CPU on both systems (1,704
 ANE submissions on Asahi, 1,688 on macOS). Clocks were unpinned on shared
 hosts. [Asahi trials and host conditions](docs/performance.md).
 
@@ -99,10 +99,10 @@ hosts. [Asahi trials and host conditions](docs/performance.md).
 ![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
 
 *Prepared weights, 55 shapes per host. CPU led all five single-row projections
-on both. At 512 rows FreeANE led all five on Asahi (3.0×–11.3×); on macOS it led
-FFN up/gate, FFN down and vocabulary (1.4×–2.7×) but trailed for Q/O and K/V.
-Peak FreeANE throughput: 575.1 GFLOP/s on Asahi, 310.9 on macOS. Dashed lines
-show empirical bounds for each sweep.* [Asahi data](docs/results/roofline.csv) ·
+on both. At 512 rows FreeANE led all five on both hosts (Asahi 3.0×–11.3×,
+macOS 1.3×–6.6×). Peak FreeANE throughput: 575.1 GFLOP/s on Asahi, 636.1 on
+macOS. Dashed lines show empirical bounds for each sweep.*
+[Asahi data](docs/results/roofline.csv) ·
 [macOS data](docs/results/roofline-macos.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
 
 ## Use

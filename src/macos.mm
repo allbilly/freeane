@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <vector>
 #include <stdexcept>
 
@@ -29,7 +30,8 @@
 @end
 
 namespace {
-constexpr int batch = 32;
+// A narrow program dispatches faster, a wide one amortizes better per row.
+constexpr int narrow_batch = 32, wide_batch = 128;
 
 Class<FreeANEPrivate> api(NSString * name) { return (Class<FreeANEPrivate>)NSClassFromString(name); }
 
@@ -70,6 +72,7 @@ struct program {
     id request = nil;
     NSString * directory = nil;
     bool loaded = false;
+    int cap = 0;
     surface lhs, rhs, result;
     std::vector<__fp16> input, output;
     const freeane_weight * resident = nullptr;
@@ -80,15 +83,16 @@ struct program {
             if (directory) [[NSFileManager defaultManager] removeItemAtPath:directory error:nullptr];
         }
     }
-    bool build(int n, int k) {
-        input.resize(batch*k);
-        output.resize(batch*n);
+    bool build(int n, int k, int rows) {
+        cap = rows;
+        input.resize(cap*k);
+        output.resize(cap*n);
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
              " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
              " tensor<fp16,[1,1,%d,%d]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)"
-             "[name=string(\"product\")];\n } -> (product);\n}\n", batch,k,n,k,batch,n];
+             "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,n,k,cap,n];
         NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
         id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
         if (!desc) return false;
@@ -115,11 +119,11 @@ struct program {
         NSUInteger ix = NSNotFound, iw = NSNotFound;
         for (NSDictionary * port in net[@"LiveInputList"]) {
             NSUInteger index = [symbols indexOfObject:port[@"Symbol"]];
-            if ([port[@"Name"] isEqual:@"lhs"] && !x) { ix = index; x = lhs.bind(port, batch, k); }
+            if ([port[@"Name"] isEqual:@"lhs"] && !x) { ix = index; x = lhs.bind(port, cap, k); }
             else if ([port[@"Name"] isEqual:@"rhs"] && !w) { iw = index; w = rhs.bind(port, n, k); }
             else return false;
         }
-        id y = result.bind(outputs[0], batch, n);
+        id y = result.bind(outputs[0], cap, n);
         if (!x || !w || !y || ix >= 2 || iw >= 2 || ix == iw) return false;
         request = [api(@"_ANERequest") requestWithInputs:@[x,w] inputIndices:@[@(ix),@(iw)]
                     outputs:@[y] outputIndices:@[@0] procedureIndex:@0];
@@ -131,7 +135,7 @@ struct program {
 struct freeane_device {
     std::mutex mutex;
     uint64_t submissions = 0;
-    std::map<std::pair<int,int>, std::weak_ptr<program>> programs;
+    std::map<std::tuple<int,int,int>, std::weak_ptr<program>> programs;
 };
 
 struct freeane_weight {
@@ -140,6 +144,7 @@ struct freeane_weight {
     float limit;
     std::vector<uint16_t> data;
     std::shared_ptr<program> op;
+    mutable std::shared_ptr<program> wide;
 };
 
 freeane_device * freeane_open() {
@@ -181,12 +186,12 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
         bound = std::max(bound, sum);
     }
     std::lock_guard<std::mutex> lock(d->mutex);
-    auto & slot = d->programs[{n,k}];
+    auto & slot = d->programs[{n,k,narrow_batch}];
     auto op = slot.lock();
     if (!op) {
         op = std::make_shared<program>();
         @autoreleasepool {
-            @try { if (!op->build(n,k)) return nullptr; }
+            @try { if (!op->build(n,k,narrow_batch)) return nullptr; }
             @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
         }
         slot = op;
@@ -200,7 +205,8 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
 void freeane_weight_free(freeane_weight * p) {
     if (!p) return;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    if (p->op->resident == p) p->op->resident = nullptr;
+    for (program * op : {p->op.get(), p->wide.get()})
+        if (op && op->resident == p) op->resident = nullptr;
     delete p;
 }
 
@@ -208,15 +214,30 @@ template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    auto & op = *p->op;
+    std::shared_ptr<program> holder = p->op;
+    if (m > narrow_batch && !p->wide) {
+        auto & slot = p->device->programs[{p->n, p->k, wide_batch}];
+        auto op = slot.lock();
+        if (!op) {
+            op = std::make_shared<program>();
+            @autoreleasepool {
+                @try { if (!op->build(p->n, p->k, wide_batch)) op = nullptr; }
+                @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); op = nullptr; }
+            }
+            if (op) slot = op;
+        }
+        p->wide = op;
+    }
+    if (m > narrow_batch && p->wide) holder = p->wide;
+    auto & op = *holder;
     if (op.resident != p) {
         op.resident = nullptr;
         if (!op.rhs.transfer(const_cast<uint16_t *>(p->data.data()), false, size_t(p->n))) return 0;
         op.resident = p;
     }
     while (m) {
-        int rows = std::min(m, batch);
-        row_scale scale[batch];
+        int rows = std::min(m, op.cap);
+        row_scale scale[wide_batch];
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i])) return 0;
         }

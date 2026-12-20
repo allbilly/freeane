@@ -31,7 +31,12 @@ static bool check(int n, int k) {
     ok = ok && other && freeane_run(other, 1, x.data(), y.data()) && y[0] == -0.5f*x[0];
     ok = ok && freeane_run(p, 1, x.data(), y.data()) && y[0] == 0.5f*x[0];
     freeane_weight_free(other);
+#ifdef FREEANE_TILED
     uint64_t expected = 5;
+#else
+    // macOS batches each 33-row call into one wide submission.
+    uint64_t expected = 4;
+#endif
 #ifdef FREEANE_RAW_PROBES
     if (n == 192) {
         // The raw path must skip padding between rows and advance at row 32.
@@ -53,7 +58,11 @@ static bool check(int n, int k) {
          y[0] == 0.5f && y[32*n] == -1.f;
     ok = ok && freeane_matmul_fp16(d, 1, n, k, halves.data(), w.data(), y.data()) &&
          y[0] == -0.5f;
+#ifdef FREEANE_TILED
     expected += 3;
+#else
+    expected += 2;
+#endif
     auto count = freeane_submissions(d);
     std::printf("N=%d K=%d submissions: %llu\n", n, k, (unsigned long long)count);
     freeane_weight_free(p);
