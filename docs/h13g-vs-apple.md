@@ -69,6 +69,55 @@ constant-weight permutation.
 4. Diff Apple's L2 words across its 36 geometries against FreeANE's derived
    values to resolve the stride semantics.
 
+## Documented MIL programs
+
+These are the MIL forms that run on the macOS ANE path, written down so they
+can be compiled on another host later. The macOS backend generates the first
+per call and the second for fused FFN plans (`src/macos.mm`).
+
+Matrix multiply, with `cap` in {32, 128, 256, 512}:
+
+```
+program(1.3) {
+ func main<ios18>(tensor<fp16,[1,1,{cap},{k}]> lhs, tensor<fp16,[1,1,{n},{k}]> rhs) {
+ bool tx = const()[name=string("tx"), val=bool(false)];
+ bool ty = const()[name=string("ty"), val=bool(true)];
+ tensor<fp16,[1,1,{cap},{n}]> product =
+   matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)[name=string("product")];
+ } -> (product);
+}
+```
+
+Fused FFN block (`s` carries the per-row inverse of the input scale):
+
+```
+program(1.3) {
+ func main<ios18>(tensor<fp16,[1,1,32,{k}]> x, tensor<fp16,[1,1,{n},{k}]> wg,
+                  tensor<fp16,[1,1,{n},{k}]> wu, tensor<fp16,[1,1,{dn},{n}]> wd,
+                  tensor<fp16,[1,1,32,1]> s) {
+ bool tx = const()[name=string("tx"), val=bool(false)];
+ bool ty = const()[name=string("ty"), val=bool(true)];
+ tensor<fp16,[1,1,32,{n}]> g = matmul(x=x,y=wg,transpose_x=tx,transpose_y=ty)[name=string("g")];
+ tensor<fp16,[1,1,32,{n}]> u = matmul(x=x,y=wu,transpose_x=tx,transpose_y=ty)[name=string("u")];
+ tensor<fp16,[1,1,32,{n}]> g2 = mul(x=g,y=s)[name=string("g2")];
+ tensor<fp16,[1,1,32,{n}]> u2 = mul(x=u,y=s)[name=string("u2")];
+ tensor<fp16,[1,1,32,{n}]> sg = sigmoid(x=g2)[name=string("sg")];
+ tensor<fp16,[1,1,32,{n}]> a = mul(x=g2,y=sg)[name=string("a")];
+ tensor<fp16,[1,1,32,{n}]> b = mul(x=a,y=u2)[name=string("b")];
+ tensor<fp16,[1,1,32,{dn}]> out = matmul(x=b,y=wd,transpose_x=tx,transpose_y=ty)[name=string("out")];
+ } -> (out);
+}
+```
+
+The FFN block evaluates in 215.6 us for 32 rows at 576 hidden, about one
+matmul dispatch. Two routes compile these on another host:
+
+- Offline on Asahi with `mil-hwx-compiler` (`--target H13 --format hwx`), which
+  never calls Apple's compiler.
+- On a macOS GitHub Actions runner through Apple's compiler. The e5rt path
+  writes its bundle cache to a caller-chosen directory, so the compiled
+  artifact can be uploaded without root access.
+
 ## Reproduce
 
 `scripts/h13_hwx_dump.sh` compiles one matvec (M=1, K=256, N=256) and one
