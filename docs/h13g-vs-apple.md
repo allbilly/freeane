@@ -84,3 +84,28 @@ bash scripts/h13_hwx_dump.sh ~/mil-hwx-compiler
 
 The 64-row case decodes to three tasks (126 + 157 + 126 words), matching the
 single-row two-task form plus a second store task.
+
+## WIP: merging the store into the matrix task
+
+The 256x256 matvec dump shows Apple can emit a **single** 157-word task for a
+whole matvec. Its header carries the drain words (`h[2] = 0x422`,
+`h[4] = 0xfff86a`), `h[6] = 0x30009800` (the staging selector pair FreeANE uses
+in its input task), and an L2 record that mixes compute and drain fields
+(`0x500172` at both positions 1 and 12, plane sizes `0x2030`/`0x2000`). The
+destination record is `c1 0 40 40 8000 0 01302031` and NE is
+`82 00101c00 0 0 3c00`.
+
+Merging FreeANE's matrix and output tasks means building one descriptor whose
+L2 record serves both the accumulate and the drain phase, with the header
+carrying source and destination selectors. The local RTL build validates a
+candidate without hardware:
+
+```sh
+cmake -S . -B build-rtl -DFREEANE_BACKEND=RTL -DFREEANE_RTL_ROOT="$HOME/Apple-Neural-Engine"
+cmake --build build-rtl -j4
+ctest --test-dir build-rtl -R simulation-RTL --output-on-failure
+```
+
+Note that the checked-in RTL instantiates two MAC engines while M1 has 16, so
+engine-count changes cannot be validated this way. This section is WIP: no
+merged encoder is committed yet.
