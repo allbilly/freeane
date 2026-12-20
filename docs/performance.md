@@ -91,6 +91,26 @@ with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
 narrow tier stays at 32 rows.
 
+### Remaining macOS ANE options
+
+Further search converges on options that are blocked or large; none is a quick
+matmul-only change:
+
+- **Fused blocks**: a whole FFN as one program measured 215.6 µs (see below),
+  but the adapter registers only matmul, so llama.cpp splits the graph at the
+  GLU node and the block never appears whole in one segment.
+- **Entitlement-gated paths**: `_ANEChainingRequest` and `_ANESharedEvents`
+  return error 15 without `com.apple.aned.private.allow`.
+- **Compressed weights**: on M1, int4 LUT streams at a measured 2.37x and
+  structured sparsity at 1.55-1.64x, while int8 folds to dense with no gain.
+  This needs new weight formats in the API and the adapter.
+- **K-split shaping**: splitting K into slices summed inside one compiled
+  program raised long-K layers 3.4x in a published study; FreeANE's K is at
+  most 4,608.
+- **Direct dispatch**: `_ANEClient doEvaluateDirectWithModel:` is reported
+  10-37% faster but operates on `_ANEModel`, which the in-memory MIL path does
+  not produce.
+
 Block fusion pays off. A whole FFN block (up, gate, silu, multiply, down) for
 32 rows at 576 hidden compiles as one ANE program and evaluates in 215.6 µs
 (best 198.6), about the cost of one matmul dispatch and below the two
