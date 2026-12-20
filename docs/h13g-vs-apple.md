@@ -107,5 +107,8 @@ ctest --test-dir build-rtl -R simulation-RTL --output-on-failure
 ```
 
 Note that the checked-in RTL instantiates two MAC engines while M1 has 16, so
-engine-count changes cannot be validated this way. This section is WIP: no
-merged encoder is committed yet.
+engine-count changes cannot be validated this way. A 1x1 conv form of the same
+MIL does not compile on H13 through `_ANEInMemoryModel` - tested with runtime
+and constant weights, including the exact form published for M4/M5 - so the
+conv datapath claim does not transfer to M1 through this API. This section is
+WIP: no merged encoder is committed yet.

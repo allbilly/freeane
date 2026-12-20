@@ -34,7 +34,7 @@
 
 namespace {
 // A narrow program dispatches faster, a wide one amortizes better per row.
-constexpr int narrow_batch = 32, wide_batch = 128, wider_batch = 256;
+constexpr int narrow_batch = 32, wide_batch = 128, wider_batch = 256, widest_batch = 512;
 
 Class<FreeANEPrivate> api(NSString * name) { return (Class<FreeANEPrivate>)NSClassFromString(name); }
 
@@ -157,7 +157,7 @@ struct freeane_weight {
     float limit;
     std::vector<uint16_t> data;
     std::shared_ptr<binding> op;
-    mutable std::shared_ptr<binding> wide, wider;
+    mutable std::shared_ptr<binding> wide, wider, widest;
 };
 
 freeane_device * freeane_open() {
@@ -274,18 +274,21 @@ template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    const int cap = m <= narrow_batch ? narrow_batch : m <= wide_batch ? wide_batch : wider_batch;
-    std::shared_ptr<binding> holder = p->op;
-    if (cap > narrow_batch) {
-        std::shared_ptr<binding> & slot = cap == wide_batch ? p->wide : p->wider;
-        if (!slot) slot = bind_plan(p->device, p->data.data(), p->n, p->k, cap);
-        if (slot) holder = slot;
+    constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
+    int tier = 0;
+    while (tier < 3 && caps[tier] < m) ++tier;
+    std::shared_ptr<binding> holder;
+    for (; tier >= 0; --tier) {
+        if (tier == 0) { holder = p->op; break; }
+        std::shared_ptr<binding> & slot = tier == 1 ? p->wide : tier == 2 ? p->wider : p->widest;
+        if (!slot) slot = bind_plan(p->device, p->data.data(), p->n, p->k, caps[tier]);
+        if (slot) { holder = slot; break; }
     }
     auto & op = *holder;
     auto & shape = *op.owner;
     while (m) {
         int rows = std::min(m, shape.cap);
-        row_scale scale[wider_batch];
+        row_scale scale[widest_batch];
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, shape.input.data()+i*p->k, scale[i])) return 0;
         }
