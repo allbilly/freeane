@@ -29,6 +29,11 @@ int freeane_matmul(freeane_device * device, int m, int n, int k, const float * i
 int freeane_run_fp16(const freeane_weight * weight, int m, const uint16_t * input, float * output);
 int freeane_matmul_fp16(freeane_device * device, int m, int n, int k, const uint16_t * input,
                         const uint16_t * weights, float * output);
+// Fused FFN block: output = down(silu(gate(input)) * up(input)).
+// gate and up are [n,k]; down is [down_n,n]. Release before closing the device.
+freeane_weight * freeane_prepare_ffn(freeane_device * device, int n, int k,
+    const uint16_t * gate, const uint16_t * up, int down_n, const uint16_t * down);
+int freeane_run_ffn(const freeane_weight * weight, int m, const float * input, float * output);
 
 #ifdef __cplusplus
 }
