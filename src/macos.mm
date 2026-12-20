@@ -51,11 +51,11 @@ struct surface {
             (__bridge id)kIOSurfaceAllocSize:@(bytes)});
         return ref ? [api(@"_ANEIOSurfaceObject") objectWithIOSurface:ref] : nil;
     }
-    bool transfer(void * data, bool read) {
+    bool transfer(void * data, bool read, size_t rows) {
         IOSurfaceLockOptions flags = read ? kIOSurfaceLockReadOnly : (IOSurfaceLockOptions)0;
         if (IOSurfaceLock(ref, flags, nullptr)) return false;
         auto base = static_cast<char *>(IOSurfaceGetBaseAddress(ref));
-        for (size_t i = 0; base && i < height; ++i) {
+        for (size_t i = 0; base && i < rows; ++i) {
             auto row = static_cast<char *>(data) + i*width;
             if (read) std::memcpy(row, base+i*stride, width);
             else std::memcpy(base+i*stride, row, width);
@@ -211,7 +211,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     auto & op = *p->op;
     if (op.resident != p) {
         op.resident = nullptr;
-        if (!op.rhs.transfer(const_cast<uint16_t *>(p->data.data()), false)) return 0;
+        if (!op.rhs.transfer(const_cast<uint16_t *>(p->data.data()), false, size_t(p->n))) return 0;
         op.resident = p;
     }
     while (m) {
@@ -220,8 +220,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i])) return 0;
         }
-        std::fill(op.input.begin()+rows*p->k, op.input.end(), 0.f);
-        if (!op.lhs.transfer(op.input.data(), false)) return 0;
+        if (!op.lhs.transfer(op.input.data(), false, size_t(rows))) return 0;
         @autoreleasepool {
             NSError * error = nil;
             @try {
@@ -232,7 +231,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
-        if (!op.result.transfer(op.output.data(), true)) return 0;
+        if (!op.result.transfer(op.output.data(), true, size_t(rows))) return 0;
         for (int i = 0; i < rows*p->n; ++i) {
             y[i] = scale[i/p->n].undo(op.output[i]);
             if (!std::isfinite(y[i])) return 0;
