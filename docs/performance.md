@@ -91,6 +91,12 @@ with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
 narrow tier stays at 32 rows.
 
+Block fusion pays off. A whole FFN block (up, gate, silu, multiply, down) for
+32 rows at 576 hidden compiles as one ANE program and evaluates in 215.6 µs
+(best 198.6), about the cost of one matmul dispatch and below the two
+dispatches the adapter uses now (fused up/gate plus down). The reproducible
+probe is [scripts/macos_ffn_probe.mm](../scripts/macos_ffn_probe.mm).
+
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
 to multiples of 32 instead of 768. Only one output row is useful. The macOS
 backend likewise keeps a 32-row program for single rows and steps up to
