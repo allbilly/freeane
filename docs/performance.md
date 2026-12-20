@@ -103,7 +103,18 @@ matmul-only change:
   return error 15 without `com.apple.aned.private.allow`.
 - **Compressed weights**: on M1, int4 LUT streams at a measured 2.37x and
   structured sparsity at 1.55-1.64x, while int8 folds to dense with no gain.
-  This needs new weight formats in the API and the adapter.
+  A 2026-10-24 H13 receipt in `mil-hwx-compiler` compiled the same random
+  matmul in four formats and ran it on a 13-inch M1: 6144x2048 took 0.582 ms
+  in fp16 (25.2 MB), 0.342 ms int8 (12.6 MB) and 0.188 ms with a 4-bit table
+  (6.3 MB), a 3.1x gain that follows file size at about 45 GB/s. The MLP
+  moved 1.708, 0.982 and 0.507 ms. A per-row 4-bit table compiles on H13;
+  blockwise LUT along the input axis is refused. This needs new weight
+  formats in the API and the adapter.
+  The same receipt also shows baked constant weights streaming at ~45 GB/s,
+  while FreeANE's runtime weight surface for the 56.6 MB vocabulary matrix
+  reaches only ~9 GB/s, so keeping large weights as baked constants (or
+  discovering why the runtime surface is slower) may matter more than the
+  int4 encoding itself.
 - **K-split shaping**: splitting K into slices summed inside one compiled
   program raised long-K layers 3.4x in a published study; FreeANE's K is at
   most 4,608.
