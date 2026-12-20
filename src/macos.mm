@@ -151,8 +151,8 @@ struct ffn_program {
     NSString * directory = nil;
     bool loaded = false;
     int n = 0, k = 0, dn = 0;
-    surface x, wg, wu, wd, y;
-    std::vector<__fp16> input, output;
+    surface x, wg, wu, wd, s, y;
+    std::vector<__fp16> input, output, inverse;
     ~ffn_program() {
         @autoreleasepool {
             @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
@@ -164,20 +164,24 @@ struct ffn_program {
         n = cols; k = inner; dn = out_cols;
         input.resize(narrow_batch*k);
         output.resize(narrow_batch*dn);
+        inverse.resize(narrow_batch);
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n"
-             " func main<ios18>(tensor<fp16,[1,1,%d,%d]> x, tensor<fp16,[1,1,%d,%d]> wg, tensor<fp16,[1,1,%d,%d]> wu, tensor<fp16,[1,1,%d,%d]> wd) {\n"
+             " func main<ios18>(tensor<fp16,[1,1,%d,%d]> x, tensor<fp16,[1,1,%d,%d]> wg, tensor<fp16,[1,1,%d,%d]> wu, tensor<fp16,[1,1,%d,%d]> wd, tensor<fp16,[1,1,%d,1]> s) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
              " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
              " tensor<fp16,[1,1,%d,%d]> g = matmul(x=x,y=wg,transpose_x=tx,transpose_y=ty)[name=string(\"g\")];\n"
              " tensor<fp16,[1,1,%d,%d]> u = matmul(x=x,y=wu,transpose_x=tx,transpose_y=ty)[name=string(\"u\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> sg = sigmoid(x=g)[name=string(\"sg\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> a = mul(x=g,y=sg)[name=string(\"a\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> b = mul(x=a,y=u)[name=string(\"b\")];\n"
+             " tensor<fp16,[1,1,%d,%d]> g2 = mul(x=g,y=s)[name=string(\"g2\")];\n"
+             " tensor<fp16,[1,1,%d,%d]> u2 = mul(x=u,y=s)[name=string(\"u2\")];\n"
+             " tensor<fp16,[1,1,%d,%d]> sg = sigmoid(x=g2)[name=string(\"sg\")];\n"
+             " tensor<fp16,[1,1,%d,%d]> a = mul(x=g2,y=sg)[name=string(\"a\")];\n"
+             " tensor<fp16,[1,1,%d,%d]> b = mul(x=a,y=u2)[name=string(\"b\")];\n"
              " tensor<fp16,[1,1,%d,%d]> out = matmul(x=b,y=wd,transpose_x=tx,transpose_y=ty)[name=string(\"out\")];\n"
              " } -> (out);\n}\n",
-            narrow_batch,k, n,k, n,k, dn,n,
-            narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,dn];
+            narrow_batch,k, n,k, n,k, dn,n, narrow_batch,
+            narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n,
+            narrow_batch,n, narrow_batch,n, narrow_batch,dn];
         NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
         id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
         if (!desc) return false;
@@ -199,16 +203,17 @@ struct ffn_program {
         NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
         NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
         NSArray * outputs = net[@"LiveOutputList"];
-        if (symbols.count != 4 || outputs.count != 1) return false;
+        if (symbols.count != 5 || outputs.count != 1) return false;
         NSMutableArray * objects = [NSMutableArray array];
         NSMutableArray * indices = [NSMutableArray array];
         for (NSDictionary * port in net[@"LiveInputList"]) {
             NSString * name = port[@"Name"];
             surface * target = [name isEqual:@"x"] ? &x : [name isEqual:@"wg"] ? &wg :
-                               [name isEqual:@"wu"] ? &wu : [name isEqual:@"wd"] ? &wd : nullptr;
+                               [name isEqual:@"wu"] ? &wu : [name isEqual:@"wd"] ? &wd :
+                               [name isEqual:@"s"] ? &s : nullptr;
             if (!target) return false;
-            const size_t r = target == &x ? narrow_batch : target == &wd ? size_t(dn) : size_t(n);
-            const size_t c = target == &wd ? size_t(n) : size_t(k);
+            const size_t r = target == &x || target == &s ? narrow_batch : target == &wd ? size_t(dn) : size_t(n);
+            const size_t c = target == &wd ? size_t(n) : target == &s ? 1 : size_t(k);
             id obj = target->bind(port, r, c);
             if (!obj) return false;
             [objects addObject:obj];
@@ -449,13 +454,13 @@ int freeane_run_ffn(const freeane_weight * p, int m, const float * x, float * y)
     auto & op = *p->ffn;
     while (m) {
         int rows = std::min(m, narrow_batch);
-        // No rescaling inside the block: the nonlinearity would see it. Refuse
-        // inputs that could leave the FP16 range and let the caller fall back.
-        float peak = 0;
-        for (int i = 0; i < rows*p->k; ++i) peak = std::max(peak, std::fabs(x[i]));
-        if (!(peak <= p->limit)) return 0;
-        for (int i = 0; i < rows*p->k; ++i) op.input[i] = __fp16(x[i]);
-        if (!op.x.transfer(op.input.data(), false, size_t(rows))) return 0;
+        row_scale scale[narrow_batch];
+        for (int i = 0; i < rows; ++i) {
+            if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i]) || !scale[i].inv) return 0;
+            op.inverse[i] = __fp16(scale[i].inv);
+        }
+        if (!op.x.transfer(op.input.data(), false, size_t(rows)) ||
+            !op.s.transfer(op.inverse.data(), false, size_t(rows))) return 0;
         @autoreleasepool {
             NSError * error = nil;
             @try {
