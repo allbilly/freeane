@@ -99,6 +99,16 @@ with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
 narrow tier stays at 32 rows.
 
+On Asahi Linux the width is not a tuning choice. The M1 MAC array is fixed at
+32 rows per program. A 48-row program with four coefficient engines returned
+zeros for rows 32-47 and corrupted earlier rows, because the activation slices
+no longer matched the array. With six engines, keeping the validated eight
+rows per engine, the submission did not complete: the driver timed out after
+one second and the device then refused further work until reload. Wider
+programs are therefore unavailable on this path, and a 512-row call remains 16
+submissions. Matching the macOS row tiers would need several 32-row passes
+chained inside one command, which the four-task encoder does not express.
+
 ### Asahi Linux versus macOS
 
 Both hosts run the same 55-shape sweep, but the two backends schedule work
