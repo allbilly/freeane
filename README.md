@@ -98,9 +98,12 @@ hosts. [Asahi trials and host conditions](docs/performance.md).
 
 ![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
 
-*Prepared weights, 55 shapes. CPU led all five single-row projections. At
-512 rows FreeANE led all five projections (3.0×–11.3× faster than CPU). Dashed lines
-show empirical bounds for this sweep.* [Raw data](docs/results/roofline.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
+*Prepared weights, 55 shapes per host. CPU led all five single-row projections
+on both. At 512 rows FreeANE led all five on Asahi (3.0×–11.3×); on macOS it led
+FFN up/gate, FFN down and vocabulary (1.4×–2.7×) but trailed for Q/O and K/V.
+Peak FreeANE throughput: 575.1 GFLOP/s on Asahi, 310.9 on macOS. Dashed lines
+show empirical bounds for each sweep.* [Asahi data](docs/results/roofline.csv) ·
+[macOS data](docs/results/roofline-macos.csv) · [Reproduce the plot](docs/performance.md#regenerate-the-sweep-and-chart)
 
 ## Use
 

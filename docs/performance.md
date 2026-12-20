@@ -57,8 +57,11 @@ separate benchmark rows.
 
 For `Y[M,N] = X[M,K] W[N,K]^T`, `X` and `Y` are FP32 and `W` is FP16.
 The following are median microseconds per synchronous `ggml_backend_graph_compute`
-call. Shorter is better. The [CSV](results/roofline.csv) includes all 165
-paired trials across 55 shapes.
+call. Shorter is better. The [Asahi CSV](results/roofline.csv) and
+[macOS CSV](results/roofline-macos.csv) each include all 165 paired trials
+across 55 shapes.
+
+Asahi Linux, CPUs 4–7:
 
 | Projection  |     N |    K | CPU M=1 | ANE M=1 | CPU M=512 | ANE M=512 |
 | ----------- | ----: | ---: | ------: | ------: | --------: | --------: |
@@ -74,6 +77,14 @@ projection (11.26× faster than CPU). CPU peaked at 59.48 GFLOP/s on FFN
 up/gate. The vocabulary projection uses three 16,384-column stripes. Its
 512-row point measures computing logits for every row; inference can request
 fewer.
+
+The same sweep on macOS 27.3 (Apple M1 MacBook Air, four threads on a shared,
+unpinned-clock host) peaks at
+310.86 GFLOP/s for FreeANE and 130.41 GFLOP/s for the CPU. CPU again led all
+five single-row projections. At M=512 FreeANE led FFN up/gate (1.39×),
+FFN down (1.71×) and vocabulary (2.74×), was level on Q/O (0.99×) and trailed
+on K/V (0.42×). The macOS ANE path pays a fixed cost per 32-row submission, so
+small projections lose more than large ones.
 
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
 to multiples of 32 instead of 768. Only one output row is useful. At M=512
@@ -119,10 +130,11 @@ c++ -O3 -std=c++17 -I"$HOME/llama.cpp/ggml/include" scripts/roofline.cpp \
     -L"$bin" -Wl,-rpath,"$bin" -lggml -lggml-base -o .ci/roofline
 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 .ci/roofline "$bin" > .ci/results/roofline.csv
 uv run --no-project --with matplotlib==3.11.2 python scripts/plot_roofline.py \
-    .ci/results/roofline.csv .ci/results/roofline.png
+    .ci/results/roofline.png Asahi=.ci/results/roofline.csv macOS=.ci/results/roofline-macos.csv
 ```
 
-To redraw only the published chart, pass `docs/results/roofline.csv` as input.
+Omit `taskset` on macOS. To redraw only the published chart, pass
+`docs/results/roofline.csv` and `docs/results/roofline-macos.csv` as inputs.
 Matplotlib is needed only to plot. The sweep uses the hardware plugins directly.
 
 ## M1 characterization and engineering decisions
