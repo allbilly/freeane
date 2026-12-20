@@ -102,6 +102,20 @@ int main() {
             @selector(requestWithInputs:inputIndices:outputs:outputIndices:procedureIndex:),
             @[xo], @[@0], @[yoObj], @[@0], @0);
         if (![model evaluateWithQoS:21 options:@{} request:request error:&error]) { std::printf("evaluate FAILED %s\n", error.localizedDescription.UTF8String); return 1; }
+        IOSurfaceLock(yo, kIOSurfaceLockReadOnly, nullptr);
+        std::vector<uint16_t> got(size_t(rows)*n);
+        std::memcpy(got.data(), IOSurfaceGetBaseAddress(yo), got.size()*2);
+        IOSurfaceUnlock(yo, kIOSurfaceLockReadOnly, nullptr);
+        double expect = 0;
+        for (int j = 0; j < k; ++j) {
+            __fp16 wv, xv;
+            std::memcpy(&wv, &w[j], 2);
+            std::memcpy(&xv, &x[j], 2);
+            expect += double(wv)*double(xv);
+        }
+        __fp16 first;
+        std::memcpy(&first, &got[0], 2);
+        std::printf("constant y[0]=%g expect=%g\n", double(first), expect);
         std::vector<double> us;
         for (int t = 0; t < 20; ++t) {
             auto start = std::chrono::steady_clock::now();
