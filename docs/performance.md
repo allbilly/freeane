@@ -87,8 +87,9 @@ while 512 rows amortize it.
 
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
 to multiples of 32 instead of 768. Only one output row is useful. The macOS
-backend likewise keeps a 32-row program for single rows and switches to a
-128-row program above that, trading dispatch cost for fewer submissions.
+backend likewise keeps a 32-row program for single rows, uses 128 rows for
+medium calls and 256 rows above that, trading dispatch cost for fewer
+submissions.
 At M=512
 all 16 row batches are full, and batched calls overlap parallel host readout
 of the previous uncached DMA output buffer with the next ANE submission. This

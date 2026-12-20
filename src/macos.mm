@@ -34,7 +34,7 @@
 
 namespace {
 // A narrow program dispatches faster, a wide one amortizes better per row.
-constexpr int narrow_batch = 32, wide_batch = 128;
+constexpr int narrow_batch = 32, wide_batch = 128, wider_batch = 256;
 
 Class<FreeANEPrivate> api(NSString * name) { return (Class<FreeANEPrivate>)NSClassFromString(name); }
 
@@ -157,7 +157,7 @@ struct freeane_weight {
     float limit;
     std::vector<uint16_t> data;
     std::shared_ptr<binding> op;
-    mutable std::shared_ptr<binding> wide;
+    mutable std::shared_ptr<binding> wide, wider;
 };
 
 freeane_device * freeane_open() {
@@ -185,6 +185,29 @@ int freeane_supported(int n, int k) {
     return n > 0 && k > 0 && int64_t(n)*k <= (1<<27);
 }
 
+// Build or reuse the compiled program for a shape and bind one plan to it.
+static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * weights, int n, int k, int cap) {
+    auto & slot = d->programs[{n,k,cap}];
+    auto model = slot.lock();
+    if (!model) {
+        model = std::make_shared<program>();
+        @autoreleasepool {
+            @try { if (!model->build(n,k,cap)) model = nullptr; }
+            @catch (NSException * ex) { NSLog(@"FreeANE build %d rows: %@", cap, ex); model = nullptr; }
+        }
+        if (model) slot = model;
+    }
+    if (!model) return nullptr;
+    auto op = std::make_shared<binding>();
+    @autoreleasepool {
+        @try {
+            if (!op->build(model, n, k) ||
+                !op->rhs.transfer(const_cast<uint16_t *>(weights), false, size_t(n))) op = nullptr;
+        } @catch (NSException * ex) { NSLog(@"FreeANE bind %d rows: %@", cap, ex); op = nullptr; }
+    }
+    return op;
+}
+
 freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_t * w) try {
     if (!d || !w || !freeane_supported(n, k)) return nullptr;
     float bound = 1;
@@ -199,23 +222,8 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
         bound = std::max(bound, sum);
     }
     std::lock_guard<std::mutex> lock(d->mutex);
-    auto & slot = d->programs[{n,k,narrow_batch}];
-    auto model = slot.lock();
-    if (!model) {
-        model = std::make_shared<program>();
-        @autoreleasepool {
-            @try { if (!model->build(n,k,narrow_batch)) return nullptr; }
-            @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
-        }
-        slot = model;
-    }
-    auto op = std::make_shared<binding>();
-    @autoreleasepool {
-        @try {
-            if (!op->build(model, n, k) ||
-                !op->rhs.transfer(const_cast<uint16_t *>(w), false, size_t(n))) return nullptr;
-        } @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
-    }
+    auto op = bind_plan(d, w, n, k, narrow_batch);
+    if (!op) return nullptr;
     return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
 } catch (const std::exception & e) {
     std::fprintf(stderr, "FreeANE: prepare %dx%d: %s\n", n, k, e.what());
@@ -266,35 +274,18 @@ template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
+    const int cap = m <= narrow_batch ? narrow_batch : m <= wide_batch ? wide_batch : wider_batch;
     std::shared_ptr<binding> holder = p->op;
-    if (m > narrow_batch && !p->wide) {
-        auto & slot = p->device->programs[{p->n, p->k, wide_batch}];
-        auto model = slot.lock();
-        if (!model) {
-            model = std::make_shared<program>();
-            @autoreleasepool {
-                @try { if (!model->build(p->n, p->k, wide_batch)) model = nullptr; }
-                @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); model = nullptr; }
-            }
-            if (model) slot = model;
-        }
-        if (model) {
-            auto b = std::make_shared<binding>();
-            @autoreleasepool {
-                @try {
-                    if (!b->build(model, p->n, p->k) ||
-                        !b->rhs.transfer(const_cast<uint16_t *>(p->data.data()), false, size_t(p->n))) b = nullptr;
-                } @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); b = nullptr; }
-            }
-            p->wide = b;
-        }
+    if (cap > narrow_batch) {
+        std::shared_ptr<binding> & slot = cap == wide_batch ? p->wide : p->wider;
+        if (!slot) slot = bind_plan(p->device, p->data.data(), p->n, p->k, cap);
+        if (slot) holder = slot;
     }
-    if (m > narrow_batch && p->wide) holder = p->wide;
     auto & op = *holder;
     auto & shape = *op.owner;
     while (m) {
         int rows = std::min(m, shape.cap);
-        row_scale scale[wide_batch];
+        row_scale scale[wider_batch];
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, shape.input.data()+i*p->k, scale[i])) return 0;
         }
