@@ -114,7 +114,10 @@ matmul-only change:
   while FreeANE's runtime weight surface for the 56.6 MB vocabulary matrix
   reaches only ~9 GB/s, so keeping large weights as baked constants (or
   discovering why the runtime surface is slower) may matter more than the
-  int4 encoding itself.
+  int4 encoding itself. A direct probe of that shape measured 1,404.7 us
+  (40.3 GB/s) with baked constants against 3,987.7 us (14.2 GB/s) through
+  the runtime surface, a 2.8x gap; [scripts/macos_constant_probe.mm](../scripts/macos_constant_probe.mm)
+  reproduces it.
 - **K-split shaping**: splitting K into slices summed inside one compiled
   program raised long-K layers 3.4x in a published study; FreeANE's K is at
   most 4,608.
