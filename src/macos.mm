@@ -69,16 +69,16 @@ struct surface {
     }
 };
 
-// Share a compiled MIL program per shape. Weights are a second input.
+// Share a compiled MIL program per shape. Each plan binds its own weights.
 struct program {
     id<FreeANEPrivate> model = nil;
-    id request = nil;
     NSString * directory = nil;
     bool loaded = false;
     int cap = 0;
-    surface lhs, rhs, result;
+    surface lhs, result;
+    id x = nil, y = nil, weights = nil;
+    NSUInteger ix = 0, iw = 0;
     std::vector<__fp16> input, output;
-    const freeane_weight * resident = nullptr;
     ~program() {
         @autoreleasepool {
             @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
@@ -118,18 +118,28 @@ struct program {
         NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
         NSArray * outputs = net[@"LiveOutputList"];
         if (symbols.count != 2 || outputs.count != 1) return false;
-        id x = nil, w = nil;
-        NSUInteger ix = NSNotFound, iw = NSNotFound;
         for (NSDictionary * port in net[@"LiveInputList"]) {
             NSUInteger index = [symbols indexOfObject:port[@"Symbol"]];
             if ([port[@"Name"] isEqual:@"lhs"] && !x) { ix = index; x = lhs.bind(port, cap, k); }
-            else if ([port[@"Name"] isEqual:@"rhs"] && !w) { iw = index; w = rhs.bind(port, n, k); }
+            else if ([port[@"Name"] isEqual:@"rhs"] && !weights) { iw = index; weights = port; }
             else return false;
         }
-        id y = result.bind(outputs[0], cap, n);
-        if (!x || !w || !y || ix >= 2 || iw >= 2 || ix == iw) return false;
-        request = [api(@"_ANERequest") requestWithInputs:@[x,w] inputIndices:@[@(ix),@(iw)]
-                    outputs:@[y] outputIndices:@[@0] procedureIndex:@0];
+        y = result.bind(outputs[0], cap, n);
+        return x && weights && y && ix < 2 && iw < 2 && ix != iw;
+    }
+};
+
+// One plan's weight surface and request on a shared program.
+struct binding {
+    std::shared_ptr<program> owner;
+    surface rhs;
+    id request = nil;
+    bool build(const std::shared_ptr<program> & model, int n, int k) {
+        owner = model;
+        id w = rhs.bind(owner->weights, size_t(n), size_t(k));
+        if (!w) return false;
+        request = [api(@"_ANERequest") requestWithInputs:@[owner->x,w] inputIndices:@[@(owner->ix),@(owner->iw)]
+                    outputs:@[owner->y] outputIndices:@[@0] procedureIndex:@0];
         return request != nil;
     }
 };
@@ -146,8 +156,8 @@ struct freeane_weight {
     int n, k;
     float limit;
     std::vector<uint16_t> data;
-    std::shared_ptr<program> op;
-    mutable std::shared_ptr<program> wide;
+    std::shared_ptr<binding> op;
+    mutable std::shared_ptr<binding> wide;
 };
 
 freeane_device * freeane_open() {
@@ -190,14 +200,21 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     }
     std::lock_guard<std::mutex> lock(d->mutex);
     auto & slot = d->programs[{n,k,narrow_batch}];
-    auto op = slot.lock();
-    if (!op) {
-        op = std::make_shared<program>();
+    auto model = slot.lock();
+    if (!model) {
+        model = std::make_shared<program>();
         @autoreleasepool {
-            @try { if (!op->build(n,k,narrow_batch)) return nullptr; }
+            @try { if (!model->build(n,k,narrow_batch)) return nullptr; }
             @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
         }
-        slot = op;
+        slot = model;
+    }
+    auto op = std::make_shared<binding>();
+    @autoreleasepool {
+        @try {
+            if (!op->build(model, n, k) ||
+                !op->rhs.transfer(const_cast<uint16_t *>(w), false, size_t(n))) return nullptr;
+        } @catch (NSException * ex) { NSLog(@"FreeANE prepare: %@", ex); return nullptr; }
     }
     return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
 } catch (const std::exception & e) {
@@ -208,8 +225,6 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
 void freeane_weight_free(freeane_weight * p) {
     if (!p) return;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    for (program * op : {p->op.get(), p->wide.get()})
-        if (op && op->resident == p) op->resident = nullptr;
     delete p;
 }
 
@@ -251,47 +266,52 @@ template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
-    std::shared_ptr<program> holder = p->op;
+    std::shared_ptr<binding> holder = p->op;
     if (m > narrow_batch && !p->wide) {
         auto & slot = p->device->programs[{p->n, p->k, wide_batch}];
-        auto op = slot.lock();
-        if (!op) {
-            op = std::make_shared<program>();
+        auto model = slot.lock();
+        if (!model) {
+            model = std::make_shared<program>();
             @autoreleasepool {
-                @try { if (!op->build(p->n, p->k, wide_batch)) op = nullptr; }
-                @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); op = nullptr; }
+                @try { if (!model->build(p->n, p->k, wide_batch)) model = nullptr; }
+                @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); model = nullptr; }
             }
-            if (op) slot = op;
+            if (model) slot = model;
         }
-        p->wide = op;
+        if (model) {
+            auto b = std::make_shared<binding>();
+            @autoreleasepool {
+                @try {
+                    if (!b->build(model, p->n, p->k) ||
+                        !b->rhs.transfer(const_cast<uint16_t *>(p->data.data()), false, size_t(p->n))) b = nullptr;
+                } @catch (NSException * ex) { NSLog(@"FreeANE wide: %@", ex); b = nullptr; }
+            }
+            p->wide = b;
+        }
     }
     if (m > narrow_batch && p->wide) holder = p->wide;
     auto & op = *holder;
-    if (op.resident != p) {
-        op.resident = nullptr;
-        if (!op.rhs.transfer(const_cast<uint16_t *>(p->data.data()), false, size_t(p->n))) return 0;
-        op.resident = p;
-    }
+    auto & shape = *op.owner;
     while (m) {
-        int rows = std::min(m, op.cap);
+        int rows = std::min(m, shape.cap);
         row_scale scale[wide_batch];
         for (int i = 0; i < rows; ++i) {
-            if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i])) return 0;
+            if (!scale_row(x+i*p->k, p->k, p->limit, shape.input.data()+i*p->k, scale[i])) return 0;
         }
-        if (!op.lhs.transfer(op.input.data(), false, size_t(rows))) return 0;
+        if (!shape.lhs.transfer(shape.input.data(), false, size_t(rows))) return 0;
         @autoreleasepool {
             NSError * error = nil;
             @try {
-                if (![op.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
+                if (![shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
                     NSLog(@"FreeANE evaluate: %@", error);
                     return 0;
                 }
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
-        if (!op.result.transfer(op.output.data(), true, size_t(rows))) return 0;
+        if (!shape.result.transfer(shape.output.data(), true, size_t(rows))) return 0;
         for (int i = 0; i < rows; ++i) {
-            if (!undo_row(op.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;
+            if (!undo_row(shape.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;
         }
         m -= rows;
         x += rows*p->k;
