@@ -176,6 +176,7 @@ definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
 GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
+- [H13G compared with Apple's compiler](docs/h13g-vs-apple.md)
 - [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)
 - [Why KernelDMA splitting stays disabled on base M1, with M1 Max comparison](docs/m1-boundaries.md#independent-base-m1-and-m1-max-results)
 - [FreeRKNPU comparison](docs/freerknpu-review.md)
