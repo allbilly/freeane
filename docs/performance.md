@@ -115,13 +115,15 @@ matmul-only change:
   reaches only ~9 GB/s, so keeping large weights as baked constants (or
   discovering why the runtime surface is slower) may matter more than the
   int4 encoding itself.
-  A direct probe of that shape did not confirm the gap. The constant-weight
-  model returned -210.4 where 4.64 was expected, so the weight blob was not
-  decoded as intended, and the timing advantage did not reproduce: two runs
-  measured 1,404.7 and 1,382.4 us for the constant model against 3,987.7 and
-  1,529.1 us for the runtime surface. [scripts/macos_constant_probe.mm](../scripts/macos_constant_probe.mm)
-  now checks the output; the constant path needs a correct weight blob
-  before it can be compared.
+  A direct probe of that shape puts the gap at about 10%, not 2.8x: once the
+  constant descriptor followed Apple's real layout (magic, version, payload
+  size at +8, payload offset at +16, payload 64 bytes later, taken from a
+  CoreML weight file under `ane/whisper`), the checked matmul measured
+  1,372-1,393 us (40.6-41.3 GB/s) for baked constants against 1,519-1,522 us
+  (37.2-37.3 GB/s) through the runtime surface. An earlier runtime reading of
+  3,988 us was an outlier. [scripts/macos_constant_probe.mm](../scripts/macos_constant_probe.mm)
+  reproduces it; the gain is too small to justify a separate compile per
+  weight and row tier.
 - **K-split shaping**: splitting K into slices summed inside one compiled
   program raised long-K layers 3.4x in a published study; FreeANE's K is at
   most 4,608.

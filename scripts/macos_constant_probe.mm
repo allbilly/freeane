@@ -3,8 +3,12 @@
 //   clang++ -std=c++17 -fobjc-arc -O2 -Iinclude scripts/macos_constant_probe.mm \
 //       build/libfreeane.a -framework Foundation -framework IOSurface \
 //       -framework CoreFoundation -lobjc -o /tmp/const_probe
-// On M1 at 49152x576: baked 1404.7 us (40.3 GB/s), runtime surface 3987.7 us
-// (14.2 GB/s). macOS only; uses the private AppleNeuralEngine classes.
+// The 64-byte descriptor per BLOBFILE (magic, version, payload size at +8,
+// payload offset at +16) follows a CoreML weight file in ~/ane/whisper.
+// On M1 at 49152x576, 32 rows: baked 1,372-1,393 us (40.6-41.3 GB/s) versus
+// 1,519-1,522 us (37.2-37.3 GB/s) through the runtime weight surface, about
+// 10%. The output is checked against a CPU dot product. macOS only; uses the
+// private AppleNeuralEngine classes.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #include "freeane.h"
@@ -46,8 +50,13 @@ int main() {
         std::vector<uint8_t> blob(128 + w.size()*2, 0);
         blob[0] = 0x01; blob[4] = 0x02;
         uint8_t * chunk = blob.data() + 64;
-        chunk[0] = 0xEF; chunk[1] = 0xBE; chunk[2] = 0xAD; chunk[3] = 0xDE;
-        chunk[4] = 0x01; chunk[10] = 0x08;
+        uint32_t magic = 0xDEADBEEF, version = 1, size = uint32_t(w.size()*2), zero = 0, payload = 0x80;
+        std::memcpy(chunk, &magic, 4);
+        std::memcpy(chunk + 4, &version, 4);
+        std::memcpy(chunk + 8, &size, 4);
+        std::memcpy(chunk + 12, &zero, 4);
+        std::memcpy(chunk + 16, &payload, 4);
+        std::memcpy(chunk + 20, &zero, 4);
         std::memcpy(blob.data() + 128, w.data(), w.size()*2);
         NSDictionary * weights = @{@"@model_path/weights/weight.bin": @{@"offset": @0,
             @"data": [NSData dataWithBytesNoCopy:blob.data() length:blob.size() freeWhenDone:NO]}};
