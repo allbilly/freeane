@@ -13,8 +13,8 @@ The C API may change.
   [proposal for other ANE generations](docs/omarchy-ane.md).
 - [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
   See the [M1 characterization and schedule measurements](docs/performance.md#m1-characterization-and-engineering-decisions).
-- [ ] The macOS backend is experimental. Apple SDK and hardware validation
-  are pending. Private APIs can change and are unsuitable for the Mac App Store.
+- [ ] The macOS backend is experimental. Private APIs can change and are
+  unsuitable for the Mac App Store.
 
 ## Quick start
 
@@ -85,10 +85,25 @@ FreeANE was **6.96× faster at prefill** and CPU was **1.41× faster at decode**
 The eight-token greedy completion matched CPU with 1,704 ANE submissions.
 Clocks were unpinned on a shared host. [All trials and host conditions](docs/performance.md).
 
+macOS 27.3 on an Apple M1 MacBook Air, using the same linked and dynamically
+loaded GGML builds. Effective GFLOP/s is `tokens/s × 2 × 134.5M parameters`.
+The eight-token SmolLM2 greedy completion matched CPU with 1,680 submissions,
+and both builds passed the 2/2 supported `MUL_MAT` cases.
+
+| Workload            | Backend | Median tok/s (range)         | Effective GFLOP/s | Relative to CPU |
+| ------------------- | ------- | ---------------------------: | ----------------: | --------------: |
+| `llama-bench` pp512 | CPU     | 282.271 (278.573–323.175)    |              75.9 |           1.00× |
+| `llama-bench` pp512 | FreeANE | 659.634 (534.803–670.054)    |             177.5 |           **2.34×** |
+| `llama-bench` tg128 | CPU     | 137.849 (124.176–163.035)    |              37.1 |           1.00× |
+| `llama-bench` tg128 | FreeANE |  18.096 (13.884–18.680)      |               4.9 |           **0.13×** |
+
+Host load was high (5.43–5.56), so the macOS timings are noisy and specific
+to this shared, unpinned-clock run.
+
 | Hardware          | OS / kernel            | Interface                 | Status                                          |
 | ----------------- | ---------------------- | ------------------------- | ----------------------------------------------- |
 | Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 161/161 `MUL_MAT` cases passed, linked and dynamic |
-| Apple silicon     | macOS                  | `AppleNeuralEngine`       | Experimental; hardware validation pending       |
+| Apple M1 (T8103)  | macOS                  | `AppleNeuralEngine`       | Experimental; 2/2 supported `MUL_MAT` cases passed; SmolLM2 greedy matched CPU |
 
 ### Roofline
 

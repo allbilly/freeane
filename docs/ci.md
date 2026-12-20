@@ -36,6 +36,10 @@ backend compiles an FP16 MIL matmul per shape and passes activations, weights
 and results via IOSurfaces. Changing layers with the same shape updates the
 weight surface. Private selectors and tensor layouts can change between OS
 versions. Unsupported layouts or compiler failures cause preparation to fail.
+On an Apple M1 MacBook Air running macOS 27.3, linked and dynamically loaded
+GGML builds passed the two `MUL_MAT` cases within the macOS shape limits and
+matched the CPU 8-token greedy completion of SmolLM2-135M-Instruct F16;
+the matrix unit tests and C example also passed on ANE hardware.
 
 ## GitHub Actions
 
