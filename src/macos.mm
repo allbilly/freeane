@@ -4,6 +4,9 @@
 #import <IOSurface/IOSurface.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -210,6 +213,40 @@ void freeane_weight_free(freeane_weight * p) {
     delete p;
 }
 
+// Reverse the row scale and reject non-finite results. The common path (a
+// representable inverse) runs eight lanes at a time.
+static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s) {
+#if defined(__aarch64__)
+    if (s.inv) {
+        const float32x4_t inv = vdupq_n_f32(s.inv);
+        const uint32x4_t magnitude = vdupq_n_u32(0x7fffffffu), infinity = vdupq_n_u32(0x7f800000u);
+        uint32x4_t bad = vdupq_n_u32(0);
+        int j = 0;
+        for (; j + 8 <= n; j += 8) {
+            const float32x4_t v0 = vmulq_f32(vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t *>(src + j))), inv);
+            const float32x4_t v1 = vmulq_f32(vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t *>(src + j + 4))), inv);
+            vst1q_f32(dst + j, v0);
+            vst1q_f32(dst + j + 4, v1);
+            bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v0), magnitude), infinity));
+            bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v1), magnitude), infinity));
+        }
+        uint32_t lanes[4];
+        vst1q_u32(lanes, bad);
+        if (lanes[0] | lanes[1] | lanes[2] | lanes[3]) return false;
+        for (; j < n; ++j) {
+            dst[j] = float(src[j]) * s.inv;
+            if (!std::isfinite(dst[j])) return false;
+        }
+        return true;
+    }
+#endif
+    for (int j = 0; j < n; ++j) {
+        dst[j] = s.undo(float(src[j]));
+        if (!std::isfinite(dst[j])) return false;
+    }
+    return true;
+}
+
 template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
@@ -253,9 +290,8 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         }
         ++p->device->submissions;
         if (!op.result.transfer(op.output.data(), true, size_t(rows))) return 0;
-        for (int i = 0; i < rows*p->n; ++i) {
-            y[i] = scale[i/p->n].undo(op.output[i]);
-            if (!std::isfinite(y[i])) return 0;
+        for (int i = 0; i < rows; ++i) {
+            if (!undo_row(op.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;
         }
         m -= rows;
         x += rows*p->k;
