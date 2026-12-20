@@ -99,6 +99,41 @@ with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
 narrow tier stays at 32 rows.
 
+### Asahi Linux versus macOS
+
+Both hosts run the same 55-shape sweep, but the two backends schedule work
+differently. The macOS adapter compiles a 32-row program for single rows and
+steps up to 128, 256 and 512 rows as the call grows. Apple's H13 compiler then
+emits a multi-program dispatch plan for one graph call (the 512-row,
+1024×256 MIL program produced 1,024 single-task programs offline), and the ANE
+runtime executes that plan without a host round trip per program. On Asahi
+Linux, `h13g::linear` encodes one fixed 32-row pass, and each submission
+blocks until the ANE completes. A 512-row call is therefore 16 submissions
+that each restream the weights and pay dispatch.
+
+| M | Asahi latency / macOS latency | Faster host |
+| --: | --: | --- |
+| 1 | 0.20-0.73 (median 0.45) | Asahi |
+| 32 | 0.29-1.30 (median 0.64) | Asahi |
+| 128 | 0.82-2.94 (median 1.17) | mixed |
+| 512 | 1.30-3.21 (median 2.08) | macOS |
+
+Over the same rows the Asahi marginal cost is 3.0-6.1× the macOS slope on the
+four small projections (1.2 versus 0.2 µs per row for 192×576, 1.9 versus
+0.5 for 576×576, 2.9 versus 1.0 for 576×1536 and 4.8 versus 0.9 for
+1536×576). The vocabulary stripe is bandwidth-bound on both hosts (151 versus
+117 µs per row, 1.3×). The crossover near M=64-128 follows from these
+structures: macOS amortizes program setup over many rows, while Asahi pays it
+per 32-row submission and is cheaper when there is almost no work.
+
+This is a scheduling difference, not a numerical disagreement. Both hosts
+pass the relative-L2 check, and the direction matches the model benchmark:
+single-row decode favors Linux, while prefill-sized calls favor macOS.
+Closing the large-M gap from Linux would require chaining several 32-row
+passes inside one ANE command. The current four-task encoder and the
+synchronous submit ABI do not express that, so the two hosts are not directly
+interchangeable when reading the chart.
+
 ### Remaining macOS ANE options
 
 Further search converges on options that are blocked or large; none is a quick
