@@ -181,3 +181,31 @@ The M1 Max result rules out generalizing the base M1 observation to the
 whole family. Keep splitting disabled on base M1 and measure the encoded
 transfer size and split cost on each new chip and DMA configuration before
 enabling a workaround. These measurements do not establish why the chips differ.
+
+### Dangerous multi-row KernelDMA tiling (`Width > 1`)
+
+The 1-task 16-engine KernelDMA schedule (`h13g::kernel`, weights on BAR 3)
+handles arbitrary `Width = 1` weight sizes (tested up to `8448×2048` / 2 MiB
+per engine above and `16384×576` / 1.125 MiB per engine). However, when
+`Width > 1` (multi-row prefill), the ANE caches coefficients across pixels and
+**exceeding the per-engine coefficient budget hangs the hardware**:
+
+- `N = 960, K = 576, W = 128` (`69.1 KiB/engine`, `1.05 MiB` total weights)
+  returned `ETIMEDOUT` (`errno = 110`) and **wedged `/dev/accel/accel0`**
+  until reboot/driver reload, even though `N = 960, K = 576, W = 1` passed
+  with zero errors and `N = 576, K = 576, W = 512` (`40.5 KiB/engine`, 3×
+  larger L2 footprint) passed with `0` mismatches (`287.7 µs`, `1,181 GFLOP/s`).
+- `N = 128, K = 64, W = 64` (`1 KiB/engine`, `N > K`) passed with `0`
+  mismatches, ruling out `N > K` as the cause.
+- For `N > 512` (`e_ch > 32` channels per engine), hardware reads weights in
+  32-channel-per-engine (`512`-column) blocks per engine (`[16, blk_groups, K, len]`).
+
+**Safe production bounds enforced in `src/freeane.cpp` (`run_kdm_tile`):**
+- Never submit a multi-row (`Width > 1`) KernelDMA slice exceeding
+  `slice_e = max(1, min(32, 20480 / K))` (`<= 40 KiB/engine`), with an
+  explicit verified whole-tile allowance only for `se == 32` and
+  `e_ch * K * 2 <= 42000` (covering `576×576` at `40.5 KiB/engine`).
+- Keep L2 working set `(K + slice_n) * l2_stride <= 2 MiB` and `Width <= 512`.
+- Keep `M <= 8` on the 4-task TileDMA schedule (`h13g::linear`): KernelDMA's
+  64-byte per-channel stride turns contiguous single-row reads into 8× more
+  uncached DMA loads, hurting decode (`tg128`) if used for `M = 1`.

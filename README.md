@@ -9,9 +9,11 @@ The C API may change.
 
 ## Open M1 performance work
 
-- [ ] [Close the Asahi prefill gap](docs/performance.md#asahi-prefill-plan).
-  SmolLM2 `pp512` measured 1,255 tok/s on Asahi versus 2,539 on macOS.
-  Test fewer submissions per projection while preserving decode throughput.
+- [ ] [Close the remaining Asahi prefill gap](docs/performance.md#kerneldma--cached-bo-results-and-future-optimizations).
+  KernelDMA + cached `ane_driver` BOs raised SmolLM2 `pp512` from 1,255 to
+  1,970 tok/s (9.77× CPU) and brought prepared `M=512` matmuls to ~1.0 TFLOP/s
+  (on par with macOS). Remaining gap to macOS's 2,539 tok/s is mostly CPU
+  `FLASH_ATTN_EXT` (~97 ms) and `ggml-freeane` scratch copies (~14 ms).
 
 ## Deferred known issues
 

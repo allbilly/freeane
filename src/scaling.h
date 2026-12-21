@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 inline float activation(float value) { return value; }
 inline float activation(uint16_t bits) {
@@ -38,7 +41,17 @@ inline float pow2f(int shift) {
 
 inline bool row_peak(const float * x, int k, float & peak) {
     uint32_t max_u = 0;
-    for (int j = 0; j < k; ++j) {
+    int j = 0;
+#if defined(__aarch64__)
+    const uint32x4_t mask = vdupq_n_u32(0x7fffffffu);
+    uint32x4_t m0 = vdupq_n_u32(0), m1 = vdupq_n_u32(0);
+    for (; j + 8 <= k; j += 8) {
+        m0 = vmaxq_u32(m0, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j)), mask));
+        m1 = vmaxq_u32(m1, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 4)), mask));
+    }
+    max_u = vmaxvq_u32(vmaxq_u32(m0, m1));
+#endif
+    for (; j < k; ++j) {
         uint32_t bits;
         std::memcpy(&bits, x + j, 4);
         uint32_t u = bits & 0x7fffffffu;
@@ -60,8 +73,8 @@ inline bool row_peak(const uint16_t * x, int k, float & peak) {
     return true;
 }
 
-template<class Input, class T>
-bool scale_row(const Input * x, int k, float limit, T * out, row_scale & scale) {
+template<class Input>
+bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
     float peak = 0;
     if (!row_peak(x, k, peak)) return false;
     int shift = 0;
@@ -71,12 +84,18 @@ bool scale_row(const Input * x, int k, float limit, T * out, row_scale & scale) 
     }
     scale.shift = shift;
     scale.inv = (shift >= -126 && shift <= 126) ? pow2f(-shift) : 0.f;
-    if (shift >= -126 && shift <= 127) {
-        const float factor = scale.factor = pow2f(shift);
+    scale.factor = (shift >= -126 && shift <= 127) ? pow2f(shift) : 0.f;
+    return true;
+}
+
+template<class Input, class T>
+bool scale_row(const Input * x, int k, float limit, T * out, row_scale & scale) {
+    if (!compute_row_scale(x, k, limit, scale)) return false;
+    if (scale.factor) {
+        const float factor = scale.factor;
         for (int j = 0; j < k; ++j) out[j] = static_cast<T>(activation(x[j])*factor);
     } else {
-        scale.factor = 0;
-        for (int j = 0; j < k; ++j) out[j] = static_cast<T>(std::ldexp(activation(x[j]), shift));
+        for (int j = 0; j < k; ++j) out[j] = static_cast<T>(std::ldexp(activation(x[j]), scale.shift));
     }
     return true;
 }

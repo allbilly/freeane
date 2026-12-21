@@ -257,4 +257,80 @@ std::vector<uint8_t> chain(word n, word k, int passes) {
     }
     return out;
 }
+
+KernelTask kernel(word slice_n, word k, word width, word total_e_ch, word blk_off, word dst_off) {
+    constexpr word kEngines = 16;
+    const word dram_stride = (width * 2 + 63u) & ~63u;
+    const word l2_stride = (width * 2 + 15u) & ~15u;
+    const word slice_bytes = (slice_n / kEngines) * k * 2;
+    const word eng_stride = total_e_ch * k * 2;
+    const word blk_bytes = blk_off * k * 2;
+    KernelTask t{};
+    t[0] = (1u << 25) | (0x40u << 16);
+    t[2] = 0x422;
+    t[4] = 0xfff86a;
+    t[6] = 0x30009800;
+    t[8] = (5u << 24) | (36u << 12) | 37;
+    t[9] = 0x23; // BAR 3 = separate weights BO
+    size_t cursor = 10;
+    auto packet = [&](word address, word count) {
+        assert(cursor + 1 + count <= t.size());
+        t[cursor++] = ((count - 1) << 26) | address;
+        word *base = t.data() + cursor;
+        cursor += count;
+        return base;
+    };
+    auto c = packet(coeffDMA, 62);
+    c[0] = 64;
+    for (word i = 0; i < kEngines; ++i) {
+        c[2 + i] = 0x81;
+        c[18 + i] = i * eng_stride + blk_bytes;
+        c[34 + i] = slice_bytes;
+    }
+    for (int i = 0; i < 4; ++i) c[50 + i] = 0x80;
+
+    auto r = packet(common, 16);
+    r[0] = r[5] = (1u << 16) | width;
+    r[1] = r[6] = 1;
+    r[2] = 0x22;
+    r[3] = k;
+    r[4] = slice_n;
+    r[7] = 0x5000b421;
+    r[8] = 0x2041;
+    r[9] = 0x10001;
+    r[10] = 1;
+    r[13] = 0x244405;
+    r[14] = 1u << 20;
+
+    auto src = packet(srcDMA, 28);
+    src[0] = 0x33881;
+    src[1] = 0x8880;
+    src[3] = src[4] = dram_stride;
+    src[5] = k * dram_stride;
+    src[14] = 0x1002031;
+    src[16] = 0x100;
+
+    auto l = packet(l2, 18);
+    l[1] = l[12] = 0x500172;
+    l[3] = l[14] = l2_stride;
+    l[4] = l[13] = k * l2_stride + 48;
+    l[5] = l[6] = k * l2_stride;
+    l[15] = slice_n * l2_stride + 32;
+    l[16] = l[17] = slice_n * l2_stride;
+
+    packet(planar, 4);
+    auto ne = packet(neural, 5);
+    ne[0] = 0x82;
+    ne[1] = 0x101c00;
+    ne[4] = 0x3c00;
+
+    auto dst = packet(dstDMA, 7);
+    dst[0] = 0xc1;
+    dst[1] = dst_off;
+    dst[2] = dst[3] = dram_stride;
+    dst[4] = slice_n * dram_stride;
+    dst[6] = 0x1302031;
+    assert(cursor == t.size());
+    return t;
+}
 } // namespace h13g

@@ -18,6 +18,9 @@
 #include <sched.h>
 #include <thread>
 #include <vector>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #endif
 
 namespace {
@@ -37,13 +40,15 @@ using half_t = __fp16;
 using h13g::buffer;
 using h13g::connection;
 using h13g::submit;
+constexpr int kdm_engines = 16, kdm_desc = 628, kdm_payload = 640, kdm_max_w = 512;
 static_assert(cmd_size == 2304, "ANE program size");
 
 struct copy_pool {
+    using range_fn = void (*)(void *, size_t, size_t);
     struct job {
-        uint8_t * dst = nullptr;
-        const uint8_t * src = nullptr;
-        size_t total = 0, step = 1024;
+        range_fn fn = nullptr;
+        void * ctx = nullptr;
+        size_t total = 0, step = 1;
         std::atomic<uint64_t> gen{0};
         std::atomic<size_t> next{0}, done{0};
         std::atomic<int> busy{0};
@@ -51,9 +56,9 @@ struct copy_pool {
     job jobs[8];
     std::vector<std::thread> threads;
     std::mutex mu;
-    std::condition_variable cv;
+    std::condition_variable cv, done_cv;
     std::atomic<uint64_t> epoch{0};
-    std::atomic<int> sleeping{0};
+    std::atomic<int> sleeping{0}, waiter{0};
     std::atomic<bool> hot{false};
     uint64_t cur = 0;
     bool init = false, stop = false, running = false;
@@ -63,23 +68,28 @@ struct copy_pool {
         asm volatile("yield");
 #endif
     }
-    static void work(job & j) {
+    void work(job & j) {
         for (;;) {
             size_t off = j.next.fetch_add(j.step, std::memory_order_relaxed);
             if (off >= j.total) break;
             size_t len = std::min(j.step, j.total - off);
-            std::memcpy(j.dst + off, j.src + off, len);
-            j.done.fetch_add(len, std::memory_order_release);
+            j.fn(j.ctx, off, off + len);
+            if (j.done.fetch_add(len, std::memory_order_seq_cst) + len >= j.total &&
+                waiter.load(std::memory_order_seq_cst)) {
+                std::lock_guard<std::mutex> lk(mu);
+                done_cv.notify_all();
+            }
         }
     }
-    void start(void * d, const void * s, size_t bytes, bool keep_hot) {
-        if (bytes < 8192) { std::memcpy(d, s, bytes); return; }
-        if (!init) {
-            init = true;
-            cpu_set_t set;
-            int cpus = sched_getaffinity(0, sizeof(set), &set) == 0 ? CPU_COUNT(&set) : 1;
-            int n = std::max(0, std::min(3, cpus - 1));
-            for (int i = 0; i < n; ++i) threads.emplace_back([this] {
+    void ensure_init() {
+        if (init) return;
+        init = true;
+        cpu_set_t set;
+        int ncpus = 0;
+        if (sched_getaffinity(0, sizeof(set), &set) == 0) ncpus = CPU_COUNT(&set);
+        int n = std::min(7, ncpus > 1 ? ncpus - 1 : 0);
+        for (int i = 0; i < n; ++i) {
+            threads.emplace_back([this] {
                 uint64_t seen = 0;
                 for (;;) {
                     uint64_t e = epoch.load(std::memory_order_acquire);
@@ -103,16 +113,19 @@ struct copy_pool {
                 }
             });
         }
-        if (threads.empty()) { std::memcpy(d, s, bytes); return; }
+    }
+    void start(range_fn fn, void * ctx, size_t total, size_t step, bool keep_hot) {
+        ensure_init();
+        if (threads.empty() || total <= step) { fn(ctx, 0, total); return; }
         uint64_t g = ++cur;
         job & j = jobs[g & 7];
         j.gen.store(0, std::memory_order_seq_cst);
         for (int k = 0; j.busy.load(std::memory_order_seq_cst) > 0; ++k)
             if (k < 2000) pause(); else sched_yield();
-        j.dst = static_cast<uint8_t *>(d);
-        j.src = static_cast<const uint8_t *>(s);
-        j.total = bytes;
-        j.step = std::max<size_t>(1024, (bytes / 16) & ~size_t(63));
+        j.fn = fn;
+        j.ctx = ctx;
+        j.total = total;
+        j.step = step;
         j.next.store(0, std::memory_order_relaxed);
         j.done.store(0, std::memory_order_relaxed);
         j.gen.store(g, std::memory_order_release);
@@ -127,8 +140,11 @@ struct copy_pool {
         running = false;
         job & j = jobs[cur & 7];
         work(j);
-        for (int k = 0; j.done.load(std::memory_order_acquire) < j.total; ++k)
-            if (k < 2000) pause(); else sched_yield();
+        if (j.done.load(std::memory_order_acquire) >= j.total) return;
+        waiter.store(1, std::memory_order_seq_cst);
+        std::unique_lock<std::mutex> lk(mu);
+        done_cv.wait(lk, [&] { return j.done.load(std::memory_order_seq_cst) >= j.total; });
+        waiter.store(0, std::memory_order_relaxed);
     }
     ~copy_pool() {
         finish(true);
@@ -149,6 +165,7 @@ struct freeane_device {
     half_t x[max_k*batch], y[max_n*batch];
 #ifndef FREEANE_SIM
     copy_pool pool;
+    buffer kdm_input, kdm_cmd, kdm_boot;
 #endif
     uint64_t submissions = 0;
     bool retired = false;
@@ -156,6 +173,10 @@ struct freeane_device {
 
 struct linear_tile {
     buffer command, weights;
+#ifndef FREEANE_SIM
+    mutable buffer kdm_weights;
+    mutable int kdm_pitch_n = 0, kdm_slice_e = 0;
+#endif
 #ifdef FREEANE_RAW_PROBES
     buffer unscaled;
 #endif
@@ -183,7 +204,7 @@ freeane_device * freeane_open() {
 #else
     int fd = d->driver.fd = h13g::open_device();
 #endif
-    if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, sizeof(d->y)) ||
+    if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, 2*sizeof(d->y)) ||
         !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
         !d->bias.allocate(fd, max_n*2) || !d->constants.allocate(fd, 16384)) return nullptr;
     std::memset(d->input.data, 0, sizeof(d->x));
@@ -209,7 +230,7 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
     const int K = p->pitch_k = (k+31) & ~31;
     const int N = p->pitch_n = (n+31) & ~31;
     if (!p->command.allocate(fd, cmd_size+1) ||
-        !p->weights.allocate(fd, K*N*2)) return false;
+        !p->weights.allocate(fd, size_t(K)*N*2)) return false;
     const auto program = h13g::linear(N, K);
     std::memcpy(p->command.data, program.data(), cmd_size);
     std::memcpy(p->boot, program.data(), td_size);
@@ -222,15 +243,15 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
     std::unique_ptr<float[]> sums(new (std::nothrow) float[2*n]());
     if (!sums) return false;
     auto packed = static_cast<uint16_t *>(p->weights.data);
-    if (K != k || N != n) std::memset(packed, 0, K*N*2);
+    if (K != k || N != n) std::memset(packed, 0, size_t(K)*N*2);
     for (int j = 0; j < k; ++j) {
         float * partial = sums.get() + (j < k/2 ? 0 : n);
         for (int i = 0; i < n; ++i) {
-            uint16_t bits = w[i*stride+j];
+            uint16_t bits = w[size_t(i)*stride+j];
             half_t v;
             std::memcpy(&v, &bits, 2);
             partial[i] += std::fabs(float(v));
-            packed[j*N+i] = bits;
+            packed[size_t(j)*N+i] = bits;
         }
     }
     float bound = 1;
@@ -251,8 +272,8 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
                 p->weight_shift.reset(new (std::nothrow) int[n]());
                 if (!p->weight_shift) return false;
 #ifdef FREEANE_RAW_PROBES
-                if (!p->unscaled.allocate(fd, K*N*2)) return false;
-                std::memcpy(p->unscaled.data, packed, K*N*2);
+                if (!p->unscaled.allocate(fd, size_t(K)*N*2)) return false;
+                std::memcpy(p->unscaled.data, packed, size_t(K)*N*2);
 #endif
             }
             int shift = std::ilogb(target)-std::ilogb(total);
@@ -262,8 +283,8 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
             sums[i] *= gain;
             sums[n+i] *= gain;
             for (int j = 0; j < k; ++j) {
-                half_t v = static_cast<half_t>(activation(packed[j*N+i])*gain);
-                std::memcpy(packed+j*N+i, &v, 2);
+                half_t v = static_cast<half_t>(activation(packed[size_t(j)*N+i])*gain);
+                std::memcpy(packed+size_t(j)*N+i, &v, 2);
             }
         }
         left = std::max(left, sums[i]);
@@ -360,19 +381,364 @@ static bool unpack_tile(const freeane_device * d, const linear_tile * p, int row
     return true;
 }
 
+#ifndef FREEANE_SIM
+#if defined(__aarch64__)
+static inline void pack_f32_4x4(const float * r0, const float * r1, const float * r2, const float * r3,
+                                float f0, float f1, float f2, float f3,
+                                half_t * d0, half_t * d1, half_t * d2, half_t * d3) {
+    const float32x4_t v0 = vmulq_n_f32(vld1q_f32(r0), f0);
+    const float32x4_t v1 = vmulq_n_f32(vld1q_f32(r1), f1);
+    const float32x4_t v2 = vmulq_n_f32(vld1q_f32(r2), f2);
+    const float32x4_t v3 = vmulq_n_f32(vld1q_f32(r3), f3);
+    const float32x4_t t0 = vtrn1q_f32(v0, v1), t1 = vtrn2q_f32(v0, v1);
+    const float32x4_t t2 = vtrn1q_f32(v2, v3), t3 = vtrn2q_f32(v2, v3);
+    const float32x4_t c0 = vreinterpretq_f32_f64(vzip1q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2)));
+    const float32x4_t c1 = vreinterpretq_f32_f64(vzip1q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3)));
+    const float32x4_t c2 = vreinterpretq_f32_f64(vzip2q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2)));
+    const float32x4_t c3 = vreinterpretq_f32_f64(vzip2q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3)));
+    vst1_f16(reinterpret_cast<float16_t *>(d0), vcvt_f16_f32(c0));
+    vst1_f16(reinterpret_cast<float16_t *>(d1), vcvt_f16_f32(c1));
+    vst1_f16(reinterpret_cast<float16_t *>(d2), vcvt_f16_f32(c2));
+    vst1_f16(reinterpret_cast<float16_t *>(d3), vcvt_f16_f32(c3));
+}
+
+static inline void transpose4x4_store(float32x4_t r0, float32x4_t r1, float32x4_t r2, float32x4_t r3,
+                                      float * y, size_t stride, bool add, uint32x4_t & bad) {
+    const float32x4_t t0 = vtrn1q_f32(r0, r1), t1 = vtrn2q_f32(r0, r1);
+    const float32x4_t t2 = vtrn1q_f32(r2, r3), t3 = vtrn2q_f32(r2, r3);
+    float32x4_t c[4] = {
+        vreinterpretq_f32_f64(vzip1q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2))),
+        vreinterpretq_f32_f64(vzip1q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3))),
+        vreinterpretq_f32_f64(vzip2q_f64(vreinterpretq_f64_f32(t0), vreinterpretq_f64_f32(t2))),
+        vreinterpretq_f32_f64(vzip2q_f64(vreinterpretq_f64_f32(t1), vreinterpretq_f64_f32(t3))),
+    };
+    const uint32x4_t mask = vdupq_n_u32(0x7fffffffu), inf = vdupq_n_u32(0x7f800000u);
+    for (int i = 0; i < 4; ++i) {
+        float * dst = y + size_t(i) * stride;
+        float32x4_t v = add ? vaddq_f32(c[i], vld1q_f32(dst)) : c[i];
+        bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v), mask), inf));
+        vst1q_f32(dst, v);
+    }
+}
+#endif
+
+struct kdm_repack_ctx {
+    const uint16_t * src;
+    uint16_t * dst;
+    int K, src_N, e_ch, se;
+};
+
+static void repack_kdm_range(void * vp, size_t beg, size_t end_e) {
+    const auto & a = *static_cast<const kdm_repack_ctx *>(vp);
+    for (size_t e = beg; e < end_e; ++e) {
+        size_t base = e * size_t(a.K) * a.e_ch, pos = 0;
+        for (int blk = 0; blk < a.e_ch; blk += a.se) {
+            const int len = std::min(a.se, a.e_ch - blk);
+            const int col0 = blk * kdm_engines + int(e) * len;
+            for (int j = 0; j < a.K; ++j) {
+                std::memcpy(a.dst + base + pos, a.src + size_t(j) * a.src_N + col0, size_t(len) * 2);
+                pos += size_t(len);
+            }
+        }
+    }
+}
+
+static bool ensure_kdm(freeane_device * d, const linear_tile * p) {
+    if (!d->kdm_input.bo.handle && !d->kdm_input.allocate(d->driver.fd, size_t(2) << 20)) return false;
+    if (!d->kdm_cmd.bo.handle && !d->kdm_cmd.allocate(d->driver.fd, kdm_payload)) return false;
+    if (!d->kdm_boot.bo.handle && !d->kdm_boot.allocate(d->driver.fd, kdm_payload)) return false;
+    if (p->kdm_weights.bo.handle) return true;
+    const int K = p->pitch_k, N = (p->n + 15) & ~15, e_ch = N / kdm_engines;
+    const int raw_se = std::min(32, 20480 / K);
+    const int se = raw_se >= 4 ? (raw_se & ~3) : std::max(1, raw_se);
+    if (!p->kdm_weights.allocate(d->driver.fd, size_t(K) * N * 2)) return false;
+    p->kdm_pitch_n = N;
+    p->kdm_slice_e = se;
+    kdm_repack_ctx rctx{static_cast<const uint16_t *>(p->weights.data),
+                        static_cast<uint16_t *>(p->kdm_weights.data), K, p->pitch_n, e_ch, se};
+    d->pool.start(repack_kdm_range, &rctx, size_t(kdm_engines), 1, false);
+    d->pool.finish(true);
+    return true;
+}
+
+template<class Input>
+struct pack_ctx {
+    half_t * dst;
+    const Input * x;
+    row_scale * scale;
+    size_t x_stride;
+    float limit;
+    int rows, start, end, k_pad, row_halfs;
+    std::atomic<uint32_t> flags{0};
+};
+
+template<class Input>
+static void pack_kdm_range(void * vp, size_t beg, size_t end_r) {
+    auto & a = *static_cast<pack_ctx<Input> *>(vp);
+    const int rh = a.row_halfs;
+    uint32_t fl = 0;
+    for (size_t r = beg; r < end_r; ++r) {
+        if (!compute_row_scale(a.x + r * a.x_stride + a.start, a.end - a.start, a.limit, a.scale[r])) {
+            a.flags.fetch_or(1, std::memory_order_relaxed);
+            return;
+        }
+        if (!a.scale[r].inv) fl |= 2;
+    }
+    if (fl) a.flags.fetch_or(fl, std::memory_order_relaxed);
+    for (size_t r0 = beg; r0 < end_r; r0 += 32) {
+        const int rb = int(std::min<size_t>(32, end_r - r0));
+        for (int c = 0; c < a.start; ++c)
+            std::memset(a.dst + size_t(c) * rh + r0, 0, size_t(rb) * 2);
+        int c = a.start;
+#if defined(__aarch64__)
+        bool all_fac = sizeof(Input) == sizeof(float);
+        for (int r = 0; all_fac && r < rb; ++r) all_fac = a.scale[r0 + r].factor != 0.f;
+        if (all_fac) {
+            const auto * xf = reinterpret_cast<const float *>(a.x);
+            for (; c + 4 <= a.end; c += 4) {
+                half_t * d0 = a.dst + size_t(c + 0) * rh + r0;
+                half_t * d1 = a.dst + size_t(c + 1) * rh + r0;
+                half_t * d2 = a.dst + size_t(c + 2) * rh + r0;
+                half_t * d3 = a.dst + size_t(c + 3) * rh + r0;
+                int r = 0;
+                for (; r + 4 <= rb; r += 4) {
+                    const size_t rr = r0 + r;
+                    pack_f32_4x4(xf + (rr+0)*a.x_stride + c, xf + (rr+1)*a.x_stride + c,
+                                 xf + (rr+2)*a.x_stride + c, xf + (rr+3)*a.x_stride + c,
+                                 a.scale[rr+0].factor, a.scale[rr+1].factor,
+                                 a.scale[rr+2].factor, a.scale[rr+3].factor,
+                                 d0 + r, d1 + r, d2 + r, d3 + r);
+                }
+                for (; r < rb; ++r) {
+                    const float fac = a.scale[r0 + r].factor;
+                    const float * src = xf + (r0 + r) * a.x_stride + c;
+                    d0[r] = static_cast<half_t>(src[0] * fac);
+                    d1[r] = static_cast<half_t>(src[1] * fac);
+                    d2[r] = static_cast<half_t>(src[2] * fac);
+                    d3[r] = static_cast<half_t>(src[3] * fac);
+                }
+            }
+        }
+#endif
+        for (; c < a.end; ++c) {
+            half_t * dc = a.dst + size_t(c) * rh + r0;
+            for (int r = 0; r < rb; ++r) {
+                const int rr = int(r0) + r;
+                float v = activation(a.x[size_t(rr) * a.x_stride + c]);
+                dc[r] = static_cast<half_t>(a.scale[rr].factor ? v * a.scale[rr].factor
+                                                               : std::ldexp(v, a.scale[rr].shift));
+            }
+        }
+        for (; c < a.k_pad; ++c)
+            std::memset(a.dst + size_t(c) * rh + r0, 0, size_t(rb) * 2);
+    }
+}
+
+struct unpack_ctx {
+    const half_t * src;
+    float * y;
+    double * wide;
+    const row_scale * scale;
+    const int * wshift;
+    size_t y_stride;
+    int sn, row_halfs, oc_off, tile_n;
+    bool add, fast;
+    std::atomic<uint32_t> bad{0};
+};
+
+static void unpack_kdm_range(void * vp, size_t beg_r, size_t end_r) {
+    auto & a = *static_cast<unpack_ctx *>(vp);
+    const int sn = a.sn, rh = a.row_halfs;
+    if (a.fast) {
+        size_t r = beg_r;
+        uint32_t sbad = 0;
+#if defined(__aarch64__)
+        uint32x4_t vbad = vdupq_n_u32(0);
+        for (; r + 8 <= end_r; r += 8) {
+            const float inv_lo[4] = {a.scale[r].inv, a.scale[r+1].inv, a.scale[r+2].inv, a.scale[r+3].inv};
+            const float inv_hi[4] = {a.scale[r+4].inv, a.scale[r+5].inv, a.scale[r+6].inv, a.scale[r+7].inv};
+            const float32x4_t il = vld1q_f32(inv_lo), ih = vld1q_f32(inv_hi);
+            float * y0 = a.y + r * a.y_stride + a.oc_off;
+            float * y4 = a.y + (r + 4) * a.y_stride + a.oc_off;
+            int oc = 0;
+            for (; oc + 4 <= sn; oc += 4) {
+                const float16x8_t h0 = vld1q_f16(reinterpret_cast<const float16_t *>(a.src + size_t(oc + 0) * rh + r));
+                const float16x8_t h1 = vld1q_f16(reinterpret_cast<const float16_t *>(a.src + size_t(oc + 1) * rh + r));
+                const float16x8_t h2 = vld1q_f16(reinterpret_cast<const float16_t *>(a.src + size_t(oc + 2) * rh + r));
+                const float16x8_t h3 = vld1q_f16(reinterpret_cast<const float16_t *>(a.src + size_t(oc + 3) * rh + r));
+                transpose4x4_store(vmulq_f32(vcvt_f32_f16(vget_low_f16(h0)), il),
+                                   vmulq_f32(vcvt_f32_f16(vget_low_f16(h1)), il),
+                                   vmulq_f32(vcvt_f32_f16(vget_low_f16(h2)), il),
+                                   vmulq_f32(vcvt_f32_f16(vget_low_f16(h3)), il),
+                                   y0 + oc, a.y_stride, a.add, vbad);
+                transpose4x4_store(vmulq_f32(vcvt_f32_f16(vget_high_f16(h0)), ih),
+                                   vmulq_f32(vcvt_f32_f16(vget_high_f16(h1)), ih),
+                                   vmulq_f32(vcvt_f32_f16(vget_high_f16(h2)), ih),
+                                   vmulq_f32(vcvt_f32_f16(vget_high_f16(h3)), ih),
+                                   y4 + oc, a.y_stride, a.add, vbad);
+            }
+            for (; oc < sn; ++oc) {
+                for (size_t rr = r; rr < r + 8; ++rr) {
+                    float v = float(a.src[size_t(oc) * rh + rr]) * a.scale[rr].inv;
+                    float * dst = a.y + rr * a.y_stride + a.oc_off + oc;
+                    if (a.add) v += *dst;
+                    uint32_t b; std::memcpy(&b, &v, 4);
+                    sbad |= (b & 0x7f800000u) == 0x7f800000u;
+                    *dst = v;
+                }
+            }
+        }
+        if (vmaxvq_u32(vbad)) sbad = 1;
+#endif
+        for (; r < end_r; ++r) {
+            const float inv = a.scale[r].inv;
+            float * dst = a.y + r * a.y_stride + a.oc_off;
+            for (int oc = 0; oc < sn; ++oc) {
+                float v = float(a.src[size_t(oc) * rh + r]) * inv;
+                if (a.add) v += dst[oc];
+                uint32_t b; std::memcpy(&b, &v, 4);
+                sbad |= (b & 0x7f800000u) == 0x7f800000u;
+                dst[oc] = v;
+            }
+        }
+        if (sbad) a.bad.fetch_or(1, std::memory_order_relaxed);
+        return;
+    }
+    for (size_t r = beg_r; r < end_r; ++r) {
+        for (int oc = 0; oc < sn; ++oc) {
+            const int col = a.oc_off + oc;
+            const int shift = a.wshift ? a.wshift[col] : 0;
+            const half_t h = a.src[size_t(oc) * rh + r];
+            if (a.wide) {
+                a.wide[r * a.tile_n + col] += std::ldexp(double(h), -a.scale[r].shift - shift);
+                continue;
+            }
+            float v = a.scale[r].undo(float(h), shift);
+            float * dst = a.y + r * a.y_stride + col;
+            if (a.add) v += *dst;
+            if (!std::isfinite(v)) { a.bad.fetch_or(1, std::memory_order_relaxed); return; }
+            *dst = v;
+        }
+    }
+}
+
+template<class Input>
+static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
+                        const Input * x, float * y, size_t x_stride, size_t y_stride,
+                        int part, double * wide) {
+    if (!ensure_kdm(d, p)) return 0;
+    const int K = p->pitch_k, N = p->kdm_pitch_n, e_ch = N / kdm_engines, se = p->kdm_slice_e;
+    const int start = part ? p->split : 0;
+    const int end = !part && p->split ? p->split : p->k;
+    const bool whole_multi = (se == 32 && size_t(e_ch) * size_t(K) * 2 <= 42000);
+    const int max_sn = whole_multi ? N : std::min(N, se * kdm_engines);
+    const int nslices = whole_multi ? 1 : (e_ch + se - 1) / se;
+    int max_w = kdm_max_w;
+    const size_t slot_bytes = sizeof(d->y);
+    while (max_w > 1) {
+        const size_t ds = (size_t(max_w) * 2 + 63) & ~size_t(63);
+        const size_t l2s = (size_t(max_w) * 2 + 15) & ~size_t(15);
+        if (size_t(K) * ds <= d->kdm_input.bo.size && size_t(max_sn) * ds <= slot_bytes &&
+            size_t(K + max_sn) * l2s <= (size_t(2) << 20)) break;
+        max_w /= 2;
+    }
+    const int w_chunk = std::min(m, max_w);
+    const bool dbl = m > w_chunk || nslices > 1;
+
+    row_scale scales[2][kdm_max_w];
+    unpack_ctx uctx[2];
+    bool pending = false;
+    int pending_slot = 0, step = 0, cur_scale = 0;
+    auto drain = [&]() -> bool {
+        if (!pending) return true;
+        pending = false;
+        d->pool.finish();
+        return uctx[pending_slot].bad.load(std::memory_order_relaxed) == 0;
+    };
+
+    while (m) {
+        const int rows = std::min(m, w_chunk);
+        const int dram_stride = (rows * 2 + 63) & ~63;
+        const int row_halfs = dram_stride / 2;
+        row_scale * sc = scales[cur_scale];
+        pack_ctx<Input> pctx{static_cast<half_t *>(d->kdm_input.data), x, sc,
+                             x_stride, p->limit[part], rows, start, end, K, row_halfs};
+        if (!pending && rows >= 64 && K >= 128) {
+            d->pool.start(pack_kdm_range<Input>, &pctx, size_t(rows), 32, true);
+            d->pool.finish();
+        } else {
+            pack_kdm_range<Input>(&pctx, 0, size_t(rows));
+        }
+        const uint32_t pflags = pctx.flags.load(std::memory_order_relaxed);
+        if (pflags & 1) { d->pool.finish(true); return 0; }
+        const bool all_inv = (pflags & 2) == 0;
+
+        const int blk_step = whole_multi ? e_ch : se;
+        const bool fast = !wide && !p->weight_shift && all_inv;
+        for (int blk = 0; blk < e_ch; blk += blk_step) {
+            const int len = std::min(blk_step, e_ch - blk);
+            const int sn = len * kdm_engines, oc_off = blk * kdm_engines;
+            const int real_sn = std::min(sn, p->n - oc_off);
+            if (real_sn <= 0) break;
+            const int slot = dbl ? (step & 1) : 0;
+            const size_t dst_off = slot ? slot_bytes : 0;
+            const auto task = h13g::kernel(uint32_t(sn), uint32_t(K), uint32_t(rows),
+                                           uint32_t(e_ch), uint32_t(blk), uint32_t(dst_off));
+            std::memcpy(d->kdm_cmd.data, task.data(), kdm_desc);
+            std::memcpy(d->kdm_boot.data, task.data(), kdm_desc);
+            submit request{kdm_payload, 1, kdm_desc, {d->kdm_cmd.bo.handle, 0, 0,
+                p->kdm_weights.bo.handle, d->output.bo.handle, d->kdm_input.bo.handle},
+                d->kdm_boot.bo.handle, 0};
+            if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
+                d->pool.finish(true);
+                d->retired = true;
+                std::perror("FreeANE submit");
+                return 0;
+            }
+            ++d->submissions;
+            if (!drain()) { d->pool.finish(true); return 0; }
+            auto & u = uctx[slot];
+            u.src = reinterpret_cast<const half_t *>(static_cast<const uint8_t *>(d->output.data) + dst_off);
+            u.y = y; u.wide = wide; u.scale = sc; u.wshift = p->weight_shift.get();
+            u.y_stride = y_stride; u.sn = real_sn; u.row_halfs = row_halfs;
+            u.oc_off = oc_off; u.tile_n = p->n; u.add = p->inner || part; u.fast = fast;
+            u.bad.store(0, std::memory_order_relaxed);
+            const bool more = (blk + blk_step < e_ch) || (m > rows);
+            if (rows >= 64 && size_t(real_sn) * size_t(rows) >= 16384)
+                d->pool.start(unpack_kdm_range, &u, size_t(rows), 32, more);
+            else
+                unpack_kdm_range(&u, 0, size_t(rows));
+            pending = true;
+            pending_slot = slot;
+            if (!dbl && !drain()) return 0;
+            ++step;
+        }
+        cur_scale ^= 1;
+        m -= rows;
+        if (m) { x += size_t(rows) * x_stride; y += size_t(rows) * y_stride; }
+    }
+    bool ok = drain();
+    d->pool.finish(true);
+    return ok ? 1 : 0;
+}
+#endif
+
 template<class Input>
 static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const Input * x, float * y, size_t x_stride, size_t y_stride,
                     const uint16_t * raw_x, uint16_t * raw_y, int part = 0,
                     double * wide = nullptr) {
+#ifndef FREEANE_SIM
+    // Multi-row prefill uses 1-task 16-engine KernelDMA; narrow decode keeps
+    // 4-task TileDMA for contiguous single-row output readout.
+    if (m > 8 && !raw_x) return run_kdm_tile(d, p, m, x, y, x_stride, y_stride, part, wide);
+#endif
     const int K = p->pitch_k, N = p->pitch_n;
 #ifdef FREEANE_RAW_PROBES
     const auto &weights = raw_x && p->weight_shift ? p->unscaled : p->weights;
 #else
     const auto &weights = p->weights;
 #endif
-    // Reuse the packed matrix, masking the other K interval with zeros.
-    // The raw hardware probe always submits the original dot product.
     const int start = part ? p->split : 0;
     const int end = !part && p->split && !raw_x ? p->split : p->k;
     std::memcpy(d->bootstrap.data, p->boot, td_size);
@@ -398,7 +764,7 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
     while (m) {
         int rows = std::min(m, batch);
         row_scale scale[batch];
-        std::memset(d->x, 0, rows*K*2);
+        if (K != p->k || p->split) std::memset(d->x, 0, size_t(rows)*K*2);
         for (int i = 0; i < rows; ++i) {
             if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
             else if (!scale_row(x+i*x_stride+start, end-start, p->limit[part],
@@ -409,12 +775,10 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
                 return 0;
             }
         }
-        std::memcpy(d->input.data, d->x, rows*K*2);
+        std::memcpy(d->input.data, d->x, size_t(rows)*K*2);
         auto & out = (dbl && (step & 1)) ? d->output2 : d->output;
-        // Poison output with NaNs so incomplete submissions cannot return stale results.
-        std::memset(out.data, 0xff, rows*N*2);
+        std::memset(out.data, 0xff, size_t(rows)*N*2);
 #ifdef FREEANE_SIM
-        // The RTL writes pairs. For an odd tail the partner is a padded column.
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
         if (!simulate_linear(p->command.data, d->input.data, weights.data,
                              out.data, rows, (p->n+1)&~1, K, N)) return 0;
@@ -436,12 +800,7 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #endif
             return 0;
         }
-#ifdef FREEANE_SIM
-        std::memcpy(d->y, out.data, rows*N*2);
-#else
-        if (rows > 1) d->pool.start(d->y, out.data, size_t(rows)*N*2, m > rows);
-        else std::memcpy(d->y, out.data, size_t(rows)*N*2);
-#endif
+        std::memcpy(d->y, out.data, size_t(rows)*N*2);
         pending = true;
         p_rows = rows;
         if (!raw_x) std::memcpy(p_scale, scale, rows*sizeof(row_scale));
@@ -455,7 +814,11 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
             else { x += rows*x_stride; y += rows*y_stride; }
         }
     }
-    return drain() ? 1 : 0;
+    bool ok = drain();
+#ifndef FREEANE_SIM
+    d->pool.finish(true);
+#endif
+    return ok ? 1 : 0;
 }
 
 template<class Input>

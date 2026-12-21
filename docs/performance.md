@@ -103,8 +103,26 @@ On Asahi Linux, 32 rows is the only validated pass size for our four-task
 schedule. A 48-row program with four coefficient engines returned zeros for
 rows 32–47 and corrupted earlier rows. With six engines, keeping eight
 rows per engine, the submission did not complete: the driver timed out after
-one second and the device then refused further work until reload. Wider
-passes are excluded from the plan below.
+one second and the device then refused further work until reload.
+
+For multi-row calls (`M > 8`), FreeANE now lazily repacks weights to the
+single-task 16-engine KernelDMA schedule (`h13g::kernel`, BAR 3 weights)
+which executes up to 512 rows in one submission while keeping each slice
+strictly within the [safe `<= 40 KiB/engine` multi-row cap](m1-boundaries.md#dangerous-multi-row-kerneldma-tiling-width--1)
+(exceeding it — e.g. `960×576` at `69.1 KiB/engine, W=128` — causes
+`ETIMEDOUT` and wedges the ANE until reload/reboot). Single-row and narrow
+calls (`M <= 8`) remain on the 4-task TileDMA path so decode keeps contiguous
+output readout.
+
+Direct M1 measurements also localized the remaining Linux-vs-macOS gap to
+uncached DMA output readout when the `ane` driver mapped GEM buffers with
+`pgprot_writecombine` (`MT_NORMAL_NC`): Firestorm serializes non-cacheable
+16-byte loads at ~0.23 GB/s per core (~0.88 GB/s across 4 P-cores under
+`taskset -c 4-7`, ~1.70 GB/s across all 8 cores unpinned), setting a ~173 ms
+floor across SmolLM2's 30 `pp512` layers (152 MiB of FP16 outputs). Mapping
+coherent GEM buffers cacheable (`MT_NORMAL`, with `IOMMU_CACHE` and batched
+DART TLB invalidations in `ane_driver`) raises CPU BO readout to ~46–55 GB/s
+and brings prepared `M=512` KernelDMA projections up to ~1.0 TFLOP/s end-to-end.
 
 ### Asahi Linux versus macOS
 
@@ -196,6 +214,67 @@ chaining cannot close its 1.3× gap.
 4. Rerun the same model, llama.cpp revision, flags and warmups on both hosts.
    Report `pp512` and `tg128` medians and spread alongside the projection
    timings. Judge parity by model throughput under comparable conditions.
+
+#### KernelDMA + cached BO results and future optimizations
+
+Switching multi-row calls (`M > 8`) to the single-task 16-engine KernelDMA
+schedule (`h13g::kernel`, BAR 3 weights, `<= 40 KiB/engine` safe slice cap,
+single-BO double-buffering via `dst[1]` offset, row-outer NEON unpack) and
+fixing `ane_driver` to map coherent GEM BOs cacheable (`MT_NORMAL`,
+`IOMMU_CACHE`, cached `sg_table`, batched DART TLB invalidations) raised CPU
+BO readout from ~0.23 GB/s/core to ~46–55 GB/s and closed the matmul gap to
+macOS (base M1 T8103, `taskset -c 4-7`, `-t 4 -fa 1`):
+
+| Projection (`M=512`) | Old Asahi | macOS 27.3 | KernelDMA + cached BO |
+| --- | ---: | ---: | ---: |
+| Q / O (`576×576`) | 1,032.6 µs | 447.3 µs | **369.5 µs** (920 GFLOP/s) |
+| K / V (`192×576`) | 641.3 µs | 308.3 µs | **161.2 µs** (703 GFLOP/s) |
+| QKV (`960×576`) | ~1,700 µs | ~1,063 µs | **601.7 µs** (941 GFLOP/s) |
+| FFN up/gate (`1536×576`) | 2,542.8 µs | 791.5 µs | **907.2 µs** (999 GFLOP/s) |
+| FFN down (`576×1536`) | 1,575.4 µs | 761.1 µs | **923.5 µs** (981 GFLOP/s) |
+| Vocab tile (`16384×576`) | 26,927 µs | 20,735 µs | **9,593 µs** (1,007 GFLOP/s) |
+
+On SmolLM2-135M-Instruct F16 (`ci_hardware.py`, alternated against CPU, host
+load 2.59–3.64), `pp512` increased from **1,255.4** to **1,970.4 tok/s**
+(CV 1.4%, **9.77×** CPU; up to **1,981.6 tok/s** standalone) while `tg128`
+measured **66.1–78.8 tok/s** (2.2×–2.6× faster than macOS's 30.7 tok/s).
+Per-split timing of `ggml_backend_graph_compute_async` on `pp512` (~257–260 ms
+vs macOS ~201.6 ms) shows:
+
+- `freeane_run` (30 layers + `lm_head`): **~112 ms** (raw ANE `ioctl` ~101 ms;
+  on par with macOS's ~117 ms ANE share).
+- `ggml-freeane` `ctx->scratch` copy-back: **~14 ms** (single-threaded copies
+  of fused `Gate+Up` 6 MiB/layer and `K+V` 768 KiB/layer).
+- `llama.cpp` CPU backend: **~116 ms** (`96.6 ms` `FLASH_ATTN_EXT`,
+  `12.1 ms` `ADD+RMS_NORM+MUL`, `4.8 ms` `GLU`, `2.7 ms` `ROPE`).
+
+Note that `llama.cpp`'s `FLASH_ATTN_EXT` uses pure NEON `simd_gemm` on both
+hosts rather than Apple AMX; the remaining CPU-side gap versus macOS comes
+from `GGML_USE_ACCELERATE` (`vDSP` vector routines for add/scale/norm/max/sum),
+sustained P-core clocks under load, and `libgomp` vs `copy_pool` thread
+contention on 4 pinned P-cores.
+
+Future optimizations to close the remaining gap:
+
+1. **Eliminate `ggml-freeane` scratch copy-back (~14 ms)**: write fused outputs
+   directly into target tensors (scatter API) or avoid fusing `Gate+Up` on
+   Linux where separate `Gate` (3 slices) and `Up` (3 slices) issue the same
+   6 KernelDMA submissions without the 6 MiB/layer scratch copy.
+2. **Offload non-matmul ops / block fusion**: fuse FFN (`gate`, `up`, `SiLU`,
+   multiply, `down`) or attention blocks onto the ANE so `GLU` (~5 ms) and
+   `FLASH_ATTN_EXT` (~97 ms on CPU) shrink, or accelerate `FLASH_ATTN_EXT` via
+   FP16/NEON tuning (or AMX if ever supported on Linux).
+3. **Avoid `copy_pool` vs `libgomp` contention (~10–14 ms)**: coordinate host
+   pack/unpack threads with `llama.cpp`'s threadpool (or place background
+   unpack helpers on E-cores when unpinned) so `copy_pool` does not preempt
+   spinning OpenMP workers on CPUs 4–7.
+4. **Driver completion wait (~4–5 ms)**: replace fixed `poll_sleep_us=1`
+   (`usleep_range`) in `ane_tm.c` with a brief spin-then-sleep or IRQ-driven
+   completion path across the ~363 prefill submissions.
+5. **Multi-slice KernelDMA chaining (modest, < 1–3 ms)**: link consecutive
+   `h13g::kernel` slices with `dst[1]` offsets into a single submission once
+   hardware chain recovery is qualified; raw `ioctl` is already within ~4–8% of
+   M1 silicon peak and overlapped unpack hides slices `0..N-2`.
 
 ### Remaining macOS ANE options
 
