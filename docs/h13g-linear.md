@@ -71,8 +71,8 @@ independently and regenerates the stream for a full consistency check.
 
 `h13g::chain(n, k, passes)` repeats one encoded program as a linked chain and
 rebases each later program's links. No runtime path submits more than one pass
-today; the simulator uses it to exercise chained encodings (see
-[development simulations](simulation.md)).
+today; the simulator and `scripts/chain_probe.cpp --plan` exercise chained
+encodings up to eight passes (see [development simulations](simulation.md)).
 
 ## Reconstructed schedule at N=K=768
 

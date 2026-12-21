@@ -91,8 +91,8 @@ int main() {
         check(two.passes[1].tasks[3].end_of_network, "chain ends once");
     }
 
-    // The encoder's own chain helper for two and three passes.
-    for (int passes : {2, 3}) {
+    // The encoder's own chain helper. Eight passes is the largest probe plan.
+    for (int passes : {2, 3, 8}) {
         auto repeated = h13g::chain(768, 768, passes);
         auto decoded = h13g::decode(repeated.data(), repeated.size());
         check(decoded.ok(), decoded.error.c_str());

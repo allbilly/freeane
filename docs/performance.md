@@ -150,13 +150,14 @@ matrix is three 18 MiB stripes on Asahi.
 1. Measure packing, synchronous submission wait and output readout separately
    on the same prepared projections. Account for overlapped readout. Estimate
    how much time fewer host round trips could save before changing the runtime.
-2. Keep 32 rows per pass. The [chain encoder](../src/h13g_linear.cpp) and
-   [decoder tests](../tests/h13g_model.cpp) cover linked descriptors only.
-   The [probe](../scripts/chain_probe.cpp) repeats the same buffers, so one
-   executed pass could satisfy its output check. Before hardware trials,
-   resolve task counts and buffer addressing, use
-   bounded row-specific inputs and verify two distinct 32-row output ranges
-   against CPU. Require hardware review and a recovery path first.
+2. Keep 32 rows per pass. The chain encoder and decoder tests cover linked
+   descriptors up to eight passes, and `chain_probe --plan` (ctest
+   `chain-plan`/`chain-plan-8`) checks the command offline. The hardware
+   path now uses bounded row-specific inputs and a NaN canary, but every
+   pass still targets the same buffers, so one executed pass could satisfy
+   its output check. Before hardware trials, resolve task counts and buffer
+   addressing and verify two distinct 32-row output ranges against CPU.
+   Require hardware review and a recovery path first.
 3. If correct, alternate 16 single passes with eight paired submissions per
    tile at M=512. Hold weights, layout, DMA settings, cores and clocks fixed;
    record load and temperatures. Compare paired medians and output error.
