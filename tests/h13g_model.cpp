@@ -52,6 +52,13 @@ std::vector<uint8_t> chained(const h13g::Program &a, const h13g::Program &b) {
     put(cmd, last, get(cmd, last) & ~(1u<<25));          // clear end of network
     put(cmd, last + 4, get(cmd, last + 4) | (125u<<16)); // next task words - 1
     put(cmd, last + 28, 2304);                           // next task offset
+    // Task IDs continue across the command, and the matrix task depends on
+    // its own pass's input task.
+    for (size_t i = 0; i < 4; ++i) {
+        const size_t task = 2304 + (i == 2 ? 1280 : i == 3 ? 1792 : 512*i);
+        put(cmd, task, (get(cmd, task) & ~0xffffu) | (4 + i));
+    }
+    put(cmd, 2816 + 40, 4);
     return cmd;
 }
 } // namespace
@@ -89,6 +96,7 @@ int main() {
         check(two.passes[0].tasks[3].next_offset == 2304, "first pass links onward");
         check(!two.passes[0].tasks[3].end_of_network, "first pass does not end");
         check(two.passes[1].tasks[3].end_of_network, "chain ends once");
+        check(two.passes[1].tasks[1].dependency == 4, "second pass depends on its input");
     }
 
     // The encoder's own chain helper. Eight passes is the largest probe plan.
@@ -116,6 +124,24 @@ int main() {
     put(stale, 2304 + 28, get(stale, 2304 + 28) - 2304);
     auto back = h13g::decode(stale.data(), stale.size());
     check(!back.ok(), "backwards link rejected");
+
+    // A second pass that reuses the first pass's task IDs.
+    auto dup = mixed;
+    put(dup, 2304, (get(dup, 2304) & ~0xffffu) | 0);
+    auto ids = h13g::decode(dup.data(), dup.size());
+    check(!ids.ok(), "duplicate task ID rejected");
+
+    // A dependency that still names task 0 instead of the pass input.
+    auto dep = mixed;
+    put(dep, 2816 + 40, 0);
+    auto wrong_dep = h13g::decode(dep.data(), dep.size());
+    check(!wrong_dep.ok(), "cross-pass dependency rejected");
+
+    // An end-of-network marker on a linked task.
+    auto early = mixed;
+    put(early, 1792, get(early, 1792) | (1u<<25));
+    auto marker = h13g::decode(early.data(), early.size());
+    check(!marker.ok(), "early end-of-network rejected");
 
     // Geometry that disagrees between stages (matrix Cin).
     auto bad_k = cmd;

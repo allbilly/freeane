@@ -153,10 +153,17 @@ matrix is three 18 MiB stripes on Asahi.
 2. Keep 32 rows per pass. The chain encoder and decoder tests cover linked
    descriptors up to eight passes, and `chain_probe --plan` (ctest
    `chain-plan`/`chain-plan-8`) checks the command offline. The hardware
-   path now uses bounded row-specific inputs and a NaN canary, but every
-   pass still targets the same buffers, so one executed pass could satisfy
-   its output check. Before hardware trials, resolve task counts and buffer
-   addressing and verify two distinct 32-row output ranges against CPU.
+   path uses bounded row-specific inputs and a NaN canary, but every pass
+   still targets the same buffers, so one executed pass could satisfy its
+   output check.
+   The first 2-pass hardware trial (2026-12-21, `td_count 8`) returned
+   `ERANGE` after a DART fault and wedged the ANE. The reference H13 encoder
+   requires sequential task IDs, while the repeated passes kept IDs 0-3 and
+   the second matrix task still depended on task 0. `h13g::chain` now
+   renumbers each pass's tasks and dependency, and the decoder rejects
+   duplicate IDs, cross-pass dependencies and an early end-of-network
+   marker. After a reboot, retry the 2-pass repeat chain, then resolve buffer
+   routing and verify two distinct 32-row output ranges against CPU.
    Require hardware review and a recovery path first.
 3. If correct, alternate 16 single passes with eight paired submissions per
    tile at M=512. Hold weights, layout, DMA settings, cores and clocks fixed;

@@ -106,6 +106,10 @@ Decoded decode(const void *command, size_t bytes) {
         task.stage = int(h[0] & 3);
         task.end_of_network = h[0] & (1u<<25);
         task.next_offset = h[7];
+        if (field(h[0], 0, 15) != index)
+            { fail(out, index, "task ID is not sequential"); return out; }
+        if (bool(task.end_of_network) != (task.next_offset == 0))
+            { fail(out, index, "end-of-network marker does not match the link"); return out; }
         size_t limit = words.size() - base;
         if (task.next_offset) {
             if (task.next_offset % 4 || task.next_offset <= base*4 || task.next_offset > bytes) {
@@ -118,6 +122,8 @@ Decoded decode(const void *command, size_t bytes) {
         if (task.stage == matrix) {
             if (pos >= limit) { fail(out, index, "missing dependency word"); return out; }
             task.dependency = int(h[pos++]);
+            if (task.dependency != int(pass_start))
+                { fail(out, index, "dependency does not name the pass input"); return out; }
         }
         while (pos < limit) {
             if (!h[pos]) {

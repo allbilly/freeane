@@ -69,10 +69,14 @@ next submission. The bootstrap and ioctl are outside
 the command comparison. `simulation.cpp` checks pitch and weight strides
 independently and regenerates the stream for a full consistency check.
 
-`h13g::chain(n, k, passes)` repeats one encoded program as a linked chain and
-rebases each later program's links. No runtime path submits more than one pass
-today; the simulator and `scripts/chain_probe.cpp --plan` exercise chained
-encodings up to eight passes (see [development simulations](simulation.md)).
+`h13g::chain(n, k, passes)` repeats one encoded program as a linked chain,
+rebases each later program's links, renumbers task IDs sequentially (`4p+s`)
+and points each pass's matrix dependency at its own input task. No runtime
+path submits more than one pass today; the simulator and
+`scripts/chain_probe.cpp --plan` exercise chained encodings up to eight
+passes (see [development simulations](simulation.md)). A 2-pass hardware
+trial of the earlier, un-renumbered encoding wedged the ANE after a DART
+fault; it has not been retried.
 
 ## Reconstructed schedule at N=K=768
 

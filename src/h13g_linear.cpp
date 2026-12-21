@@ -19,6 +19,7 @@ struct Layout {
 constexpr word common = 0, l2 = 0x4800, planar = 0x8800, neural = 0xc800;
 constexpr word srcDMA = 0x13800, dstDMA = 0x17800, coeffDMA = 0x1f800;
 enum Stage : word { input, matrix, bias, output };
+struct Encoded { Program bytes; word sizes[4] = {}; };
 
 struct Task {
     word words[158] = {}; // largest task: matrix with DTID and full coefficient packet
@@ -84,7 +85,6 @@ void coefficients(Task &task, Stage s, const Layout &layout) {
         tail[8+i] = minBuffer;
     }
 }
-
 void geometry(Task &task, Stage s, const Layout &layout) {
     auto r = task.packet(common, 16);
     const word height = s == output ? rows : 1;
@@ -175,7 +175,7 @@ void computeAndStore(Task &task, Stage s, const Layout &layout) {
 }
 } // namespace
 
-Program linear(word n, word k) {
+static Encoded encode(word n, word k) {
     const Layout layout(n, k);
     Task tasks[4];
     for (Stage s : {input, matrix, bias, output}) {
@@ -185,30 +185,36 @@ Program linear(word n, word k) {
         memory(tasks[s], s, layout);
         computeAndStore(tasks[s], s, layout);
     }
-    Program bytes = {};
+    Encoded out = {};
     std::size_t cursor = 0;
     for (word i = 0; i < 4; ++i) {
         Task &task = tasks[i];
         const auto end = (cursor + 4*task.size + 255) / 256 * 256;
-        assert(end <= bytes.size());
+        assert(end <= out.bytes.size());
+        out.sizes[i] = task.size;
         if (i < 3) {
             task.words[1] |= (tasks[i+1].size-1)<<16;
             task.words[7] = word(end);
         }
         for (word j = 0; j < task.size; ++j)
             for (unsigned shift = 0; shift < 32; shift += 8)
-                bytes[cursor++] = uint8_t(task.words[j]>>shift);
+                out.bytes[cursor++] = uint8_t(task.words[j]>>shift);
         cursor = end;
     }
-    assert(cursor == bytes.size());
-    return bytes;
+    assert(cursor == out.bytes.size());
+    return out;
+}
+
+Program linear(word n, word k) {
+    return encode(n, k).bytes;
 }
 
 std::vector<uint8_t> chain(word n, word k, int passes) {
     std::vector<uint8_t> out;
     if (passes < 1) return out;
-    const Program one = linear(n, k);
-    for (int p = 0; p < passes; ++p) out.insert(out.end(), one.begin(), one.end());
+    const auto one = encode(n, k);
+    for (int p = 0; p < passes; ++p)
+        out.insert(out.end(), one.bytes.begin(), one.bytes.end());
     auto at = [&](size_t byte) {
         word value;
         std::memcpy(&value, out.data() + byte, 4);
@@ -219,7 +225,7 @@ std::vector<uint8_t> chain(word n, word k, int passes) {
     };
     // Later programs carry links relative to their own start; rebase them.
     for (int p = 1; p < passes; ++p) {
-        const size_t base = size_t(p) * one.size();
+        const size_t base = size_t(p) * one.bytes.size();
         for (size_t task = 0;;) {
             const word next = at(base + task + 28);
             if (!next) break;
@@ -230,12 +236,24 @@ std::vector<uint8_t> chain(word n, word k, int passes) {
     // Link each program's output task to the next program and clear its
     // end-of-network bit; the final task keeps it.
     for (int p = 0; p + 1 < passes; ++p) {
-        const size_t base = size_t(p) * one.size();
+        const size_t base = size_t(p) * one.bytes.size();
         size_t last = 0;
         while (const word next = at(base + last + 28)) last = next - word(base);
         set(base + last, at(base + last) & ~(1u << 25));
-        set(base + last + 4, at(base + last + 4) | (125u << 16));
-        set(base + last + 28, word(base + one.size()));
+        set(base + last + 4, (at(base + last + 4) & ~(0x1ffu << 16)) |
+            ((one.sizes[input] - 1) << 16));
+        set(base + last + 28, word(base + one.bytes.size()));
+    }
+    // Task IDs are sequential over the whole command, and each matrix task
+    // depends on its own pass's input task (see the reference encoder in
+    // docs/h13g-linear.md). Repeats would otherwise reuse IDs 0-3.
+    for (int p = 0; p < passes; ++p) {
+        size_t task = size_t(p) * one.bytes.size();
+        for (int s = 0; s < 4; ++s) {
+            set(task, (at(task) & ~0xffffu) | word(4*p + s));
+            if (s == matrix) set(task + 40, word(4*p));
+            task = at(task + 28);
+        }
     }
     return out;
 }
