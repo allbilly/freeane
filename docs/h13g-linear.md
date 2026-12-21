@@ -69,6 +69,11 @@ next submission. The bootstrap and ioctl are outside
 the command comparison. `simulation.cpp` checks pitch and weight strides
 independently and regenerates the stream for a full consistency check.
 
+`h13g::chain(n, k, passes)` repeats one encoded program as a linked chain and
+rebases each later program's links. No runtime path submits more than one pass
+today; the simulator uses it to exercise chained encodings (see
+[development simulations](simulation.md)).
+
 ## Reconstructed schedule at N=K=768
 
 | Byte start | Bytes | Header words | Observed data flow |

@@ -3,6 +3,7 @@
 #include "h13g_linear.h"
 #include <cassert>
 #include <cstddef>
+#include <cstring>
 
 namespace h13g {
 namespace {
@@ -201,5 +202,41 @@ Program linear(word n, word k) {
     }
     assert(cursor == bytes.size());
     return bytes;
+}
+
+std::vector<uint8_t> chain(word n, word k, int passes) {
+    std::vector<uint8_t> out;
+    if (passes < 1) return out;
+    const Program one = linear(n, k);
+    for (int p = 0; p < passes; ++p) out.insert(out.end(), one.begin(), one.end());
+    auto at = [&](size_t byte) {
+        word value;
+        std::memcpy(&value, out.data() + byte, 4);
+        return value;
+    };
+    auto set = [&](size_t byte, word value) {
+        std::memcpy(out.data() + byte, &value, 4);
+    };
+    // Later programs carry links relative to their own start; rebase them.
+    for (int p = 1; p < passes; ++p) {
+        const size_t base = size_t(p) * one.size();
+        for (size_t task = 0;;) {
+            const word next = at(base + task + 28);
+            if (!next) break;
+            set(base + task + 28, next + word(base));
+            task = next;
+        }
+    }
+    // Link each program's output task to the next program and clear its
+    // end-of-network bit; the final task keeps it.
+    for (int p = 0; p + 1 < passes; ++p) {
+        const size_t base = size_t(p) * one.size();
+        size_t last = 0;
+        while (const word next = at(base + last + 28)) last = next - word(base);
+        set(base + last, at(base + last) & ~(1u << 25));
+        set(base + last + 4, at(base + last + 4) | (125u << 16));
+        set(base + last + 28, word(base + one.size()));
+    }
+    return out;
 }
 } // namespace h13g

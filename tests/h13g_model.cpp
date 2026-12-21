@@ -79,8 +79,8 @@ int main() {
           wide_cmd.passes[0].k == 4096, "maximum geometry");
 
     // Two passes in one command stream.
-    auto chain = chained(program, h13g::linear(1024, 512));
-    auto two = h13g::decode(chain.data(), chain.size());
+    auto mixed = chained(program, h13g::linear(1024, 512));
+    auto two = h13g::decode(mixed.data(), mixed.size());
     check(two.ok(), two.error.c_str());
     check(two.passes.size() == 2, "chain decodes as two passes");
     if (two.ok() && two.passes.size() == 2) {
@@ -91,6 +91,20 @@ int main() {
         check(two.passes[1].tasks[3].end_of_network, "chain ends once");
     }
 
+    // The encoder's own chain helper for two and three passes.
+    for (int passes : {2, 3}) {
+        auto repeated = h13g::chain(768, 768, passes);
+        auto decoded = h13g::decode(repeated.data(), repeated.size());
+        check(decoded.ok(), decoded.error.c_str());
+        check(int(decoded.passes.size()) == passes, "repeated chain pass count");
+        for (int i = 0; decoded.ok() && i < passes; ++i) {
+            check(decoded.passes[i].rows == 32 && decoded.passes[i].n == 768 &&
+                  decoded.passes[i].k == 768, "repeated chain geometry");
+            check(decoded.passes[i].tasks[3].end_of_network == (i + 1 == passes),
+                  "repeated chain end flag");
+        }
+    }
+
     // Broken link.
     auto bad_link = cmd;
     put(bad_link, 1792 + 28, 2300);
@@ -98,7 +112,7 @@ int main() {
     check(!link.ok(), "unaligned link rejected");
 
     // A chained program whose internal links were not relocated.
-    auto stale = chain;
+    auto stale = mixed;
     put(stale, 2304 + 28, get(stale, 2304 + 28) - 2304);
     auto back = h13g::decode(stale.data(), stale.size());
     check(!back.ok(), "backwards link rejected");
