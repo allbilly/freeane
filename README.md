@@ -9,6 +9,7 @@ The C API may change.
 
 ## Known issues
 
+- [ ] [Large FP16 weight tiles slow down on base M1 Asahi](docs/m1-weight-timing.md). Keep the 64 MiB cap.
 - [ ] Linux hardware support is limited to the base M1 (T8103). See the
   [proposal for other ANE generations](docs/omarchy-ane.md).
 - [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
