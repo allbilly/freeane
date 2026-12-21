@@ -7,15 +7,20 @@ Python, `ane.so` or third-party ANE SDK.
 
 The C API may change.
 
-## Known issues
+## Open M1 performance work
 
-- [ ] [Large FP16 weight tiles slow down on base M1 Asahi](docs/m1-weight-timing.md). Keep the 64 MiB cap.
-- [ ] Linux hardware support is limited to the base M1 (T8103). See the
-  [proposal for other ANE generations](docs/omarchy-ane.md).
-- [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
-  See the [M1 characterization and schedule measurements](docs/performance.md#m1-characterization-and-engineering-decisions).
-- [ ] The macOS backend is experimental. Private APIs can change and are
-  unsuitable for the Mac App Store.
+- [ ] [Close the Asahi prefill gap](docs/performance.md#asahi-prefill-plan).
+  SmolLM2 `pp512` measured 1,255 tok/s on Asahi versus 2,539 on macOS.
+  Test fewer submissions per projection while preserving decode throughput.
+- [ ] [Explain the large-weight slowdown](docs/m1-weight-timing.md#remaining-work).
+  Asahi already splits padded FP16 weights at 64 MiB per tile. SmolLM2's
+  largest tile is 18 MiB, so this workaround cannot close the prefill gap.
+
+Linux hardware support is limited to the base M1 (T8103). See the
+[proposal for other ANE generations](docs/omarchy-ane.md). The experimental
+macOS backend uses private APIs that can change and are unsuitable for the
+Mac App Store. For [single-token decode](#llamacpp-inference), both backends
+use a 32-row program and CPU was faster on SmolLM2.
 
 ## Quick start
 

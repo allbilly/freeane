@@ -5,30 +5,39 @@
 > Hardware procedures require fresh review and approval. Never repeat either one-shot probe.
 
 
-Keep the **64 MiB padded FP16 weight cap per tile** until attribution.
-The [matched Linux timings](#matched-boundary-timing) show 4.706 ms for one
-72 MiB tile versus 2.475 ms for 64+8 MiB. The first clear gap in that sweep
-was at 68 MiB. The exact onset and cause remain open.
+**Mitigated in the Linux runtime.** [`freeane_prepare`](../src/freeane.cpp)
+splits output columns so `2 × padded N × padded K ≤ 64 MiB` per tile.
+Keep this cap. It applies even at M=32. The [SmolLM2 prefill gap](performance.md#asahi-prefill-plan)
+occurs with much smaller tiles.
 
-The [macOS measurements](macos-measurements.md) used a different program.
-They cannot establish that the effect is Linux-specific. Counter access is
-an independent [driver issue](https://github.com/allbilly/ane_driver/blob/main/docs/h13-counters.md).
+| M1 host timing | 72 MiB whole | 64+8 MiB split |
+|---|---:|---:|
+| [Asahi, matched inputs](#matched-boundary-timing) | 4.706 ms | 2.475 ms |
+| [macOS, service-compiled MIL, mask 0](macos-measurements.md#paired-capture-predictions) | 2.199 ms | 2.467 ms |
+
+Splitting helped on Asahi and cost time in the macOS experiment. Compare
+within each row: the macOS compiler's physical tile boundaries were hidden.
+The same logical matrix can produce different device programs. These runs
+cannot establish an OS-specific cause or justify adding the cap to macOS.
 
 ## Remaining work
 
-- [ ] Establish whether both backends can submit the same HWX on the same
-  physical M1. Record SHA-256 for HWX, packed weights, inputs and outputs.
-  Verify the executed descriptors, layout, padding, tiling and submission
-  order; document relocations and any recompilation. If equivalence cannot
-  be verified, report separate backend observations.
-- [ ] Freeze predictions, timing boundaries, warmups, repeats and acceptance
-  criteria before new measurements. Obtain separate review and approval for
-  hardware trials. Compare each whole and split plan across OSes separately;
-  the two plans intentionally differ. Check output bits against the same reference.
-- [ ] Once calibrated Linux counters are available, connect live Batch E
-  capture to the [offline join](#batch-e-attribution-pending-calibration).
-  Keep C excluded from matched execution. Test onset and split recovery on
-  holdouts and report misses without widening bounds.
+**Cross-OS comparison.** Establish whether both backends can submit the
+same compiled program (HWX) on the same physical M1. Record SHA-256 for
+HWX, packed weights, inputs and outputs. Verify the executed descriptors,
+layout, padding, tiling and submission order; document relocations and any
+recompilation. If equivalence cannot be verified, report separate backend
+observations. Compare whole and split plans separately across OSes.
+
+**Cause on Asahi.** Once [calibrated Linux counters](https://github.com/allbilly/ane_driver/blob/main/docs/h13-counters.md)
+are available, connect live Batch E capture to the
+[offline join](#batch-e-attribution-pending-calibration). Keep C excluded
+from matched execution. Test onset and split recovery on holdouts and
+report misses without widening bounds.
+
+Before either experiment, freeze predictions, timing boundaries, warmups,
+repeats and acceptance criteria. Obtain separate review and approval for
+hardware trials. Check output bits against the same reference.
 
 ## Matched boundary timing
 

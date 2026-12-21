@@ -84,7 +84,7 @@ for the CPU. CPU led all five single-row projections. At M=512 FreeANE led all
 five: Q/O 6.12×, K/V 3.01×, FFN up/gate 8.95×, FFN down 9.21× and vocabulary
 4.00×. The macOS ANE path pays a fixed cost per submission, so single rows lose
 while 512 rows amortize it. The vocabulary point at 512 rows is the weakest of
-the five (466 GFLOP/s against 1192 for FFN down), so the widest matrix does not
+the five (466 GFLOP/s against 1190 for FFN down), so the widest matrix does not
 profit from the largest row tier as much as the others.
 
 Very wide matrices are capped at 128 rows. At 49,152 columns a 512-row program
@@ -99,27 +99,24 @@ with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
 narrow tier stays at 32 rows.
 
-On Asahi Linux the width is not a tuning choice. The M1 MAC array is fixed at
-32 rows per program. A 48-row program with four coefficient engines returned
-zeros for rows 32-47 and corrupted earlier rows, because the activation slices
-no longer matched the array. With six engines, keeping the validated eight
+On Asahi Linux, 32 rows is the only validated pass size for our four-task
+schedule. A 48-row program with four coefficient engines returned zeros for
+rows 32–47 and corrupted earlier rows. With six engines, keeping eight
 rows per engine, the submission did not complete: the driver timed out after
 one second and the device then refused further work until reload. Wider
-programs are therefore unavailable on this path, and a 512-row call remains 16
-submissions. Matching the macOS row tiers would need several 32-row passes
-chained inside one command, which the four-task encoder does not express.
+passes are excluded from the plan below.
 
 ### Asahi Linux versus macOS
 
 Both hosts run the same 55-shape sweep, but the two backends schedule work
 differently. The macOS adapter compiles a 32-row program for single rows and
-steps up to 128, 256 and 512 rows as the call grows. Apple's H13 compiler then
-emits a multi-program dispatch plan for one graph call (the 512-row,
-1024×256 MIL program produced 1,024 single-task programs offline), and the ANE
-runtime executes that plan without a host round trip per program. On Asahi
+steps up to 128, 256 and 512 rows as the call grows, subject to the width
+cap. An offline H13 compile of a 512-row 1024×256 MIL program produced 1,024
+single-task programs. That example does not reveal how macOS schedules the
+measured projections internally. On Asahi
 Linux, `h13g::linear` encodes one fixed 32-row pass, and each submission
-blocks until the ANE completes. A 512-row call is therefore 16 submissions
-that each restream the weights and pay dispatch.
+blocks until the ANE completes. A 512-row call therefore issues 16 submissions
+**per weight tile**, each referencing the same weights.
 
 | M | Asahi latency / macOS latency | Faster host |
 | --: | --: | --- |
@@ -132,17 +129,42 @@ Over the same rows the Asahi marginal cost is 3.0-6.1× the macOS slope on the
 four small projections (1.2 versus 0.2 µs per row for 192×576, 1.9 versus
 0.5 for 576×576, 2.9 versus 1.0 for 576×1536 and 4.8 versus 0.9 for
 1536×576). The vocabulary stripe is bandwidth-bound on both hosts (151 versus
-117 µs per row, 1.3×). The crossover near M=64-128 follows from these
-structures: macOS amortizes program setup over many rows, while Asahi pays it
-per 32-row submission and is cheaper when there is almost no work.
+117 µs per row, 1.3×). The crossover near M=64–128 is consistent with
+amortizing dispatch over more rows. The sweep cannot separate dispatch,
+repeated weight reads, host copies and device execution.
 
-This is a scheduling difference, not a numerical disagreement. Both hosts
-pass the relative-L2 check, and the direction matches the model benchmark:
-single-row decode favors Linux, while prefill-sized calls favor macOS.
-Closing the large-M gap from Linux would require chaining several 32-row
-passes inside one ANE command. The current four-task encoder and the
-synchronous submit ABI do not express that, so the two hosts are not directly
-interchangeable when reading the chart.
+### Asahi prefill plan
+
+The [SmolLM2 medians](../README.md#llamacpp-inference) put macOS ahead on
+`pp512` (2,539 vs 1,255 tok/s) and Asahi ahead on `tg128` (65.4 vs 30.7
+tok/s). Both lose to their local CPU on decode. These are separate host
+runs with unpinned clocks. Use prefill as the target and decode as a
+regression check.
+
+The [large-weight slowdown](m1-weight-timing.md) cannot explain this gap.
+Increasing M repeats work without enlarging a weight tile. FFN down at
+M=512 took 1,575 µs on Asahi versus 761 µs on macOS with just
+`2 × 576 × 1536 = 1.6875 MiB` of weights. Even the 54 MiB vocabulary
+matrix is three 18 MiB stripes on Asahi.
+
+1. Measure packing, synchronous submission wait and output readout separately
+   on the same prepared projections. Account for overlapped readout. Estimate
+   how much time fewer host round trips could save before changing the runtime.
+2. Keep 32 rows per pass. The [chain encoder](../src/h13g_linear.cpp) and
+   [decoder tests](../tests/h13g_model.cpp) cover linked descriptors only.
+   The [probe](../scripts/chain_probe.cpp) repeats the same buffers, so one
+   executed pass could satisfy its output check. Before hardware trials,
+   resolve task counts and buffer addressing, use
+   bounded row-specific inputs and verify two distinct 32-row output ranges
+   against CPU. Require hardware review and a recovery path first.
+3. If correct, alternate 16 single passes with eight paired submissions per
+   tile at M=512. Hold weights, layout, DMA settings, cores and clocks fixed;
+   record load and temperatures. Compare paired medians and output error.
+   If wait time barely changes, investigate weight reuse and device time
+   before extending chains. Keep the single-pass fallback.
+4. Rerun the same model, llama.cpp revision, flags and warmups on both hosts.
+   Report `pp512` and `tg128` medians and spread alongside the projection
+   timings. Judge parity by model throughput under comparable conditions.
 
 ### Remaining macOS ANE options
 
@@ -335,9 +357,9 @@ weight copy (2× RAM). FreeANE retains the unified 4-task `R=32` schedule.
 
 ### SRAM capacity, bank conflicts, strides and engine utilization
 
-- **64 MiB weight-buffer cliff:** Cross-checking `K = 2048, 3072, 4096`
-  isolated a sharp **2.0× bandwidth cliff** at **64 MiB** of weights
-  (`2 × N × K > 67,108,864` bytes), independent of L2 estimate:
+- **Large weight buffers:** Throughput fell as individual padded FP16 tiles
+  grew beyond 64 MiB. The [matched sweep](m1-weight-timing.md#matched-boundary-timing)
+  first resolved a clear penalty at 68 MiB. The exact onset remains open.
 
 | `K` | `N` | L2 est. | Weight BO | Median µs | Weight GB/s | GFLOP/s |
 | --: | --: | ------: | --------: | --------: | ----------: | ------: |
