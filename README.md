@@ -12,9 +12,14 @@ The C API may change.
 - [ ] [Close the Asahi prefill gap](docs/performance.md#asahi-prefill-plan).
   SmolLM2 `pp512` measured 1,255 tok/s on Asahi versus 2,539 on macOS.
   Test fewer submissions per projection while preserving decode throughput.
-- [ ] [Explain the large-weight slowdown](docs/m1-weight-timing.md#remaining-work).
-  Asahi already splits padded FP16 weights at 64 MiB per tile. SmolLM2's
-  largest tile is 18 MiB, so this workaround cannot close the prefill gap.
+
+## Deferred known issues
+
+- [Large FP16 weight tiles slow down above 64 MiB](docs/m1-weight-timing.md).
+  The Linux runtime splits tiles at the cap, so larger models still run; only
+  attribution is left, and it needs calibrated counters or a second M1.
+  Revisit when a model's tiles exceed the cap and the extra submissions
+  measurably hurt.
 
 Linux hardware support is limited to the base M1 (T8103). See the
 [proposal for other ANE generations](docs/omarchy-ane.md). The experimental
