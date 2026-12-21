@@ -147,9 +147,32 @@ M=512 took 1,575 µs on Asahi versus 761 µs on macOS with just
 `2 × 576 × 1536 = 1.6875 MiB` of weights. Even the 54 MiB vocabulary
 matrix is three 18 MiB stripes on Asahi.
 
-1. Measure packing, synchronous submission wait and output readout separately
-   on the same prepared projections. Account for overlapped readout. Estimate
-   how much time fewer host round trips could save before changing the runtime.
+#### Where the time goes at M=512
+
+The marginal cost of one more 32-row
+submission is `(t(512) − t(256))/8`, from the sweep medians. Compute uses
+the measured 1,084 GFLOP/s engine peak, and weight time assumes 33.9 GB/s
+per pass (both are estimates, not counter readings):
+
+| Projection | Asahi | macOS | Marginal/pass | Compute | Weights | Remainder |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Q/O 576×576 | 1,032.5 | 447.3 | 60.1 | 19.6 | 18.7 | 21.8 |
+| K/V 192×576 | 641.3 | 308.3 | 38.1 | 6.5 | 6.2 | 25.3 |
+| FFN down 576×1536 | 1,575.4 | 761.1 | 92.4 | 52.2 | 49.8 | −9.7 |
+| FFN up/gate 1536×576 | 2,542.8 | 791.5 | 153.7 | 52.2 | 49.8 | 51.6 |
+| Vocabulary 49152×576 | 80,780.7 | 62,205.6 | 1,612.5 | 1,671.4 | 531.6 | −590.5 |
+
+The small projections leave 22–52 µs per pass beyond compute and weights,
+which chaining could remove if the firmware shares dispatch and loaded
+weights across linked passes. Best case (only compute and one weight load)
+is roughly 332 µs for Q/O and 885 µs for both FFN shapes, against macOS's
+447, 761 and 791. The vocabulary stripe is already compute-bound, so
+chaining cannot close its 1.3× gap.
+
+1. Confirm the marginal-cost table above with host-side timers for packing,
+   synchronous submission wait and output readout on the same prepared
+   projections, including overlapped readout. It already bounds the saving
+   from fewer host round trips, so measure before changing the runtime.
 2. Keep 32 rows per pass. The chain encoder and decoder tests cover linked
    descriptors up to eight passes, and `chain_probe --plan` (ctest
    `chain-plan`/`chain-plan-8`) checks the command offline. The hardware
