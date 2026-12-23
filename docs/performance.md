@@ -86,11 +86,13 @@ five: Q/O 6.12×, K/V 3.01×, FFN up/gate 8.95×, FFN down 9.21× and vocabulary
 while 512 rows amortize it. The published vocabulary point (466 GFLOP/s)
 predates the row cap described below.
 
-For N > 16,384, macOS caps each submission at 128 rows. At 49,152 columns a 512-row program
-takes 55-57 ms against 19.6-19.8 ms for 128 rows in repeated runs, and one
-earlier run returned one wrong element in every row at 512 rows. The cap
-leaves pp512 unchanged within noise (2,538 tok/s after it, 2,489 before). The
-earlier mismatch did not recur in the controlled comparison.
+For N > 16,384, macOS caps each submission at 128 rows. At N=49,152 and K=576,
+512 input rows took 55–57 ms uncapped and 19.6–19.8 ms capped. These are
+whole-call times. On macOS 27.3 the standalone probe found that compilation
+failed at both 256 and 512 rows. The uncapped path can spend time attempting
+those builds before falling back to 128. An earlier first-column mismatch
+did not recur; its cause remains unknown. The [hardware test](../tests/matmul.cpp)
+checks every output and four submissions per call across three runs.
 
 Smaller projections benefit from larger programs. On 576×576, a 512-row call takes 2,531 µs
 with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
@@ -146,22 +148,19 @@ throughput would require further work. The macOS framework cannot run this probe
 ### M1 macOS follow-up
 
 The GGML adapter offloads `MUL_MAT` only. Decode still pays for a 32-row
-program and a synchronous dispatch per submission. Two questions remain:
-
-- Can the in-memory MIL path supply an `_ANEModel` to `_ANEClient`
-  for direct evaluation? If so, compare it with `evaluateWithQoS:` on the
-  same inputs and check `tg128` and greedy output before changing dispatch.
-- If the wide-output mismatch recurs, record the first failing row, column
-  and tier. The [hardware test](../tests/matmul.cpp) checks a 512-row call
-  across four 128-row submissions. It cannot establish why the uncapped
-  program once failed.
+program and a synchronous dispatch per submission. The
+[dispatch probe](../scripts/macos_dispatch_probe.mm) obtains `_ANEModel`
+and `_ANEClient` via `model` and `sharedConnection` on `_ANEInMemoryModel`.
+With the same request, alternating order and exact output checks, median
+wrapper/direct times were 133.4/134.7 µs (576×576) and 259.5/260.7 µs
+(1536×576) at 32 rows. The wrapper stays in use. Rerun the probe after
+framework changes; the two larger vocabulary tiers are diagnostic only.
 
 ### macOS experiments and scope
 
-- **Fused blocks**: the [FFN probe](../scripts/macos_ffn_probe.mm) measured
-  215.6 µs for 32 rows at hidden size 576 (up, gate, SiLU, multiply, down),
-  but the adapter registers only matmul, so llama.cpp splits the graph at the
-  GLU node and the block never appears whole in one segment.
+- **Fused blocks**: the macOS FFN API, probe and adapter experiment live
+  on `fea/swiglu` in FreeANE and llama.cpp. The matmul adapter leaves GLU
+  to another backend.
 - **Entitlement-gated paths**: `_ANEChainingRequest` and `_ANESharedEvents`
   return error 15 without `com.apple.aned.private.allow`.
 - **Baked FP16 weights**: at 49,152×576 and 32 rows, the probe measured

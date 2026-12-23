@@ -39,6 +39,12 @@ than by caller arguments alone. A command may contain several linked passes;
 rejects broken links, mismatched geometry, bad coefficient splits, truncation
 and a missing end of network. See [`h13g_model.cpp`](../src/h13g_model.cpp).
 
+With testing enabled, `build/chain_probe 16` decodes 16 linked passes
+(64 tasks) without opening a device. Only an Asahi Linux `HW` build accepts
+`build/chain_probe 2 --submit`. This experimental command can time out and
+require a driver reload. Run it manually on an idle base M1. Each pass reuses
+the same buffers, so a correct final output alone cannot prove every pass ran.
+
 They do not simulate the full driver or firmware. Submission counts in these
 builds count simulated batches. Do not use them for hardware validation or
 performance comparisons. Use a separate build directory for each backend.
