@@ -1,0 +1,7 @@
+program(1.3) {
+ func main<ios18>(tensor<fp16,[1,1,512,576]> lhs, tensor<fp16,[1,1,384,576]> rhs) {
+ bool tx = const()[name=string("tx"), val=bool(false)];
+ bool ty = const()[name=string("ty"), val=bool(true)];
+ tensor<fp16,[1,1,512,384]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)[name=string("product")];
+ } -> (product);
+}

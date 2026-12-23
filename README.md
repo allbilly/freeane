@@ -176,6 +176,7 @@ definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
 GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
+- [M1 pp512 investigation: CPU and ANE traces, MIL and Asahi registers](docs/results/pp512/README.md)
 - [H13 command validation and simulation](docs/simulation.md)
 - [H13G compared with Apple's compiler](docs/h13g-vs-apple.md)
 - [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)

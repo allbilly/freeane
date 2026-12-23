@@ -7,6 +7,10 @@ the graph rates into expected tokens/s.
 
 ## Model throughput
 
+For the M1 prefill gap, see the [pp512 call traces and replay instructions](results/pp512/README.md).
+They include the two adapter revisions, the effect of 32-row calls on macOS,
+Apple MIL and tensor layouts, and decoded Asahi registers.
+
 SmolLM2-135M-Instruct F16, 134,515,008 parameters, Asahi Linux `7.1.13+`,
 base M1 T8103. Both rows used the same dynamic `llama-bench` build with four
 threads pinned to CPUs 4-7 and `-fa 1`. The CPU directory excluded the FreeANE
