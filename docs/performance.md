@@ -163,7 +163,7 @@ framework changes; the two larger vocabulary tiers are diagnostic only.
 ### macOS experiments and scope
 
 - **Fused blocks**: the macOS FFN API, probe and adapter experiment live
-  on `fea/swiglu` in FreeANE and llama.cpp. The matmul adapter leaves GLU
+  on `fea/swiglu` in FreeANE and `freeane-fea/swiglu` in llama.cpp. The matmul adapter leaves GLU
   to another backend.
 - **Entitlement-gated paths**: `_ANEChainingRequest` and `_ANESharedEvents`
   return error 15 without `com.apple.aned.private.allow`.
