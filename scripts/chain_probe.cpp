@@ -1,14 +1,10 @@
 // Submits a linked multi-pass H13 command and verifies every output row.
 // The command is decoded first; an inconsistent chain is never submitted.
-// Usage: chain_probe [passes] [td_count] [--plan]
-// --plan only encodes and decodes; it needs no device. Not run automatically
-// otherwise: a real submission needs the ANE and a quiet host.
-//
-// Every pass currently targets the same buffers, so this is a repeat-safe
-// smoke test: it shows the firmware accepts the chain without corrupting the
-// output. Routing later passes to later input/output rows still needs a
-// hardware session.
+// Usage: chain_probe [passes] [--submit]. Only Linux HW builds can submit.
+#ifdef FREEANE_CHAIN_HW
 #include "ane_linux.h"
+#include "device.h"
+#endif
 #include "h13g_linear.h"
 #include "h13g_model.h"
 #include <cerrno>
@@ -20,52 +16,51 @@
 #include <fcntl.h>
 
 namespace {
-constexpr int n = 576, k = 576, rows = 32, td_size = 504;
+constexpr int n = 576, k = 576, rows = 32;
+#ifdef FREEANE_CHAIN_HW
+constexpr int td_size = 504;
 
 bool zeros(int fd, h13g::buffer &b, size_t bytes) {
     if (!b.allocate(fd, bytes)) return false;
     std::memset(b.data, 0, bytes);
     return true;
 }
-
 double now_ms() {
     timespec t {};
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
+#endif
 } // namespace
 
 int main(int argc, char **argv) {
-    bool plan_only = false;
-    int numbers[2] = {}, count = 0;
-    for (int i = 1; i < argc; ++i) {
-        if (!std::strcmp(argv[i], "--plan")) plan_only = true;
-        else if (count < 2) numbers[count++] = std::atoi(argv[i]);
-        else { std::fprintf(stderr, "usage: %s [passes] [td_count] [--plan]\n", argv[0]); return 2; }
-    }
-    const int passes = count > 0 ? numbers[0] : 2;
-    const int td_count = count > 1 ? numbers[1] : 4*passes;
-    if (passes < 1 || passes > 8) {
-        std::fprintf(stderr, "passes must be 1..8\n");
+    char * end = nullptr;
+    const long requested = argc > 1 ? std::strtol(argv[1], &end, 10) : 2;
+    if (argc > 3 || (argc == 3 && std::strcmp(argv[2], "--submit")) ||
+        (end && *end) || requested < 1 || requested > 16) {
+        std::fprintf(stderr, "usage: chain_probe [1..16] [--submit]\n");
         return 2;
     }
+    const int passes = int(requested);
     const auto command = h13g::chain(n, k, passes);
     const auto decoded = h13g::decode(command.data(), command.size());
-    if (!decoded.ok()) {
+    if (!decoded.ok() || decoded.passes.size() != size_t(passes)) {
         std::fprintf(stderr, "refusing inconsistent chain: %s\n", decoded.error.c_str());
         return 1;
     }
-    std::printf("chain: %zu passes of %d rows, td_count %d, %zu command bytes\n",
-                decoded.passes.size(), decoded.passes[0].rows, td_count, command.size());
-    for (size_t p = 0; p < decoded.passes.size(); ++p)
-        std::printf("pass %zu: rows %d n %d k %d\n", p, decoded.passes[p].rows,
-                    decoded.passes[p].n, decoded.passes[p].k);
-    if (plan_only) {
-        std::puts("plan: not submitting");
-        return 0;
+    uint32_t td_count = 0;
+    for (const auto & pass : decoded.passes) {
+        if (pass.rows != rows || pass.n != n || pass.k != k || pass.tasks.size() != 4) return 1;
+        td_count += uint32_t(pass.tasks.size());
     }
+    std::printf("chain: %zu passes of %d rows, td_count %u\n", decoded.passes.size(), rows, td_count);
+    if (argc < 3) return 0;
+#ifndef FREEANE_CHAIN_HW
+    std::fprintf(stderr, "submission requires an Asahi Linux hardware build\n");
+    return 2;
+#else
 
-    const int fd = open("/dev/accel/accel0", O_RDWR | O_CLOEXEC);
+    const int fd = h13g::open_device();
     if (fd < 0) { std::perror("open"); return 1; }
     h13g::buffer cmd, boot, constant, scratch, input, weights, bias, output;
     bool ok = cmd.allocate(fd, command.size()+1) && boot.allocate(fd, td_size) &&
@@ -80,7 +75,7 @@ int main(int argc, char **argv) {
     header = (header & ~(0xffu << 16)) | (0x40u << 16);
     std::memcpy(boot.data, &header, 4);
 
-    // Distinct rows: alternate 1.0 and 1.5 across a row, shifted by the row.
+    // Each row has a different count of 1.5 values.
     // With 0.5 weights every dot is a multiple of 0.25 near 360, well inside
     // the accumulator range and exactly representable in FP16.
     auto x = static_cast<uint16_t *>(input.data);
@@ -89,7 +84,7 @@ int main(int argc, char **argv) {
     if (!expect) return 1;
     for (int r = 0; r < rows; ++r)
         for (int c = 0; c < k; ++c) {
-            const bool high = (r + c) & 1;
+            const bool high = c < 8*r;
             x[r*k+c] = high ? 0x3e00 : 0x3c00; // 1.5 or 1.0
             expect[r] += high ? 0.75 : 0.5;
         }
@@ -109,10 +104,11 @@ int main(int argc, char **argv) {
     const auto y = static_cast<const __fp16 *>(output.data);
     int bad = 0;
     for (int i = 0; i < rows*n; ++i)
-        if (std::fabs(double(y[i]) - expect[i/n]) > 0.5 && ++bad <= 4)
+        if (double(y[i]) != expect[i/n] && ++bad <= 4)
             std::fprintf(stderr, "Y[%d,%d]: %g expected %g\n", i/n, i%n,
                          double(y[i]), expect[i/n]);
     std::printf("submit: %.3f ms, output: %d bad of %d\n", elapsed, bad, rows*n);
     std::free(expect);
     return bad ? 1 : 0;
+#endif
 }

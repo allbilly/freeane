@@ -1,0 +1,57 @@
+[
+  {
+    "LiveInputList" : [
+      {
+        "Batches" : 1,
+        "BatchStride" : 589824,
+        "Channels" : 1,
+        "Depth" : 1,
+        "DepthStride" : 589824,
+        "Height" : 512,
+        "Interleave" : 1,
+        "Name" : "lhs",
+        "PlaneCount" : 1,
+        "PlaneStride" : 589824,
+        "RowStride" : 1152,
+        "Symbol" : "lhs",
+        "Type" : "Float16",
+        "Width" : 576
+      },
+      {
+        "Batches" : 1,
+        "BatchStride" : 663552,
+        "Channels" : 1,
+        "Depth" : 1,
+        "DepthStride" : 663552,
+        "Height" : 576,
+        "Interleave" : 1,
+        "Name" : "rhs",
+        "PlaneCount" : 1,
+        "PlaneStride" : 663552,
+        "RowStride" : 1152,
+        "Symbol" : "rhs",
+        "Type" : "Float16",
+        "Width" : 576
+      }
+    ],
+    "LiveOutputList" : [
+      {
+        "Batches" : 1,
+        "BatchStride" : 589824,
+        "Channels" : 1,
+        "Depth" : 1,
+        "DepthStride" : 589824,
+        "Height" : 512,
+        "Interleave" : 1,
+        "Name" : "product@output",
+        "PlaneCount" : 1,
+        "PlaneStride" : 589824,
+        "RowStride" : 1152,
+        "Symbol" : "product@output",
+        "Type" : "Float16",
+        "Width" : 576
+      }
+    ],
+    "Name" : "main"
+  }
+]

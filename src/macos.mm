@@ -145,88 +145,6 @@ struct binding {
 };
 }
 
-// A whole FFN block: y = down(silu(gate(x)) * up(x)).
-struct ffn_program {
-    id model = nil, request = nil;
-    NSString * directory = nil;
-    bool loaded = false;
-    int n = 0, k = 0, dn = 0;
-    surface x, wg, wu, wd, s, y;
-    std::vector<__fp16> input, output, inverse;
-    ~ffn_program() {
-        @autoreleasepool {
-            @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
-            @catch (NSException * ex) { NSLog(@"FreeANE unload: %@", ex); }
-            if (directory) [[NSFileManager defaultManager] removeItemAtPath:directory error:nullptr];
-        }
-    }
-    bool build(int cols, int inner, int out_cols) {
-        n = cols; k = inner; dn = out_cols;
-        input.resize(narrow_batch*k);
-        output.resize(narrow_batch*dn);
-        inverse.resize(narrow_batch);
-        NSString * mil = [NSString stringWithFormat:
-            @"program(1.3) {\n"
-             " func main<ios18>(tensor<fp16,[1,1,%d,%d]> x, tensor<fp16,[1,1,%d,%d]> wg, tensor<fp16,[1,1,%d,%d]> wu, tensor<fp16,[1,1,%d,%d]> wd, tensor<fp16,[1,1,%d,1]> s) {\n"
-             " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
-             " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
-             " tensor<fp16,[1,1,%d,%d]> g = matmul(x=x,y=wg,transpose_x=tx,transpose_y=ty)[name=string(\"g\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> u = matmul(x=x,y=wu,transpose_x=tx,transpose_y=ty)[name=string(\"u\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> g2 = mul(x=g,y=s)[name=string(\"g2\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> u2 = mul(x=u,y=s)[name=string(\"u2\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> sg = sigmoid(x=g2)[name=string(\"sg\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> a = mul(x=g2,y=sg)[name=string(\"a\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> b = mul(x=a,y=u2)[name=string(\"b\")];\n"
-             " tensor<fp16,[1,1,%d,%d]> out = matmul(x=b,y=wd,transpose_x=tx,transpose_y=ty)[name=string(\"out\")];\n"
-             " } -> (out);\n}\n",
-            narrow_batch,k, n,k, n,k, dn,n, narrow_batch,
-            narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n, narrow_batch,n,
-            narrow_batch,n, narrow_batch,n, narrow_batch,dn];
-        NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
-        id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
-        if (!desc) return false;
-        model = [api(@"_ANEInMemoryModel") inMemoryModelWithDescriptor:desc];
-        NSString * key = [model hexStringIdentifier];
-        if (key.length < 32 || key.length > 240 || [key rangeOfCharacterFromSet:
-            [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF_"] invertedSet]].location != NSNotFound) return false;
-        NSString * path = [NSTemporaryDirectory() stringByAppendingPathComponent:key];
-        if (mkdir(path.fileSystemRepresentation, 0700)) { std::perror("FreeANE staging"); return false; }
-        directory = path;
-        NSError * error = nil;
-        if (![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
-            ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {
-            NSLog(@"FreeANE compile/load: %@", error);
-            return false;
-        }
-        loaded = true;
-        NSDictionary * attrs = [model modelAttributes];
-        NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
-        NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
-        NSArray * outputs = net[@"LiveOutputList"];
-        if (symbols.count != 5 || outputs.count != 1) return false;
-        NSMutableArray * objects = [NSMutableArray array];
-        NSMutableArray * indices = [NSMutableArray array];
-        for (NSDictionary * port in net[@"LiveInputList"]) {
-            NSString * name = port[@"Name"];
-            surface * target = [name isEqual:@"x"] ? &x : [name isEqual:@"wg"] ? &wg :
-                               [name isEqual:@"wu"] ? &wu : [name isEqual:@"wd"] ? &wd :
-                               [name isEqual:@"s"] ? &s : nullptr;
-            if (!target) return false;
-            const size_t r = target == &x || target == &s ? narrow_batch : target == &wd ? size_t(dn) : size_t(n);
-            const size_t c = target == &wd ? size_t(n) : target == &s ? 1 : size_t(k);
-            id obj = target->bind(port, r, c);
-            if (!obj) return false;
-            [objects addObject:obj];
-            [indices addObject:@([symbols indexOfObject:port[@"Symbol"]])];
-        }
-        id out = y.bind(outputs[0], narrow_batch, dn);
-        if (!out) return false;
-        request = [api(@"_ANERequest") requestWithInputs:objects inputIndices:indices
-                    outputs:@[out] outputIndices:@[@0] procedureIndex:@0];
-        return request != nil;
-    }
-};
-
 struct freeane_device {
     std::mutex mutex;
     uint64_t submissions = 0;
@@ -240,7 +158,6 @@ struct freeane_weight {
     std::vector<uint16_t> data;
     std::shared_ptr<binding> op;
     mutable std::shared_ptr<binding> wide, wider, widest;
-    std::shared_ptr<ffn_program> ffn;
 };
 
 freeane_device * freeane_open() {
@@ -310,46 +227,6 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
 } catch (const std::exception & e) {
     std::fprintf(stderr, "FreeANE: prepare %dx%d: %s\n", n, k, e.what());
-    return nullptr;
-}
-
-static float weight_bound(const uint16_t * w, int rows, int cols) {
-    float bound = 0;
-    for (int i = 0; i < rows; ++i) {
-        float sum = 0;
-        for (int j = 0; j < cols; ++j) {
-            __fp16 v;
-            std::memcpy(&v, w+i*cols+j, 2);
-            sum += std::fabs(float(v));
-        }
-        if (!std::isfinite(sum)) return -1;
-        bound = std::max(bound, sum);
-    }
-    return std::max(bound, 1.f);
-}
-
-freeane_weight * freeane_prepare_ffn(freeane_device * d, int n, int k, const uint16_t * gate,
-    const uint16_t * up, int down_n, const uint16_t * down) try {
-    if (!d || !gate || !up || !down || !freeane_supported(n, k) || !freeane_supported(down_n, n)) return nullptr;
-    const float bg = weight_bound(gate, n, k), bu = weight_bound(up, n, k), bd = weight_bound(down, down_n, n);
-    if (bg < 0 || bu < 0 || bd < 0) return nullptr;
-    // Keep both projections, their product and the down projection in fp16 range.
-    float limit = std::min(32736.f/bg, 32736.f/bu);
-    limit = std::min(limit, std::sqrt(32736.f/(bg*bu)));
-    limit = std::min(limit, std::sqrt(32736.f/(bd*bg*bu)));
-    if (!(limit > 0)) return nullptr;
-    std::lock_guard<std::mutex> lock(d->mutex);
-    auto chain = std::make_shared<ffn_program>();
-    @autoreleasepool {
-        @try { if (!chain->build(n, k, down_n)) return nullptr; }
-        @catch (NSException * ex) { NSLog(@"FreeANE ffn: %@", ex); return nullptr; }
-    }
-    if (!chain->wg.transfer(const_cast<uint16_t *>(gate), false, size_t(n)) ||
-        !chain->wu.transfer(const_cast<uint16_t *>(up), false, size_t(n)) ||
-        !chain->wd.transfer(const_cast<uint16_t *>(down), false, size_t(down_n))) return nullptr;
-    return new freeane_weight{d, down_n, k, limit, {}, nullptr, nullptr, nullptr, nullptr, chain};
-} catch (const std::exception & e) {
-    std::fprintf(stderr, "FreeANE: ffn %dx%d: %s\n", down_n, k, e.what());
     return nullptr;
 }
 
@@ -447,41 +324,4 @@ int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
 
 int freeane_run_fp16(const freeane_weight * p, int m, const uint16_t * x, float * y) {
     return run(p, m, x, y);
-}
-
-int freeane_run_ffn(const freeane_weight * p, int m, const float * x, float * y) try {
-    if (!p || !p->ffn || !x || !y || m < 1) return 0;
-    std::lock_guard<std::mutex> lock(p->device->mutex);
-    auto & op = *p->ffn;
-    while (m) {
-        int rows = std::min(m, narrow_batch);
-        row_scale scale[narrow_batch];
-        for (int i = 0; i < rows; ++i) {
-            if (!scale_row(x+i*p->k, p->k, p->limit, op.input.data()+i*p->k, scale[i]) || !scale[i].inv) return 0;
-            op.inverse[i] = __fp16(scale[i].inv);
-        }
-        if (!op.x.transfer(op.input.data(), false, size_t(rows)) ||
-            !op.s.transfer(op.inverse.data(), false, size_t(rows))) return 0;
-        @autoreleasepool {
-            NSError * error = nil;
-            @try {
-                if (![op.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
-                    NSLog(@"FreeANE evaluate: %@", error);
-                    return 0;
-                }
-            } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
-        }
-        if (!op.y.transfer(op.output.data(), true, size_t(rows))) return 0;
-        for (int i = 0; i < rows*op.dn; ++i) {
-            y[i] = float(op.output[i]);
-            if (!std::isfinite(y[i])) return 0;
-        }
-        m -= rows;
-        x += rows*p->k;
-        y += rows*op.dn;
-    }
-    return 1;
-} catch (const std::exception & e) {
-    std::fprintf(stderr, "FreeANE: ffn: %s\n", e.what());
-    return 0;
 }

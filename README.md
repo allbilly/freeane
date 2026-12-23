@@ -23,10 +23,12 @@ The C API may change.
   Revisit when a model's tiles exceed the cap and the extra submissions
   measurably hurt.
 
-Linux hardware support is limited to the base M1 (T8103). See the
+## Platform limits
+
+- Linux hardware support is limited to the base M1 (T8103). See the
 [proposal for other ANE generations](docs/omarchy-ane.md). The experimental
 macOS backend uses private APIs that can change and are unsuitable for the
-Mac App Store. For [single-token decode](#llamacpp-inference), both backends
+Mac App Store. See [M1 macOS follow-up](docs/performance.md#m1-macos-follow-up). For [single-token decode](#llamacpp-inference), both backends
 use a 32-row program and CPU was faster on SmolLM2.
 
 ## Quick start
@@ -189,6 +191,8 @@ definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
 GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
+- [M1 pp512 investigation: CPU and ANE traces, MIL and Asahi registers](docs/results/pp512/README.md)
+- [H13 command validation and simulation](docs/simulation.md)
 - [H13G compared with Apple's compiler](docs/h13g-vs-apple.md)
 - [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)
 - [Why KernelDMA splitting stays disabled on base M1, with M1 Max comparison](docs/m1-boundaries.md#independent-base-m1-and-m1-max-results)

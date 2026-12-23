@@ -32,9 +32,9 @@ The runner needs read/write access to the corresponding `/dev/accel/accelN`.
 Run only one ANE client at a time.
 
 On macOS, use native ARM64 with Apple Command Line Tools. The experimental
-backend compiles an FP16 MIL matmul per shape and passes activations, weights
-and results via IOSurfaces. Changing layers with the same shape updates the
-weight surface. Private selectors and tensor layouts can change between OS
+backend shares a compiled FP16 MIL matmul across plans with the same N, K
+and row tier. Each plan keeps its own IOSurfaces per tier, so switching layers
+does not require uploading the weights again. Private selectors and tensor layouts can change between OS
 versions. Unsupported layouts or compiler failures cause preparation to fail.
 On an Apple M1 MacBook Air running macOS 27.3, linked and dynamically loaded
 GGML builds passed all 161 `MUL_MAT` cases and matched the CPU 8-token greedy
@@ -54,5 +54,7 @@ configure the `hardware` environment with required reviewers, and restrict
 isolated self-hosted runners to the trusted hardware workflow. Use the labels
 `self-hosted`, `ARM64` and either `freeane-asahi` or `freeane-macos`.
 Default-branch pushes request Asahi hardware after hosted checks pass.
-Manual runs on the default branch can select macOS. Review both commit SHAs
-before approval. Pull requests run only on hosted infrastructure.
+Manual runs on the default branch can select `asahi`, `macos` or `both`.
+Use `both` for a matmul release candidate: both runners test the same FreeANE
+and llama.cpp commits, with separate logs and hardware approval gates. Review
+both commit SHAs before approval. Pull requests run only on hosted infrastructure.

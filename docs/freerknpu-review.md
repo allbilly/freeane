@@ -47,7 +47,18 @@ The API retains these ownership and return conventions for existing clients.
   `MUL_MAT` tests and compares SmolLM2 greedy text with a CPU-only run.
   The GGML adapter resides in the separate llama.cpp repository.
 
-## Platform differences and remaining work
+## Matmul PR checklist
+
+- Keep one public matmul contract for Asahi and macOS. Test the one-shot and
+  prepared paths, including failure and reuse. Keep new operators on `fea/*`.
+- Like FreeRKNPU's two-driver checks, run the same adapter commit on both
+  hosts. Select `both` in [hardware CI](ci.md) and retain separate results.
+  Record unavailable hardware as untested, even when simulation passes.
+- Compare CPU and ANE using the same build, model and thread count. Report
+  prompt processing and generation separately with trial ranges and host load.
+  A lower submission count alone does not establish a throughput gain.
+
+## Platform differences
 
 The Rockchip-specific driver selector, vendor exclusive mode and clock
 controls have no verified counterpart on this M1 driver. FreeANE requires

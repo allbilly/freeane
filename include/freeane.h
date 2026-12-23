@@ -10,9 +10,11 @@ typedef struct freeane_weight freeane_weight;
 
 // Open and prepare return NULL on failure. Finish all calls and release all
 // weights before closing. Calls on one device are serialized internally.
+// Do not free a plan while a call is using it.
 freeane_device * freeane_open(void);
 void freeane_close(freeane_device * device);
 uint64_t freeane_submissions(freeane_device * device);
+// Checks N and K only. Allocation or macOS compilation can still fail.
 int freeane_supported(int n, int k);
 // Copies row-major IEEE binary16 weights [n,k]. Release before closing the device.
 freeane_weight * freeane_prepare(freeane_device * device, int n, int k, const uint16_t * weights);
@@ -29,11 +31,6 @@ int freeane_matmul(freeane_device * device, int m, int n, int k, const float * i
 int freeane_run_fp16(const freeane_weight * weight, int m, const uint16_t * input, float * output);
 int freeane_matmul_fp16(freeane_device * device, int m, int n, int k, const uint16_t * input,
                         const uint16_t * weights, float * output);
-// Fused FFN block: output = down(silu(gate(input)) * up(input)).
-// gate and up are [n,k]; down is [down_n,n]. Release before closing the device.
-freeane_weight * freeane_prepare_ffn(freeane_device * device, int n, int k,
-    const uint16_t * gate, const uint16_t * up, int down_n, const uint16_t * down);
-int freeane_run_ffn(const freeane_weight * weight, int m, const float * input, float * output);
 
 #ifdef __cplusplus
 }

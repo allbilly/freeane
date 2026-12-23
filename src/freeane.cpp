@@ -888,12 +888,3 @@ extern "C" int freeane_probe(const freeane_weight * p, int m, const uint16_t * x
     return run_tile<float>(p->device, &p->tiles[0], m, nullptr, nullptr, p->k, p->n, x, y);
 }
 #endif
-
-// Block fusion is implemented by the macOS backend only.
-freeane_weight * freeane_prepare_ffn(freeane_device *, int, int, const uint16_t *, const uint16_t *, int, const uint16_t *) {
-    return nullptr;
-}
-
-int freeane_run_ffn(const freeane_weight *, int, const float *, float *) {
-    return 0;
-}
