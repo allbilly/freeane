@@ -131,14 +131,14 @@ rows 32–47 and corrupted earlier rows. With six engines, keeping eight
 rows per engine, the submission did not complete: the driver timed out after
 one second and the device then refused further work until reload.
 
-For multi-row calls (`M > 8`), FreeANE now lazily repacks weights to the
+For calls larger than one TileDMA batch (`M > 32`), FreeANE lazily repacks weights to the
 single-task 16-engine KernelDMA schedule (`h13g::kernel`, BAR 3 weights)
 which executes up to 512 rows in one submission while keeping each slice
 strictly within the [safe `<= 40 KiB/engine` multi-row cap](m1-boundaries.md#dangerous-multi-row-kerneldma-tiling-width--1)
 (exceeding it — e.g. `960×576` at `69.1 KiB/engine, W=128` — causes
 `ETIMEDOUT` and wedges the ANE until reload/reboot). Single-row and narrow
-calls (`M <= 8`) remain on the 4-task TileDMA path so decode keeps contiguous
-output readout.
+calls (`M <= 32`) use the 4-task TileDMA path for contiguous output readout
+and one submission per tile. See the [decode replay](decode.md).
 
 Direct M1 measurements also localized the remaining Linux-vs-macOS gap to
 uncached DMA output readout when the `ane` driver mapped GEM buffers with
@@ -337,7 +337,7 @@ and after the run. Keep other ANE clients closed.
 bin="$PWD/.ci/dl/bin"
 c++ -O3 -std=c++17 -I"$HOME/llama.cpp/ggml/include" scripts/roofline.cpp \
     -L"$bin" -Wl,-rpath,"$bin" -lggml -lggml-base -o .ci/roofline
-OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 .ci/roofline "$bin" > .ci/results/roofline.csv
+FREEANE_FORCE_MATMUL=1 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 .ci/roofline "$bin" > .ci/results/roofline.csv
 uv run --no-project --with matplotlib==3.11.2 python scripts/plot_roofline.py \
     .ci/results/roofline.png Asahi=.ci/results/roofline.csv macOS=.ci/results/roofline-macos.csv
 ```

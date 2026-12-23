@@ -66,7 +66,9 @@ also passed on ANE hardware.
 
 ## GitHub Actions
 
-Hosted jobs check formatting/shell syntax (`scripts/ci_format.sh`), build static
+Hosted jobs check formatting/shell syntax (`scripts/ci_format.sh`), enforce
+clang-format 18 on changed C, C++ and Objective-C++ lines when a base SHA
+is available (`FORMAT_BASE=origin/main bash scripts/ci_format.sh`), build static
 and shared libraries on ARM64 Linux (`g++` and `clang++`) and macOS, test
 installed C and C++ consumers, and compile both GGML configurations against one
 resolved llama.cpp SHA. Linux also runs discovery tests, mocked allocation,

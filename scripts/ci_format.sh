@@ -7,10 +7,9 @@ if git grep -nI -e '[[:blank:]]$' -e '^\(<<<<<<<\|=======\|>>>>>>>\)' -e $'\r'; 
     echo "error: trailing whitespace, conflict marker, or CRLF found" >&2
     exit 1
 fi
-git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n --
-formatter=$(command -v clang-format-18 || command -v clang-format || true)
-if [ -n "$formatter" ]; then
-    echo "format: checking with $formatter (informational)"
-    git ls-files -z '*.c' '*.cpp' '*.h' | xargs -0 -r "$formatter" --dry-run || true
+git ls-files -z '*.sh' | xargs -0 -n1 bash -n --
+# Enforce clang-format on changed lines without rewriting legacy sources.
+if [[ -n ${FORMAT_BASE:-} && ! $FORMAT_BASE =~ ^0+$ ]]; then
+    git clang-format-18 --binary clang-format-18 --diff --extensions c,cpp,h,mm "$FORMAT_BASE" HEAD
 fi
 echo "format: OK"

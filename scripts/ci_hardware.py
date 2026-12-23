@@ -25,6 +25,10 @@ prompt = ("The history of the printing press begins with movable type in East As
 
 def run(directory, name, *args, force=False):
     log = results / (name + ".log")
+    env = dict(os.environ, FREEANE_FORCE_MATMUL=policy, OMP_WAIT_POLICY="PASSIVE")
+    env.pop("LLAMA_FREEANE_DECODE_QKV", None)
+    if qkv:
+        env["LLAMA_FREEANE_DECODE_QKV"] = "1"
     with log.open("w") as stderr:
         proc = subprocess.run([*pin, directory / args[0], *args[1:]], cwd=directory,
                               stdout=subprocess.PIPE, stderr=stderr, text=True, check=False,
@@ -147,7 +151,87 @@ def log_host(label):
                 print(sensor.read_text().strip(), value.read_text().strip(), "mC", file=f)
 
 
-def write_summary(ops_summary, smollm_line, merged, host_loads):
+def submissions(log):
+    # Multiple GGML contexts can report the same cumulative device counter.
+    values = re.findall(r"FreeANE: (\d+) device submissions", log)
+    if not values:
+        raise RuntimeError("Missing FreeANE counters")
+    return max(map(int, values))
+
+
+def decode_comparison(cpu, model, rounds=3):
+    modes = [("CPU", cpu, "0", 4, False)]
+    if os.getenv("FREEANE_CI_POLICY") == "1":
+        modes.append(("Automatic (CPU decode)", plugins, "0", 4, False))
+    modes.append(("Forced ANE", plugins, "1", 4, False))
+    if linux and os.getenv("FREEANE_CI_POLICY") == "1":
+        modes += [("ANE QKV", plugins, "1", 4, True), ("ANE QKV 1T", plugins, "1", 1, True)]
+    samples = {label: [] for label, *_ in modes}
+    affinity = ("-C", "f0", "--cpu-strict", "1") if linux else ()
+    for i in range(rounds):
+        for label, directory, force, threads, qkv in modes[::1 if i % 2 == 0 else -1]:
+            host = directory == cpu
+            name = f"decode-{label.split()[0]}-{threads}-{int(qkv)}-{i}"
+            log_host(name)
+            out, log = run(directory, name, "llama-bench", "-m", model, "-dev", "none" if host else "FreeANE",
+                           "-ngl", "0" if host else "99", "-fa", "1", "-p", "0", "-n", "128",
+                           "-t", str(threads), *affinity, "-r", "1", "-v", "-o", "json", policy=force, qkv=qkv)
+            row, = json.loads(out)
+            rate, = row["samples_ts"]
+            if (row["backends"] != ("CPU" if host else "FreeANE") or row["n_gen"] != 128
+                    or row["n_prompt"] or not 0 < rate < math.inf):
+                raise RuntimeError(f"Invalid decode sample: {name}")
+            count = 0 if host else submissions(log)
+            if (count > 0) != (force == "1") or (host and "FreeANE:" in log) or "split projections" in log:
+                raise RuntimeError(f"Unexpected device activity: {name}: {count}")
+            samples[label].append((rate, count))
+    (results / "decode.json").write_text(json.dumps(samples, indent=2) + "\n")
+    for label, _, _, _, qkv in modes:
+        if qkv and any(n >= base for (_, n), (_, base) in zip(samples[label], samples["Forced ANE"])):
+            raise RuntimeError(f"QKV failed to reduce submissions: {label}")
+    lines = ["### Isolated tg128", "", "| Mode | Median tok/s | Submissions including warmup |",
+             "|---|---:|---:|"]
+    for label, values in samples.items():
+        rates, counts = zip(*values)
+        lines.append(f"| {label} | {statistics.median(rates):.2f} | {min(counts)}–{max(counts)} |")
+    return lines
+
+
+def perplexity(cpu, model):
+    chunks = int(os.getenv("FREEANE_PPL_CHUNKS", "4"))
+    if chunks not in (4, 100):
+        raise ValueError("FREEANE_PPL_CHUNKS must be 4 or 100")
+    archive = results.parent / "wikitext-2-raw-v1.zip"
+    if not archive.exists():
+        part = archive.with_suffix(".part")
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", part,
+                        "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"], check=True)
+        part.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != "ef7edb566e3e2b2d31b29c1fdb0c89a4cc683597484c3dc2517919c615435a11":
+        raise RuntimeError("WikiText-2 archive checksum mismatch")
+    with zipfile.ZipFile(archive) as z:
+        text = z.read("wikitext-2-raw/wiki.test.raw")
+    if hashlib.sha256(text).hexdigest() != "173c87a53759e0201f33e0ccf978e510c2042d7f2cb78229d9a50d79b9e7dd08":
+        raise RuntimeError("WikiText-2 corpus checksum mismatch")
+    corpus = results.parent / "wiki.test.raw"
+    corpus.write_bytes(text)
+    values = []
+    for directory, device, layers in ((cpu, "none", "0"), (plugins, "FreeANE", "99")):
+        out, log = run(directory, f"ppl-{device}", "llama-perplexity", "-v", "-m", model, "-f", corpus,
+                       "-c", "512", "-b", "512", "--chunks", str(chunks), "-t", "4", "-fa", "on",
+                       "-dev", device, "-ngl", layers, policy="0")
+        report = out + log
+        match = re.search(r"Final estimate: PPL = ([\d.]+) ", report)
+        if (not match or f"over {chunks} chunks" not in report or
+                (directory == cpu and "FreeANE:" in log) or (directory == plugins and not submissions(log))):
+            raise RuntimeError(f"Failed perplexity check: {device}")
+        values.append(float(match[1]))
+    if not all(0 < v < math.inf for v in values) or abs(values[1] / values[0] - 1) > .01:
+        raise RuntimeError(f"WikiText-2 PPL differs by over 1%: {values}")
+    return f"WikiText-2 ({chunks} × 512): CPU {values[0]}, FreeANE {values[1]}"
+
+
+def write_summary(ops_summary, smollm_line, merged, host_loads, extra):
     lines = [
         "### FreeANE hardware results",
         "",
@@ -267,6 +351,11 @@ def main():
             raise RuntimeError("SmolLM2 device isolation or decode failed")
         if not ref.startswith(prompt) or not ref[len(prompt):].strip() or ref != actual:
             raise RuntimeError("SmolLM2 greedy text mismatch")
+        if os.getenv("FREEANE_CI_POLICY") == "1":
+            for policy, qkv in (("0", False), ("1", True)):
+                text, trace = run(plugins, f"greedy-{policy}", *args, policy=policy, qkv=qkv)
+                if text != ref or not submissions(trace) or "decoded 8 tokens" not in trace:
+                    raise RuntimeError(f"Greedy parity failure: {policy}")
         smollm_line = f"matched 8-token completion, {submitted[1]} device submissions"
         print(f"SmolLM2: {smollm_line}", flush=True)
         (results / "host.log").write_text("")

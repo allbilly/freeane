@@ -206,6 +206,6 @@ per engine above and `16384×576` / 1.125 MiB per engine). However, when
   explicit verified whole-tile allowance only for `se == 32` and
   `e_ch * K * 2 <= 42000` (covering `576×576` at `40.5 KiB/engine`).
 - Keep L2 working set `(K + slice_n) * l2_stride <= 2 MiB` and `Width <= 512`.
-- Keep `M <= 8` on the 4-task TileDMA schedule (`h13g::linear`): KernelDMA's
+- Keep `M <= 32` on the 4-task TileDMA schedule (`h13g::linear`): KernelDMA's
   64-byte per-channel stride turns contiguous single-row reads into 8× more
   uncached DMA loads, hurting decode (`tg128`) if used for `M = 1`.

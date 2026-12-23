@@ -161,7 +161,7 @@ struct copy_pool {
 struct freeane_device {
     std::mutex mutex;
     connection driver;
-    buffer input, output, output2, bootstrap, scratch, bias, constants;
+    buffer input, output, output2, command, bootstrap, scratch, bias, constants;
     half_t x[max_k*batch], y[max_n*batch];
 #ifndef FREEANE_SIM
     copy_pool pool;
@@ -172,7 +172,8 @@ struct freeane_device {
 };
 
 struct linear_tile {
-    buffer command, weights;
+    h13g::Program command;
+    buffer weights;
 #ifndef FREEANE_SIM
     mutable buffer kdm_weights;
     mutable int kdm_pitch_n = 0, kdm_slice_e = 0;
@@ -204,9 +205,11 @@ freeane_device * freeane_open() {
 #else
     int fd = d->driver.fd = h13g::open_device();
 #endif
-    if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, 2*sizeof(d->y)) ||
-        !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
-        !d->bias.allocate(fd, max_n*2) || !d->constants.allocate(fd, 16384)) return nullptr;
+    if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, 2 * sizeof(d->y)) ||
+        !d->command.allocate(fd, cmd_size + 1) || !d->bootstrap.allocate(fd, td_size) ||
+        !d->scratch.allocate(fd, sizeof(d->x)) || !d->bias.allocate(fd, max_n * 2) ||
+        !d->constants.allocate(fd, 16384))
+        return nullptr;
     std::memset(d->input.data, 0, sizeof(d->x));
     return d.release();
 }
@@ -229,11 +232,9 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
     p->n = n;
     const int K = p->pitch_k = (k+31) & ~31;
     const int N = p->pitch_n = (n+31) & ~31;
-    if (!p->command.allocate(fd, cmd_size+1) ||
-        !p->weights.allocate(fd, size_t(K)*N*2)) return false;
-    const auto program = h13g::linear(N, K);
-    std::memcpy(p->command.data, program.data(), cmd_size);
-    std::memcpy(p->boot, program.data(), td_size);
+    if (!p->weights.allocate(fd, size_t(K) * N * 2)) return false;
+    p->command = h13g::linear(N, K);
+    std::memcpy(p->boot, p->command.data(), td_size);
     uint32_t h0;
     std::memcpy(&h0, p->boot, 4);
     h0 = (h0 & ~(0xffu<<16)) | (0x40u<<16);
@@ -729,9 +730,9 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const uint16_t * raw_x, uint16_t * raw_y, int part = 0,
                     double * wide = nullptr) {
 #ifndef FREEANE_SIM
-    // Multi-row prefill uses 1-task 16-engine KernelDMA; narrow decode keeps
-    // 4-task TileDMA for contiguous single-row output readout.
-    if (m > 8 && !raw_x) return run_kdm_tile(d, p, m, x, y, x_stride, y_stride, part, wide);
+    // A full TileDMA batch still needs only one submission per weight tile.
+    // KernelDMA splits wide projections across multiple output slices.
+    if (m > batch && !raw_x) return run_kdm_tile(d, p, m, x, y, x_stride, y_stride, part, wide);
 #endif
     const int K = p->pitch_k, N = p->pitch_n;
 #ifdef FREEANE_RAW_PROBES
@@ -741,6 +742,8 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #endif
     const int start = part ? p->split : 0;
     const int end = !part && p->split && !raw_x ? p->split : p->k;
+    // Synchronous submits under the device mutex allow one stable DART mapping.
+    std::memcpy(d->command.data, p->command.data(), cmd_size);
     std::memcpy(d->bootstrap.data, p->boot, td_size);
 #ifndef FREEANE_SIM
     if (m > batch && !d->output2.bo.handle) d->output2.allocate(d->driver.fd, sizeof(d->y));
@@ -780,12 +783,17 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
         std::memset(out.data, 0xff, size_t(rows)*N*2);
 #ifdef FREEANE_SIM
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
-        if (!simulate_linear(p->command.data, d->input.data, weights.data,
-                             out.data, rows, (p->n+1)&~1, K, N)) return 0;
+        if (!simulate_linear(d->command.data, d->input.data, weights.data, out.data, rows, (p->n + 1) & ~1, K,
+                             N))
+            return 0;
 #else
-        submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
-            d->scratch.bo.handle, d->input.bo.handle, weights.bo.handle, d->bias.bo.handle,
-            out.bo.handle}, d->bootstrap.bo.handle, 0};
+        submit request{cmd_size,
+                       4,
+                       td_size,
+                       {d->command.bo.handle, 0, d->constants.bo.handle, d->scratch.bo.handle,
+                        d->input.bo.handle, weights.bo.handle, d->bias.bo.handle, out.bo.handle},
+                       d->bootstrap.bo.handle,
+                       0};
         if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
             d->pool.finish(true);
             d->retired = true;

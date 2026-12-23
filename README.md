@@ -26,8 +26,10 @@ attention and avoids a large FFN copy. It is separate from the library build.
 
 - Linux hardware support is limited to the base M1 (T8103). See the
   [proposal for other ANE generations](docs/omarchy-ane.md).
-- Single-token decode uses a full 32-row tile on both platforms. CPU was
-  faster on SmolLM2. See [M1 macOS follow-up](docs/performance.md#m1-macos-follow-up).
+- Single-token decode uses a full 32-row tile on both platforms. The
+  scheduling hint `freeane_prefers_matmul` recommends CPU for one row.
+  Adapters using this hint can force ANE with `FREEANE_FORCE_MATMUL=1`.
+  The direct C API always runs on the selected backend.
 - The macOS backend is experimental. Private APIs can change and are
   unsuitable for the Mac App Store.
 
@@ -116,6 +118,9 @@ hosts. [Asahi trials and host conditions](docs/performance.md).
 | Apple M1 (T8103)  | macOS 27.3             | `AppleNeuralEngine`       | 161/161 `MUL_MAT` cases passed, linked and dynamic; experimental |
 
 ### Roofline
+
+The [M1 decode replay and plot](docs/decode.md) compare the single-row cost
+of each projection and the scheduling change for batches of 9–32 rows.
 
 ![Apple M1 roofline: FreeANE vs CPU on SmolLM2 projection shapes](docs/roofline-compare.png)
 
