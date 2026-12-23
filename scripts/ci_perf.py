@@ -31,7 +31,7 @@ def main():
     lines = args.samples.read_text().splitlines()
     current = medians(lines)
     host = [platform.system(), platform.machine(), platform.release(),
-            os.getenv("RUNNER_NAME", platform.node())]
+            platform.node()]
     if args.candidate:
         args.candidate.write_text(json.dumps(dict(host=host, trials=lines,
                                                   revision=os.getenv("GITHUB_SHA")), indent=2))

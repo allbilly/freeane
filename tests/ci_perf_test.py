@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,14 +15,16 @@ class PerformanceGate(unittest.TestCase):
             baseline = Path(directory) / "baseline"
             script = Path(__file__).resolve().parents[1] / "scripts/ci_perf.py"
 
-            def check(data, expected, *args):
+            def check(data, expected, *args, runner="local"):
                 samples.write_text("".join(data))
                 result = subprocess.run([sys.executable, script, samples, baseline, *args],
-                                        capture_output=True, text=True)
+                                        capture_output=True, text=True,
+                                        env=dict(os.environ, RUNNER_NAME=runner))
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
             check(rows, 1)
             check(rows, 0, "--candidate", baseline)
+            check(rows, 0, runner="github-asahi")
             check(rows[:-1], 1)
             check(rows + rows[:1], 1)
             for value, expected in (("nan", 1), ("0", 1), ("110", 0), ("111", 1)):
