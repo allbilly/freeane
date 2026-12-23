@@ -116,6 +116,58 @@ static bool dense(int m, int n, int k, uint64_t submissions) {
 #endif
 
 #ifndef FREEANE_TILED
+static uint16_t half(float v) {
+    __fp16 h = __fp16(v);
+    uint16_t b;
+    std::memcpy(&b, &h, 2);
+    return b;
+}
+
+static float from_half(uint16_t b) {
+    __fp16 h;
+    std::memcpy(&h, &b, 2);
+    return float(h);
+}
+
+// One fused FFN block against a double-precision reference.
+static bool ffn() {
+    const int n = 96, k = 64, dn = 96, m = 33;
+    std::vector<uint16_t> wg(size_t(n)*k), wu(size_t(n)*k), wd(size_t(dn)*n);
+    std::vector<float> x(size_t(m)*k), y(size_t(m)*dn);
+    for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) {
+        wg[i*k+j] = half(0.02f*((i+j)%5 - 2));
+        wu[i*k+j] = half(0.01f*((i*3+j)%7 - 3));
+    }
+    for (int i = 0; i < dn; ++i) for (int j = 0; j < n; ++j)
+        wd[i*n+j] = half(0.015f*((i+2*j)%5 - 2));
+    for (int r = 0; r < m; ++r) for (int t = 0; t < k; ++t)
+        x[r*k+t] = float((r+t)%7 - 3)/4.f;
+    auto d = freeane_open();
+    auto p = d ? freeane_prepare_ffn(d, n, k, wg.data(), wu.data(), dn, wd.data()) : nullptr;
+    bool ok = p && freeane_run_ffn(p, m, x.data(), y.data()) &&
+              freeane_submissions(d) == uint64_t((m+31)/32);
+    int bad = 0;
+    std::vector<double> act(n);
+    for (int r = 0; ok && r < m; ++r) {
+        for (int j = 0; j < n; ++j) {
+            double sg = 0, su = 0;
+            for (int t = 0; t < k; ++t) {
+                sg += x[r*k+t]*from_half(wg[j*k+t]);
+                su += x[r*k+t]*from_half(wu[j*k+t]);
+            }
+            act[j] = (sg/(1+std::exp(-sg)))*su;
+        }
+        for (int i = 0; i < dn; ++i) {
+            double sum = 0;
+            for (int j = 0; j < n; ++j) sum += act[j]*from_half(wd[i*n+j]);
+            if (std::fabs(y[r*dn+i]-sum) > 0.1 + 0.05*std::fabs(sum)) ++bad;
+        }
+    }
+    std::printf("ffn: %s mismatches %d\n", ok ? "PASS" : "FAIL", bad);
+    freeane_weight_free(p);
+    freeane_close(d);
+    return ok && bad == 0;
+}
 // Exercise four 128-row batches and distinguish rows across repeated calls.
 static bool wide() {
     const int n = 49152, k = 576, m = 512;
@@ -160,6 +212,7 @@ int main(int argc, char ** argv) {
 #endif
     bool ok = check(1536, 1024) && check(192, 576) && check(576, 1536);
 #ifndef FREEANE_TILED
+    ok = ok && ffn();
     ok = ok && wide();
 #endif
     return ok ? 0 : 1;
