@@ -54,5 +54,7 @@ configure the `hardware` environment with required reviewers, and restrict
 isolated self-hosted runners to the trusted hardware workflow. Use the labels
 `self-hosted`, `ARM64` and either `freeane-asahi` or `freeane-macos`.
 Default-branch pushes request Asahi hardware after hosted checks pass.
-Manual runs on the default branch can select macOS. Review both commit SHAs
-before approval. Pull requests run only on hosted infrastructure.
+Manual runs on the default branch can select `asahi`, `macos` or `both`.
+Use `both` for a matmul release candidate: both runners test the same FreeANE
+and llama.cpp commits, with separate logs and hardware approval gates. Review
+both commit SHAs before approval. Pull requests run only on hosted infrastructure.
