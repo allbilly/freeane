@@ -71,9 +71,9 @@ constant-weight permutation.
 
 ## Documented MIL programs
 
-These are the MIL forms that run on the macOS ANE path, written down so they
-can be compiled on another host later. The macOS backend generates the first
-per shape and row tier and the second for fused FFN plans (`src/macos.mm`).
+The macOS backend generates the matmul program per shape and row tier
+(`src/macos.mm`). The FFN example below documents the separate `fea/swiglu`
+experiment.
 
 Matrix multiply, with `cap` in {32, 128, 256, 512}:
 
