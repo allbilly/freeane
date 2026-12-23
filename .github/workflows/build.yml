@@ -50,7 +50,7 @@ jobs:
       - name: Oracle and raw probes
         if: runner.os == 'Linux' && matrix.compiler == 'g++' && matrix.shared == 'OFF'
         run: |
-          cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build .ci/oracle -j4
           ctest --test-dir .ci/oracle --no-tests=error --output-on-failure
 

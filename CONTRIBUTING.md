@@ -28,7 +28,8 @@ approval for the selected platforms. Review the FreeANE commit, the resolved
 llama.cpp commit and any changes to the branch's workflows or scripts before
 approving; the self-hosted runners execute code from that commit. A manual
 `build` dispatch on any branch can select `asahi`, `macos` or `both` and supply
-a full `llama_commit` SHA. A manual dispatch can also save the selected
+a full `llama_commit` SHA. Dispatch `hardware` to request approval directly
+without hosted builds. Only a default-branch manual run can save the selected
 platforms' performance baselines after all tests pass; push runs never replace
 baselines. Review the branch's workflow and scripts before saving because the
 baseline persists on the self-hosted runner.

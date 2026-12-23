@@ -6,8 +6,25 @@ permissions:
   contents: read
 
 on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Physical ANE runner
+        type: choice
+        options: [asahi, macos, both]
+        default: asahi
+      llama_commit:
+        description: Full adapter SHA (defaults to freeane branch tip)
+        type: string
+      save_baseline:
+        description: Replace baseline after successful tests (default branch only)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
+      pinned_commit:
+        type: string
+        required: true
       llama_commit:
         description: Exact llama.cpp commit tested by the hosted build
         type: string
@@ -121,6 +138,9 @@ jobs:
           test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
           [[ "$PLATFORM:$(uname -s)" =~ ^(asahi:Linux|macos:Darwin)$ ]]
           mkdir -p .ci/results
+          if [[ -n $PIN && $PIN != "$LLAMA_COMMIT" ]]; then
+            test "$(git -C .ci/pinned rev-parse HEAD)" = "$PIN"
+          fi
           echo "FreeANE $TEST_SHA llama.cpp $LLAMA_COMMIT" > .ci/results/revisions.log
       - name: Set up board-local compiler cache
         if: runner.os == 'Linux'
@@ -157,6 +177,7 @@ jobs:
         if: always() && steps.revision.outcome == 'success'
         run: |
           mkdir -p .ci/results
+          if [[ -n ${CCACHE_STATSLOG:-} ]]; then ccache --show-log-stats || ccache -s || true; fi
           {
             uname -a
             tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null || true
