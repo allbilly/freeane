@@ -158,17 +158,22 @@ static bool ffn() {
     freeane_close(d);
     return ok && bad == 0;
 }
-// A very wide matrix at the 128-row cap: repeated runs must stay exact.
+// Exercise four 128-row batches and distinguish rows across repeated calls.
 static bool wide() {
-    const int n = 49152, k = 576, m = 33;
+    const int n = 49152, k = 576, m = 512;
     std::vector<uint16_t> w(size_t(n)*k, 0x3800); // 0.5
     std::vector<float> x(size_t(m)*k, 1.f), y(size_t(m)*n);
     auto d = freeane_open();
     auto p = d ? freeane_prepare(d, n, k, w.data()) : nullptr;
     bool ok = p != nullptr;
     for (int t = 0; t < 3 && ok; ++t) {
-        ok = freeane_run(p, m, x.data(), y.data());
-        for (int i = 0; ok && i < m*n; ++i) ok = y[i] == 288.f;
+        for (int r = 0; r < m; ++r) x[r*k] = 1.f + r + t;
+        const auto before = freeane_submissions(d);
+        ok = freeane_run(p, m, x.data(), y.data()) && freeane_submissions(d) - before == 4;
+        for (int r = 0; ok && r < m; ++r) {
+            const float expected = 288.f + 0.5f*(r + t);
+            for (int c = 0; ok && c < n; ++c) ok = y[r*n+c] == expected;
+        }
     }
     std::printf("wide: %s\n", ok ? "PASS" : "FAIL");
     freeane_weight_free(p);

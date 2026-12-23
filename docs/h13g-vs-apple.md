@@ -73,7 +73,7 @@ constant-weight permutation.
 
 These are the MIL forms that run on the macOS ANE path, written down so they
 can be compiled on another host later. The macOS backend generates the first
-per call and the second for fused FFN plans (`src/macos.mm`).
+per shape and row tier and the second for fused FFN plans (`src/macos.mm`).
 
 Matrix multiply, with `cap` in {32, 128, 256, 512}:
 
@@ -134,7 +134,7 @@ bash scripts/h13_hwx_dump.sh ~/mil-hwx-compiler
 The 64-row case decodes to three tasks (126 + 157 + 126 words), matching the
 single-row two-task form plus a second store task.
 
-## WIP: merging the store into the matrix task
+## Asahi experiment: merging the store into the matrix task
 
 The 256x256 matvec dump shows Apple can emit a **single** 157-word task for a
 whole matvec. Its header carries the drain words (`h[2] = 0x422`,
@@ -146,18 +146,12 @@ destination record is `c1 0 40 40 8000 0 01302031` and NE is
 
 Merging FreeANE's matrix and output tasks means building one descriptor whose
 L2 record serves both the accumulate and the drain phase, with the header
-carrying source and destination selectors. The local RTL build validates a
-candidate without hardware:
-
-```sh
-cmake -S . -B build-rtl -DFREEANE_BACKEND=RTL -DFREEANE_RTL_ROOT="$HOME/Apple-Neural-Engine"
-cmake --build build-rtl -j4
-ctest --test-dir build-rtl -R simulation-RTL --output-on-failure
-```
+carrying source and destination selectors. The [simulators](simulation.md)
+check the current four-task layout and model arithmetic. A merged task would
+need decoder support and an Asahi hardware test to verify the drain behavior.
 
 Note that the checked-in RTL instantiates two MAC engines while M1 has 16, so
 engine-count changes cannot be validated this way. A 1x1 conv form of the same
 MIL does not compile on H13 through `_ANEInMemoryModel` - tested with runtime
 and constant weights, including the exact form published for M4/M5 - so the
-conv datapath claim does not transfer to M1 through this API. This section is
-WIP: no merged encoder is committed yet.
+conv datapath claim does not transfer to M1 through this API.

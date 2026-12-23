@@ -7,13 +7,13 @@ Python, `ane.so` or third-party ANE SDK.
 
 The C API may change.
 
-## Known issues
+## Platform limits
 
-- [ ] Linux hardware support is limited to the base M1 (T8103). See the
+- Linux hardware support is limited to the base M1 (T8103). See the
   [proposal for other ANE generations](docs/omarchy-ane.md).
-- [ ] Single-token decode uses a full 32-row tile. CPU was faster on SmolLM2.
-  See the [M1 characterization and schedule measurements](docs/performance.md#m1-characterization-and-engineering-decisions).
-- [ ] The macOS backend is experimental. Private APIs can change and are
+- Single-token decode uses a full 32-row tile on both platforms. CPU was
+  faster on SmolLM2. See [M1 macOS follow-up](docs/performance.md#m1-macos-follow-up).
+- The macOS backend is experimental. Private APIs can change and are
   unsuitable for the Mac App Store.
 
 ## Quick start
@@ -176,6 +176,7 @@ definitions follow Eileen Yoon's Asahi `ane_accel` UAPI, dual-licensed
 GPL-2.0-only OR MIT; see [LICENSE.ane-uapi](LICENSE.ane-uapi).
 
 - [Build and hardware CI](docs/ci.md)
+- [H13 command validation and simulation](docs/simulation.md)
 - [H13G compared with Apple's compiler](docs/h13g-vs-apple.md)
 - [M1 accumulator limits and KernelDMA measurements](docs/m1-boundaries.md)
 - [Why KernelDMA splitting stays disabled on base M1, with M1 Max comparison](docs/m1-boundaries.md#independent-base-m1-and-m1-max-results)

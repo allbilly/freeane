@@ -83,17 +83,16 @@ unpinned-clock host) peaks at 1190.30 GFLOP/s for FreeANE and 131.45 GFLOP/s
 for the CPU. CPU led all five single-row projections. At M=512 FreeANE led all
 five: Q/O 6.12×, K/V 3.01×, FFN up/gate 8.95×, FFN down 9.21× and vocabulary
 4.00×. The macOS ANE path pays a fixed cost per submission, so single rows lose
-while 512 rows amortize it. The vocabulary point at 512 rows is the weakest of
-the five (466 GFLOP/s against 1192 for FFN down), so the widest matrix does not
-profit from the largest row tier as much as the others.
+while 512 rows amortize it. The published vocabulary point (466 GFLOP/s)
+predates the row cap described below.
 
-Very wide matrices are capped at 128 rows. At 49,152 columns a 512-row program
+For N > 16,384, macOS caps each submission at 128 rows. At 49,152 columns a 512-row program
 takes 55-57 ms against 19.6-19.8 ms for 128 rows in repeated runs, and one
 earlier run returned one wrong element in every row at 512 rows. The cap
 leaves pp512 unchanged within noise (2,538 tok/s after it, 2,489 before). The
-chart's vocabulary point predates the cap and is noisier than the probe.
+earlier mismatch did not recur in the controlled comparison.
 
-The row cap follows that trade-off. On 576×576, a 512-row call takes 2,531 µs
+Smaller projections benefit from larger programs. On 576×576, a 512-row call takes 2,531 µs
 with 32-row programs, 1,738 with 64, 1,212 with 128, 853 with 256 and 635 with
 512. A single row does not get cheaper with a smaller program: a 1-row program
 dispatched at 189-261 µs versus 143-202 µs for the 32-row program, so the
@@ -105,9 +104,8 @@ zeros for rows 32-47 and corrupted earlier rows, because the activation slices
 no longer matched the array. With six engines, keeping the validated eight
 rows per engine, the submission did not complete: the driver timed out after
 one second and the device then refused further work until reload. Wider
-programs are therefore unavailable on this path, and a 512-row call remains 16
-submissions. Matching the macOS row tiers would need several 32-row passes
-chained inside one command, which the four-task encoder does not express.
+programs are therefore unavailable on this path. A 512-row call requires 16
+submissions per N/K tile.
 
 ### Asahi Linux versus macOS
 
@@ -118,13 +116,13 @@ emits a multi-program dispatch plan for one graph call (the 512-row,
 1024×256 MIL program produced 1,024 single-task programs offline), and the ANE
 runtime executes that plan without a host round trip per program. On Asahi
 Linux, `h13g::linear` encodes one fixed 32-row pass, and each submission
-blocks until the ANE completes. A 512-row call is therefore 16 submissions
-that each restream the weights and pay dispatch.
+blocks until the ANE completes. At 512 rows each tile streams its weights
+16 times (48 submissions in total for the three vocabulary stripes).
 
 | M | Asahi latency / macOS latency | Faster host |
 | --: | --: | --- |
 | 1 | 0.20-0.73 (median 0.45) | Asahi |
-| 32 | 0.29-1.30 (median 0.64) | Asahi |
+| 32 | 0.29-1.30 (median 0.64) | mixed |
 | 128 | 0.82-2.94 (median 1.17) | mixed |
 | 512 | 1.30-3.21 (median 2.08) | macOS |
 
@@ -139,70 +137,48 @@ per 32-row submission and is cheaper when there is almost no work.
 This is a scheduling difference, not a numerical disagreement. Both hosts
 pass the relative-L2 check, and the direction matches the model benchmark:
 single-row decode favors Linux, while prefill-sized calls favor macOS.
-Closing the large-M gap from Linux would require chaining several 32-row
-passes inside one ANE command. The current four-task encoder and the
-synchronous submit ABI do not express that, so the two hosts are not directly
-interchangeable when reading the chart.
+The experimental `h13g::chain` encoder links several passes. The
+[decoder tests](simulation.md) check the links. The next Asahi step is to
+run the [hardware probe](../scripts/chain_probe.cpp) on a quiet Linux M1.
+It repeats the same buffers; processing distinct row batches and measuring
+throughput would require further work. The macOS framework cannot run this probe.
 
-### Remaining macOS ANE options
+### M1 macOS follow-up
 
-Further search converges on options that are blocked or large; none is a quick
-matmul-only change:
+The GGML adapter offloads `MUL_MAT` only. Decode still pays for a 32-row
+program and a synchronous dispatch per submission. Two questions remain:
 
-- **Fused blocks**: a whole FFN as one program measured 215.6 µs (see below),
+- Can the in-memory MIL path supply an `_ANEModel` to `_ANEClient`
+  for direct evaluation? If so, compare it with `evaluateWithQoS:` on the
+  same inputs and check `tg128` and greedy output before changing dispatch.
+- If the wide-output mismatch recurs, record the first failing row, column
+  and tier. The [hardware test](../tests/matmul.cpp) checks a 512-row call
+  across four 128-row submissions. It cannot establish why the uncapped
+  program once failed.
+
+### macOS experiments and scope
+
+- **Fused blocks**: the [FFN probe](../scripts/macos_ffn_probe.mm) measured
+  215.6 µs for 32 rows at hidden size 576 (up, gate, SiLU, multiply, down),
   but the adapter registers only matmul, so llama.cpp splits the graph at the
   GLU node and the block never appears whole in one segment.
 - **Entitlement-gated paths**: `_ANEChainingRequest` and `_ANESharedEvents`
   return error 15 without `com.apple.aned.private.allow`.
-- **Compressed weights**: on M1, int4 LUT streams at a measured 2.37x and
-  structured sparsity at 1.55-1.64x, while int8 folds to dense with no gain.
-  A 2026-10-24 H13 receipt in `mil-hwx-compiler` compiled the same random
-  matmul in four formats and ran it on a 13-inch M1: 6144x2048 took 0.582 ms
-  in fp16 (25.2 MB), 0.342 ms int8 (12.6 MB) and 0.188 ms with a 4-bit table
-  (6.3 MB), a 3.1x gain that follows file size at about 45 GB/s. The MLP
-  moved 1.708, 0.982 and 0.507 ms. A per-row 4-bit table compiles on H13;
-  blockwise LUT along the input axis is refused. This needs new weight
-  formats in the API and the adapter.
-  The same receipt also shows baked constant weights streaming at ~45 GB/s,
-  while FreeANE's runtime weight surface for the 56.6 MB vocabulary matrix
-  reaches only ~9 GB/s, so keeping large weights as baked constants (or
-  discovering why the runtime surface is slower) may matter more than the
-  int4 encoding itself.
-  A direct probe of that shape puts the gap at about 10%, not 2.8x: once the
-  constant descriptor followed Apple's real layout (magic, version, payload
-  size at +8, payload offset at +16, payload 64 bytes later, taken from a
-  CoreML weight file under `ane/whisper`), the checked matmul measured
+- **Baked FP16 weights**: at 49,152×576 and 32 rows, the probe measured
   1,372-1,393 us (40.6-41.3 GB/s) for baked constants against 1,519-1,522 us
   (37.2-37.3 GB/s) through the runtime surface. An earlier runtime reading of
   3,988 us was an outlier. [scripts/macos_constant_probe.mm](../scripts/macos_constant_probe.mm)
   reproduces it; the gain is too small to justify a separate compile per
   weight and row tier.
-  The int4 LUT form is the larger win: with the same descriptor layout and a
-  shared 16-entry fp16 palette, the 49152x576 vocabulary matmul measured
-  846.0 us against 1,567.8 us for the fp16 runtime surface (1.85x), with the
-  checked output matching. [scripts/macos_int4_probe.mm](../scripts/macos_int4_probe.mm)
-  reproduces it. Integrating it needs an accuracy-gated palette step in the
-  backend and an API that accepts compressed weights.
-- **K-split shaping**: splitting K into slices summed inside one compiled
-  program raised long-K layers 3.4x in a published study; FreeANE's K is at
-  most 4,608.
-- **Direct dispatch**: `_ANEClient doEvaluateDirectWithModel:` is reported
-  10-37% faster but operates on `_ANEModel`, which the in-memory MIL path does
-  not produce.
+- **Compressed weights** are outside the FP16 runtime scope. The standalone
+  [int4 probe](../scripts/macos_int4_probe.mm) timed synthetic inputs;
+  it did not measure model accuracy or end-to-end throughput.
 
-Block fusion pays off. A whole FFN block (up, gate, silu, multiply, down) for
-32 rows at 576 hidden compiles as one ANE program and evaluates in 215.6 µs
-(best 198.6), about the cost of one matmul dispatch and below the two
-dispatches the adapter uses now (fused up/gate plus down). The reproducible
-probe is [scripts/macos_ffn_probe.mm](../scripts/macos_ffn_probe.mm).
+### Asahi sweep methodology
 
 At M=1 the driver still processes a 32-row tile, though N and K now pad only
-to multiples of 32 instead of 768. Only one output row is useful. The macOS
-backend likewise keeps a 32-row program for single rows and steps up to
-128, 256 and 512 rows as the call grows, trading dispatch cost for fewer
-submissions.
-At M=512
-all 16 row batches are full, and batched calls overlap parallel host readout
+to multiples of 32 instead of 768. Only one output row is useful.
+At M=512 all 16 row batches are full, and batched calls overlap parallel host readout
 of the previous uncached DMA output buffer with the next ANE submission. This
 helps explain the direction of the model results, but the sweep does not
 isolate submission, padding or memory costs. The synthetic benchmark uses
