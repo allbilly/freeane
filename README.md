@@ -7,13 +7,12 @@ Python, `ane.so` or third-party ANE SDK.
 
 The C API may change.
 
-## Open M1 performance work
+## M1 prefill
 
-- [ ] [Close the remaining Asahi prefill gap](docs/performance.md#kerneldma--cached-bo-results-and-future-optimizations).
-  KernelDMA + cached `ane_driver` BOs raised SmolLM2 `pp512` from 1,255 to
-  1,970 tok/s (9.77× CPU) and brought prepared `M=512` matmuls to ~1.0 TFLOP/s
-  (on par with macOS). Remaining gap to macOS's 2,539 tok/s is mostly CPU
-  `FLASH_ATTN_EXT` (~97 ms) and `ggml-freeane` scratch copies (~14 ms).
+The [optional llama.cpp patch and measurements](docs/results/pp512/asahi/README.md)
+raise SmolLM2 `pp512` on Asahi from 2,059 to 2,466 tok/s, matching the
+2,466 tok/s macOS trace on the same base revision. The patch optimizes CPU
+attention and avoids a large FFN copy. It is separate from the library build.
 
 ## Deferred known issues
 
@@ -26,10 +25,11 @@ The C API may change.
 ## Platform limits
 
 - Linux hardware support is limited to the base M1 (T8103). See the
-[proposal for other ANE generations](docs/omarchy-ane.md). The experimental
-macOS backend uses private APIs that can change and are unsuitable for the
-Mac App Store. See [M1 macOS follow-up](docs/performance.md#m1-macos-follow-up). For [single-token decode](#llamacpp-inference), both backends
-use a 32-row program and CPU was faster on SmolLM2.
+  [proposal for other ANE generations](docs/omarchy-ane.md).
+- Single-token decode uses a full 32-row tile on both platforms. CPU was
+  faster on SmolLM2. See [M1 macOS follow-up](docs/performance.md#m1-macos-follow-up).
+- The macOS backend is experimental. Private APIs can change and are
+  unsuitable for the Mac App Store.
 
 ## Quick start
 

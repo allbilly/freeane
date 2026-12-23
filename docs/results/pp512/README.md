@@ -1,6 +1,8 @@
 # M1 prefill: where the 512-token prompt spends its time
 
-**First rerun Asahi with the same adapter.** The [published Asahi run](../../performance.md#model-throughput)
+**[Asahi replay and optimization results](asahi/README.md)** now cover the
+same adapter, plus a separate uninstrumented comparison.
+The [published Asahi run](../../performance.md#model-throughput)
 used llama.cpp `7c36cef95`, before shared-input matmul fusion. Its median
 1,255 tok/s corresponds to 408 ms per prompt. A 2,000 tok/s target allows
 256 ms. The first question is how much of that roughly 152 ms gap remains
@@ -109,7 +111,7 @@ From the repository root, with the matching llama.cpp checkout, run one
 ANE client at a time. Use a fresh trace directory. The script relinks a copy
 of the dynamic adapter with [timing instrumentation](../../../scripts/prefill_trace.cpp).
 It expects the standard `ci_llamacpp.sh` build and FP32 activations.
-The Linux path pins CPUs 4–7 and needs validation on Asahi.
+The Linux path pins CPUs 4–7.
 
 ```sh
 bash scripts/ci_llamacpp.sh "$HOME/llama.cpp"

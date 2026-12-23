@@ -73,7 +73,7 @@ independently and regenerates the stream for a full consistency check.
 rebases each later program's links, renumbers task IDs sequentially (`4p+s`)
 and points each pass's matrix dependency at its own input task. No runtime
 path submits more than one pass today; the simulator and
-`scripts/chain_probe.cpp --plan` exercise chained encodings up to eight
+`chain_probe 16` exercise chained encodings up to sixteen
 passes (see [development simulations](simulation.md)). A 2-pass hardware
 trial of the earlier, un-renumbered encoding wedged the ANE after a DART
 fault; it has not been retried.

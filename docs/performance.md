@@ -158,6 +158,10 @@ repeated weight reads, host copies and device execution.
 
 ### Asahi prefill plan
 
+**Update:** the [matched Asahi comparison](results/pp512/asahi/README.md)
+measured 2,466 tok/s with the optional llama.cpp changes. The earlier
+measurements below explain why we targeted CPU attention and FFN copies.
+
 The [SmolLM2 medians](../README.md#llamacpp-inference) put macOS ahead on
 `pp512` (2,539 vs 1,255 tok/s) and Asahi ahead on `tg128` (65.4 vs 30.7
 tok/s). Both lose to their local CPU on decode. These are separate host
