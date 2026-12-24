@@ -123,6 +123,24 @@ All modes matched the eight-token greedy completion. CPU samples varied
 from 83.78 to 115.22 tok/s; this result is specific to this host and model.
 The hybrid result cannot be used to infer ANE-only bandwidth.
 
+After the NEON tile and lock-free worker updates, [four alternating rounds](results/decode-split-tuned.json)
+on the same host and driver measured:
+
+| Mode | Median tok/s | Range | Device jobs | Split projections |
+|---|---:|---:|---:|---:|
+| CPU, four threads | 94.74 | 68.68–107.23 | 0 | 0 |
+| ANE projections, one host thread | 90.87 | 90.20–91.88 | 15,867 | 0 |
+| Hybrid, one host thread plus three workers | 140.07 | 138.71–140.86 | 3,999 | 3,999 |
+
+Matched before/after comparisons measured 85.98 to 90.87 tok/s for pure ANE
+1T QKV (+5.7%) and 99.15 to 140.07 tok/s for hybrid 1T QKV (+41.3%). The
+CPU-only 4T reference was 94.74–108.32 tok/s across runs, so hybrid is about
+1.30–1.48× CPU. Device jobs in hybrid mode fell from 15,738 to 3,999 because
+sub-1M-element projections (O, QKV and down) run entirely on the NEON host
+path, the vocabulary head keeps one 16,384-row ANE tile with 32,768 CPU rows,
+and gate+up splits 75% CPU / 25% ANE. All modes still matched the eight-token
+greedy completion.
+
 After building the patched adapter above, with the updated `ane_driver`
 already loaded, run as the benchmark user:
 
@@ -133,7 +151,7 @@ p=/sys/module/ane/parameters/reuse_bars
 old=$(cat "$p")
 trap 'sudo -n tee "$p" <<< "$old"' EXIT
 sudo -n tee "$p" <<< Y
-python3 -B scripts/decode_split.py 8
+python3 -B scripts/decode_split.py 4
 SH
 ```
 

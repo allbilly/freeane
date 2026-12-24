@@ -60,6 +60,27 @@ The separate `llama-simple` check compared the greedy completion after the same
 FreeANE reported 1,704 submissions. This checks one continuation, not general
 model quality. The benchmark timing excludes this check.
 
+### Updated NEON and hybrid decode results
+
+On base M1 T8103, Asahi Linux 7.3.8+, SmolLM2-135M-Instruct F16, `reuse_bars=N`
+and `poll_sleep_us=1`, the NEON tile path and lock-free hybrid decode updates
+measured:
+
+| Workload | Mode | Before | After | Change |
+| -------- | ---- | -----: | ----: | -----: |
+| pp512    | FreeANE 4T (`OMP_WAIT_POLICY=PASSIVE` / `ci_hardware.py`) | 2,379.17 tok/s | 2,573.83 tok/s (CV 0.2%) | +8.2% |
+| pp512    | FreeANE 4T (`GOMP_SPINCOUNT=0`) | 2,495.87 tok/s | 2,581.54–2,722.07 tok/s | +3.4%–9.1% |
+| tg128    | Pure ANE 1T QKV (`LLAMA_FREEANE_DECODE_QKV=1`) | 85.98 tok/s | 90.87 tok/s (median, 4 rounds) | +5.7% |
+| tg128    | Hybrid 1T QKV (`LLAMA_FREEANE_SPLIT=auto`) | 99.15 tok/s | 140.07 tok/s (median, 4 rounds) | +41.3% |
+| tg128    | CPU-only 4T reference (`decode_split.py`) | 108.32 tok/s | 94.74–108.32 tok/s | Hybrid ~1.30–1.48× CPU |
+
+Prepared `ci-matmul` median latency at M=32 also fell: 576×576 from 46.63 to
+42.66 µs (-8.5%), 576×1536 from 84.93 to 74.21 µs (-12.6%) and 1536×576 from
+81.40 to 71.60 µs (-12.0%). The updated paths matched eight-token greedy output
+across CPU, automatic, forced ANE, QKV and hybrid auto modes (3,999 ANE
+submissions / 3,999 split projections). Four-chunk WikiText-2 perplexity was
+17.8725 on CPU and 17.8712 on FreeANE.
+
 ### Reproduce
 
 For a fresh comparison on an M1 with the module loaded, use the llama.cpp

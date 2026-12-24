@@ -112,6 +112,10 @@ GFLOP/s is `tokens/s × 2 × 134.5M parameters`. The Asahi Linux rows used CPUs
 ANE submissions on Asahi, 1,208 on macOS). Clocks were unpinned on shared
 hosts. [Asahi trials and host conditions](docs/performance.md).
 
+Later NEON tile and hybrid decode changes reached 2,573.83 tok/s `pp512`
+(FreeANE 4T) and 140.07 tok/s hybrid `tg128` (median of four rounds); see the
+[updated measurements](docs/performance.md#updated-neon-and-hybrid-decode-results).
+
 | Hardware          | OS / kernel            | Interface                 | Status                                          |
 | ----------------- | ---------------------- | ------------------------- | ----------------------------------------------- |
 | Apple M1 (T8103)  | Asahi Linux `7.1.13+`  | `ane` driver              | 161/161 `MUL_MAT` cases passed, linked and dynamic |
