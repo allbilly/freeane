@@ -89,11 +89,28 @@ bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
 }
 
 template<class Input, class T>
+inline void scale_copy(const Input * x, int k, float factor, T * out) {
+    for (int j = 0; j < k; ++j) out[j] = static_cast<T>(activation(x[j])*factor);
+}
+
+#if defined(__aarch64__) && !defined(FREEANE_SIM)
+inline void scale_copy(const float * x, int k, float factor, __fp16 * out) {
+    int j = 0;
+    const float32x4_t vf = vdupq_n_f32(factor);
+    auto * dst = reinterpret_cast<float16_t *>(out);
+    for (; j + 8 <= k; j += 8) {
+        vst1_f16(dst + j, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j), vf)));
+        vst1_f16(dst + j + 4, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j + 4), vf)));
+    }
+    for (; j < k; ++j) out[j] = static_cast<__fp16>(x[j]*factor);
+}
+#endif
+
+template<class Input, class T>
 bool scale_row(const Input * x, int k, float limit, T * out, row_scale & scale) {
     if (!compute_row_scale(x, k, limit, scale)) return false;
     if (scale.factor) {
-        const float factor = scale.factor;
-        for (int j = 0; j < k; ++j) out[j] = static_cast<T>(activation(x[j])*factor);
+        scale_copy(x, k, scale.factor, out);
     } else {
         for (int j = 0; j < k; ++j) out[j] = static_cast<T>(std::ldexp(activation(x[j]), scale.shift));
     }
