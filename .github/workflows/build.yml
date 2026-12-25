@@ -1,96 +1,128 @@
 name: build
+
 on:
   push:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
-  workflow_dispatch:
-    inputs:
-      platform:
-        description: Physical ANE runner
-        type: choice
-        options: [asahi, macos, both]
-        default: asahi
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
 permissions:
   contents: read
+
 jobs:
   build:
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04-arm]
+        compiler: [g++, clang++]
+        shared: ["ON", "OFF"]
         include:
-          - os: ubuntu-24.04-arm
-            cxx: g++
-          - os: ubuntu-24.04-arm
-            cxx: clang++
-          - os: macos-15
-            cxx: clang++
+          - runner: macos-15
+            compiler: clang++
+            shared: "OFF"
+          - runner: macos-15
+            compiler: clang++
+            shared: "ON"
     env:
-      CXX: ${{ matrix.cxx }}
-    runs-on: ${{ matrix.os }}
+      CC: ${{ matrix.compiler == 'g++' && 'gcc' || 'clang' }}
+      CXX: ${{ matrix.compiler }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: runner.os == 'Linux' && matrix.cxx == 'g++'
+      - name: Install build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang clang-format-18
+      - name: scripts/ci_format.sh
+        if: runner.os == 'Linux'
         run: bash scripts/ci_format.sh
-      - if: runner.os == 'Linux' && matrix.cxx == 'clang++'
-        run: sudo apt-get update && sudo apt-get install -y clang
-      - run: bash scripts/ci_build.sh
-      - run: bash scripts/ci_build.sh shared
-      - if: runner.os == 'Linux' && matrix.cxx == 'clang++'
-        run: UBSAN_OPTIONS=halt_on_error=1 bash scripts/ci_build.sh sanitize
-      - if: runner.os == 'Linux' && matrix.cxx == 'g++'
+      - name: scripts/ci_build.sh
+        run: bash scripts/ci_build.sh "${{ matrix.shared == 'ON' && 'shared' || 'static' }}"
+      - name: Oracle and raw probes
+        if: runner.os == 'Linux' && matrix.compiler == 'g++' && matrix.shared == 'OFF'
         run: |
           cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build .ci/oracle -j4
-          ctest --test-dir .ci/oracle --output-on-failure
+          ctest --test-dir .ci/oracle --no-tests=error --output-on-failure
 
-  adapter:
+  sanitizers:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: scripts/ci_build.sh
+        env:
+          CC: clang
+          CXX: clang++
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:allocator_may_return_null=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: bash scripts/ci_build.sh sanitize
+
+  adapters:
     runs-on: ubuntu-24.04
     outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
+      baseline: ${{ steps.resolve.outputs.baseline }}
+      rolling: ${{ steps.resolve.outputs.rolling }}
+      revisions: ${{ steps.resolve.outputs.revisions }}
     steps:
-      - id: resolve
+      - name: Resolve adapter revisions once
+        id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASELINE: 2e868b64e98bdcf79472f9fdd48e0ea6f5e02936
         run: |
-          sha=$(gh api repos/allbilly/llama.cpp/commits/freeane --jq .sha)
-          [[ $sha =~ ^[0-9a-f]{40}$ ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "Review [FreeANE $GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) and [llama.cpp $sha]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$sha)." >> "$GITHUB_STEP_SUMMARY"
+          ref=$(git ls-remote --exit-code https://github.com/allbilly/llama.cpp refs/heads/freeane)
+          rolling=${ref%%$'\t'*}
+          [[ $BASELINE =~ ^[0-9a-f]{40}$ && $rolling =~ ^[0-9a-f]{40}$ ]]
+          echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
+          echo "rolling=$rolling" >> "$GITHUB_OUTPUT"
+          revisions=$(printf '%s\n' "$BASELINE" "$rolling" | sort -u | jq -Rc . | jq -sc .)
+          echo "revisions=$revisions" >> "$GITHUB_OUTPUT"
+          echo "Adapter baseline: $BASELINE; freeane: $rolling" >> "$GITHUB_STEP_SUMMARY"
 
   llama:
-    needs: adapter
+    needs: adapters
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
+        runner: [ubuntu-24.04-arm, macos-15]
+        revision: ${{ fromJSON(needs.adapters.outputs.revisions) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: allbilly/llama.cpp
-          ref: ${{ needs.adapter.outputs.sha }}
+          ref: ${{ matrix.revision }}
           path: .ci/llama.cpp
           persist-credentials: false
-      - run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
+      - name: scripts/ci_llamacpp.sh --build-only
+        env:
+          LLAMA_COMMIT: ${{ matrix.revision }}
+        run: |
+          bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
+          test "$(head -1 .ci/results/llama-revision.log)" = "$LLAMA_COMMIT"
 
   hardware:
-    needs: [build, adapter, llama]
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: ${{ fromJSON(inputs.platform == 'both' && '["asahi","macos"]' || inputs.platform == 'macos' && '["macos"]' || '["asahi"]') }}
     if: >-
-      github.repository == 'allbilly/freeane' && github.event_name != 'pull_request' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !github.event.deleted
+      github.event_name == 'push' && github.repository == 'allbilly/freeane' &&
+      github.ref_type == 'branch' && !github.event.deleted
+    needs: [build, sanitizers, adapters, llama]
     permissions:
       actions: read
       contents: read
+      statuses: write
     uses: ./.github/workflows/hardware.yml
     with:
-      llama_commit: ${{ needs.adapter.outputs.sha }}
-      platform: ${{ matrix.platform }}
+      llama_commit: ${{ needs.adapters.outputs.rolling }}
+      baseline_commit: ${{ needs.adapters.outputs.baseline }}

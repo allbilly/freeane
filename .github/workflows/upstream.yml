@@ -1,0 +1,54 @@
+name: llama.cpp compatibility
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rolling:
+    if: github.repository == 'allbilly/freeane' && vars.FREEANE_RELEASE_SHA == ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: allbilly/llama.cpp
+          ref: freeane
+          path: .ci/llama.cpp
+          persist-credentials: false
+      - name: Build current adapter with the default runtime branch
+        run: |
+          bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
+          echo "Runtime $(git rev-parse HEAD), adapter $(head -1 .ci/results/llama-revision.log)" >> "$GITHUB_STEP_SUMMARY"
+
+  upstream:
+    if: github.repository == 'allbilly/freeane' && vars.FREEANE_RELEASE_SHA != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Validate release revision
+        env:
+          RELEASE: ${{ vars.FREEANE_RELEASE_SHA }}
+        run: '[[ $RELEASE =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ vars.FREEANE_RELEASE_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/llama.cpp
+          ref: master
+          path: .ci/upstream
+          persist-credentials: false
+      - name: Build released runtime with upstream master
+        run: |
+          LLAMA_COMMIT=$(git -C .ci/upstream rev-parse HEAD)
+          echo "Runtime $(git rev-parse HEAD), upstream $LLAMA_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+          bash scripts/ci_llamacpp.sh .ci/upstream --build-only

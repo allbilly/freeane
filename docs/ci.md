@@ -53,8 +53,16 @@ Publish the adapter branch before enabling integration CI. For `allbilly/freeane
 configure the `hardware` environment with required reviewers, and restrict
 isolated self-hosted runners to the trusted hardware workflow. Use the labels
 `self-hosted`, `ARM64` and either `freeane-asahi` or `freeane-macos`.
-Default-branch pushes request Asahi hardware after hosted checks pass.
-Manual runs on the default branch can select `asahi`, `macos` or `both`.
-Use `both` for a matmul release candidate: both runners test the same FreeANE
-and llama.cpp commits, with separate logs and hardware approval gates. Review
-both commit SHAs before approval. Pull requests run only on hosted infrastructure.
+Branch pushes request both runners after hosted checks pass. Pushes and pull
+requests changing only Markdown or `docs/` skip CI. Pull requests use hosted
+infrastructure only. Hosted builds check the pinned baseline and the rolling
+adapter, deduplicated by SHA. Review all revisions before granting the single
+hardware approval. Both runners use the same commits and run a separate
+baseline `MUL_MAT` check when the revisions differ. The combined push status
+is `hardware / both boards`. Manual runs of `hardware` on the default branch
+can select `asahi`, `macos` or `both` and override the adapter SHA.
+
+The daily compatibility job checks the rolling adapter until `FREEANE_RELEASE_SHA`
+is set to a full runtime commit, then checks that release against upstream
+llama.cpp master. Enable the optional staged-tree checks locally with
+`git config core.hooksPath .githooks`.

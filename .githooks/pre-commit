@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Check the staged FreeANE tree before committing.
+#
+# The index is exported to a temporary tree so the checks see exactly what
+# will be committed, not the working tree.
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+git diff --cached --check
+mkdir -p .ci
+snapshot=$(mktemp -d "$PWD/.ci/staged.XXXXXXXX")
+trap 'rm -rf -- "$snapshot"' EXIT
+
+git checkout-index --all --prefix="$snapshot/"
+
+GIT_DIR=$(git rev-parse --absolute-git-dir)
+GIT_INDEX_FILE=$(realpath "$(git rev-parse --git-path index)")
+GIT_WORK_TREE=$snapshot
+export GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+
+bash "$snapshot/scripts/ci_format.sh"
+bash "$snapshot/scripts/ci_build.sh"

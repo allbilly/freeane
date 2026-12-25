@@ -1,80 +1,150 @@
 name: hardware
+
+run-name: Hardware on ${{ github.ref_name }} (${{ github.sha }})
+
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:
       llama_commit:
+        description: Exact llama.cpp commit tested by the hosted build
         type: string
         required: true
+      baseline_commit:
+        description: Pinned adapter for the separate MUL_MAT smoke test
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      llama_commit:
+        description: Full llama.cpp commit SHA (defaults to the freeane branch tip)
+        type: string
+        required: false
       platform:
-        type: string
-        required: true
-permissions:
-  contents: read
+        description: Physical ANE runner
+        type: choice
+        options: [both, asahi, macos]
+        default: both
+
+env:
+  TEST_SHA: ${{ github.sha }}
+
 jobs:
-  check:
+  candidate:
+    if: >-
+      github.repository == 'allbilly/freeane' && github.ref_type == 'branch' &&
+      ((github.event_name == 'push' && !github.event.deleted) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref_name == github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    outputs:
+      llama_commit: ${{ steps.adapter.outputs.sha }}
+      baseline_commit: ${{ steps.adapter.outputs.baseline }}
     permissions:
       actions: read
       contents: read
-    if: >-
-      github.repository == 'allbilly/freeane' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-24.04
     steps:
-      - name: Require hardware environment reviewers
+      - name: Verify required reviewers before requesting hardware
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.llama_commit }}
-          PLATFORM: ${{ inputs.platform }}
         run: |
-          [[ $SHA =~ ^[0-9a-f]{40}$ && $PLATFORM =~ ^(asahi|macos)$ ]]
           gh api "repos/$GITHUB_REPOSITORY/environments/hardware" \
-            --jq '.protection_rules[] | select(.type=="required_reviewers") | .reviewers | length' |
-            grep -Eq '^[1-9][0-9]*$'
+            --jq '.protection_rules[] | select(.type == "required_reviewers") | .reviewers | length' \
+            | grep -Eq '^[1-9][0-9]*$' || {
+              echo "::error::Configure required reviewers on the hardware environment first"
+              exit 1
+            }
+      - name: Identify the llama.cpp commit for the selected runners
+        id: adapter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ${{ inputs.llama_commit }}
+          BASELINE_SHA: ${{ inputs.baseline_commit }}
+        run: |
+          sha=$REQUESTED_SHA
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && -z $sha ]]; then
+            sha=$(gh api repos/allbilly/llama.cpp/commits/freeane --jq .sha)
+          fi
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then BASELINE_SHA=$sha; fi
+          [[ $BASELINE_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid baseline SHA"; exit 1; }
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid llama.cpp SHA"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "baseline=$BASELINE_SHA" >> "$GITHUB_OUTPUT"
+          echo "Review [FreeANE $TEST_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$TEST_SHA) and [llama.cpp $sha]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$sha) before approving the selected runners." >> "$GITHUB_STEP_SUMMARY"
+          if [[ $BASELINE_SHA != "$sha" ]]; then
+            echo "Also review [baseline adapter $BASELINE_SHA]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$BASELINE_SHA) for the ops smoke test on the selected runners." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-  test:
-    needs: check
-    environment: hardware
-    runs-on: [self-hosted, ARM64, "freeane-${{ inputs.platform }}"]
+  approve:
+    needs: candidate
+    runs-on: ubuntu-24.04
+    environment:
+      name: hardware
+      url: ${{ github.server_url }}/${{ github.repository }}/commit/${{ env.TEST_SHA }}
+    steps:
+      - run: echo "Approved $TEST_SHA with llama.cpp ${{ needs.candidate.outputs.llama_commit }} for the selected runners"
+
+  ane:
+    needs: [candidate, approve]
+    name: ANE (${{ matrix.platform }})
+    env:
+      LLAMA_COMMIT: ${{ needs.candidate.outputs.llama_commit }}
+      BASELINE_COMMIT: ${{ needs.candidate.outputs.baseline_commit }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(inputs.platform == 'asahi' && '["asahi"]' || inputs.platform == 'macos' && '["macos"]' || '["asahi","macos"]') }}
+    runs-on: [self-hosted, ARM64, "freeane-${{ matrix.platform }}"]
     concurrency:
-      group: freeane-${{ inputs.platform }}
+      group: freeane-${{ matrix.platform }}
       cancel-in-progress: false
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.TEST_SHA }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: allbilly/llama.cpp
-          ref: ${{ inputs.llama_commit }}
+          ref: ${{ env.LLAMA_COMMIT }}
           path: .ci/llama.cpp
           persist-credentials: false
-      - name: Verify revisions and test hardware
+      - name: Verify revisions and platform
+        id: revision
         env:
-          SHA: ${{ inputs.llama_commit }}
-          PLATFORM: ${{ inputs.platform }}
-          PYTHONUNBUFFERED: "1"
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$SHA"
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
+          test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
           [[ "$PLATFORM:$(uname -s)" =~ ^(asahi:Linux|macos:Darwin)$ ]]
           mkdir -p .ci/results
-          echo "FreeANE $GITHUB_SHA llama.cpp $SHA" > .ci/results/revisions.log
-          bash scripts/ci_llamacpp.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
+          echo "FreeANE $TEST_SHA llama.cpp $LLAMA_COMMIT" > .ci/results/revisions.log
+      - name: Set up board-local compiler cache
+        if: runner.os == 'Linux'
+        run: bash scripts/ci_ccache.sh
+      - name: Correctness, ggml integration and paired benchmarks
         shell: bash
-      - name: Sanitized hardware tests
-        if: always() && runner.os == 'Linux'
         env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:allocator_may_return_null=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: |
-          set -eo pipefail
-          bash scripts/ci_build.sh sanitize
-          ctest --test-dir .ci/sanitize -R '^hardware' --output-on-failure --no-tests=error 2>&1 | tee .ci/results/sanitize-hw.log
+          PYTHONUNBUFFERED: "1"
+        run: bash scripts/ci_llamacpp.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.BASELINE_COMMIT != env.LLAMA_COMMIT
+        with:
+          repository: allbilly/llama.cpp
+          ref: ${{ env.BASELINE_COMMIT }}
+          path: .ci/baseline
+          persist-credentials: false
+      - name: Baseline adapter MUL_MAT smoke test
+        if: env.BASELINE_COMMIT != env.LLAMA_COMMIT
         shell: bash
+        run: |
+          test "$(git -C .ci/baseline rev-parse HEAD)" = "$BASELINE_COMMIT"
+          bash scripts/ci_llamacpp.sh .ci/baseline --ops-only 2>&1 | tee .ci/results/baseline.log
       - name: Collect diagnostics
-        if: always()
+        if: always() && steps.revision.outcome == 'success'
         run: |
           mkdir -p .ci/results
           {
@@ -84,10 +154,49 @@ jobs:
             dmesg 2>&1 | tail -100 || true
           } > .ci/results/system.txt 2>&1
         shell: bash
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - if: always() && steps.revision.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: freeane-${{ inputs.platform }}-${{ github.sha }}
+          name: hardware-${{ matrix.platform }}-release
           path: .ci/results/
           if-no-files-found: warn
           include-hidden-files: true
+      - name: Sanitized hardware tests
+        if: always() && steps.revision.outcome == 'success' && runner.os == 'Linux'
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:allocator_may_return_null=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -eo pipefail
+          bash scripts/ci_build.sh sanitize
+          ctest --test-dir .ci/sanitize -R '^hardware' --output-on-failure --no-tests=error 2>&1 | tee .ci/results/sanitize-hw.log
+        shell: bash
+      - name: Report compiler cache hits
+        if: always() && env.CCACHE_STATSLOG != ''
+        run: '"$CMAKE_CXX_COMPILER_LAUNCHER" --show-log-stats'
+      - if: always() && steps.revision.outcome == 'success' && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-${{ matrix.platform }}-sanitize
+          path: .ci/results/sanitize-hw.log
+          if-no-files-found: warn
+          include-hidden-files: true
+
+  result:
+    needs: [approve, ane]
+    if: always() && needs.approve.result == 'success' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: write
+    steps:
+      - name: Report both boards on the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.ane.result }}
+        run: |
+          state=failure
+          if [ "$RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$TEST_SHA" \
+            -f context='hardware / both boards' -f state="$state" \
+            -f description="Asahi and macOS: $RESULT" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
