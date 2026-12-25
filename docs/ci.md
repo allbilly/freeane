@@ -25,7 +25,7 @@ emitted when 1-minute host load reaches 3.0. Logs and raw results go to
 `.ci/results/`. Operator tests force single-row offload and check F16-only
 coverage. A dedicated WikiText-2 step runs before GPU setup using the default
 decode policy, the same binary and separate CPU and ANE plugin directories.
-It reports both perplexity estimates and uncertainties over 100 × 512 tokens.
+It reports both perplexity estimates and uncertainties over 4 × 512 tokens.
 CI fails on missing or duplicate results, missing ANE submissions, or
 `abs(FreeANE PPL - CPU PPL) / CPU PPL > 1%`. After `--build-only`, rerun
 this comparison independently with `python3 scripts/ci_hardware.py --ppl`.

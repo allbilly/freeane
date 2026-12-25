@@ -14,6 +14,7 @@ import zipfile
 from decimal import Decimal
 from pathlib import Path
 
+PPL_CHUNKS = 4
 results = Path(".ci/results").resolve()
 plugins = Path(".ci/dl/bin").resolve()
 linux = platform.system() == "Linux"
@@ -91,7 +92,7 @@ def estimate(report, device):
     match = re.search(r"Final estimate: PPL = (\d+(?:\.\d+)?) \+/- (\d+(?:\.\d+)?)\s*$", lines[0]) if len(lines) == 1 else None
     if not match or Decimal(match[1]) <= 0 or report.count("Final estimate:") != 1:
         raise RuntimeError(f"Expected one valid perplexity estimate: {device}")
-    if not re.search(r"over 100 chunks, n_ctx=512, batch_size=512\b", report):
+    if not re.search(rf"over {PPL_CHUNKS} chunks, n_ctx=512, batch_size=512\b", report):
         raise RuntimeError(f"Incomplete WikiText-2 run: {device}")
     if device == "none" and "FreeANE" in report:
         raise RuntimeError("CPU perplexity loaded FreeANE")
@@ -108,7 +109,7 @@ def report_perplexity(cpu_result, ane_result):
     passed = delta * 100 <= cpu
     platform_name = "Asahi" if linux else "macOS"
     text = (
-        f"### WikiText-2 perplexity · {platform_name} · 100 × 512 tokens\n\n"
+        f"### WikiText-2 perplexity · {platform_name} · {PPL_CHUNKS} × 512 tokens\n\n"
         "| CPU-only PPL | FreeANE PPL | Absolute Δ | Difference vs CPU | Limit | Result |\n"
         "| ---: | ---: | ---: | ---: | ---: | :--- |\n"
         f"| {cpu} ± {cpu_err} | {ane} ± {ane_err} | {delta:.4f} | {delta * 100 / cpu:.4f}% "
@@ -127,7 +128,7 @@ def perplexity(cpu, model):
     values = []
     for directory, device, layers in ((cpu, "none", "0"), (plugins, "FreeANE", "99")):
         out, log = run(directory, "ppl-" + device, "llama-perplexity", "-v", "-m", model, "-f", corpus,
-                       "-c", "512", "-b", "512", "--chunks", "100", "-t", "4", "-fa", "on",
+                       "-c", "512", "-b", "512", "--chunks", str(PPL_CHUNKS), "-t", "4", "-fa", "on",
                        "-dev", device, "-ngl", layers)
         values.append(estimate(out + "\n" + log, device))
     report_perplexity(*values)

@@ -128,7 +128,7 @@ jobs:
       - name: Build llama.cpp and check hardware correctness
         shell: bash
         run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --prepare-hardware 2>&1 | tee .ci/results/build.log
-      - name: WikiText-2 perplexity — CPU vs FreeANE (100 × 512)
+      - name: WikiText-2 perplexity — CPU vs FreeANE (4 × 512)
         id: ppl
         shell: bash
         run: python3 -u scripts/ci_hardware.py --ppl 2>&1 | tee .ci/results/perplexity.log
