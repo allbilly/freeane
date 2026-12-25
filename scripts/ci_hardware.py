@@ -40,7 +40,9 @@ def check_ops(mode):
     out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT", force=True)
     report = out + log
     cases = re.findall(r"MUL_MAT\(type_a=(\w+),.*OK", report)
-    if len(cases) < 116 or set(cases) != {"f16"}:
+    baseline = mode == "baseline-linked"
+    expected = {"f16"} if baseline else {"f16", "q8_0"}
+    if len(cases) < (116 if baseline else 161) or set(cases) != expected:
         raise RuntimeError(f"{mode}: unexpected MUL_MAT coverage: {cases}")
     if not re.search(r"Backend FreeANE:.*OK", report) or not re.search(r"FreeANE: [1-9]\d* device submissions", report):
         raise RuntimeError(f"{mode}: missing successful FreeANE execution")
@@ -165,8 +167,7 @@ def write_summary(ops_summary, smollm_line, merged, host_loads):
     ]
     for wl, prompt_tokens in (("pp512", 512), ("tg128", 0)):
         labels = {"CPU": "CPU-only (baseline)", gpu: f"{gpu} (GPU)",
-                  "FreeANE": "FreeANE (NPU)" if prompt_tokens else "FreeANE (CPU)",
-                  "FreeANE-forced": "FreeANE (NPU)"}
+                  "FreeANE": "FreeANE (NPU)"}
         rates = {}
         for name, rows in merged.items():
             for row in rows:
@@ -175,7 +176,7 @@ def write_summary(ops_summary, smollm_line, merged, host_loads):
         for i, (name, rate) in enumerate(sorted(rates.items(), key=lambda item: item[1], reverse=True)):
             test = f"`{wl}`" if i == 0 else ""
             lines.append(f"| {test} | {labels[name]} | {rate:,.2f} | {rate / rates['CPU']:.2f}× |")
-    lines += ["", "Median of three runs. FreeANE defaults to CPU decode; the NPU decode row forces offload.",
+    lines += ["", "Median of three runs. The SwiGLU adapter uses NPU decode.",
               "", f"GPU reference: {gpu}, 31/31 layers offloaded, Flash Attention enabled.", ""]
     text = "\n".join(lines) + "\n"
     print("\n" + text, end="", flush=True)
@@ -193,26 +194,24 @@ def benchmark_alternated(cpu_dir, ane_dir, gpu_dir, model, rounds=3):
     targets = [
         ("CPU", cpu_dir, "none", "0"),
         ("FreeANE", ane_dir, "FreeANE", "99"),
-        ("FreeANE-forced", ane_dir, "FreeANE", "99"),
         (gpu, gpu_dir, match[1], "99"),
     ]
     merged = {name: None for name, *_ in targets}
     host_loads = []
     for r in range(rounds):
         for backend, directory, device, layers in targets:
-            forced = backend == "FreeANE-forced"
             host_loads.append(os.getloadavg()[0])
             log_host(f"{backend} round {r + 1}")
             out, log = run(directory, f"{backend}-{r + 1}", "llama-bench", "-m", model,
-                         "-dev", device, "-ngl", layers, "-fa", "1", "-p", "0" if forced else "512",
-                         "-n", "128", "-t", "4", "-r", "1", "-o", "json", "-v", force=forced)
+                         "-dev", device, "-ngl", layers, "-fa", "1", "-p", "512",
+                         "-n", "128", "-t", "4", "-r", "1", "-o", "json", "-v")
             rows = json.loads(out)
-            shapes = [(0, 128)] if forced else [(512, 0), (0, 128)]
+            shapes = [(512, 0), (0, 128)]
             if [(row["n_prompt"], row["n_gen"]) for row in rows] != shapes:
                 raise RuntimeError("Unexpected benchmark rows")
             if device == "FreeANE" and not re.search(r"FreeANE: [1-9]\d* device submissions", log):
                 raise RuntimeError(f"Missing {backend} device submissions")
-            expected = {"Metal": "MTL", "FreeANE-forced": "FreeANE"}.get(backend, backend)
+            expected = {"Metal": "MTL"}.get(backend, backend)
             for row in rows:
                 if (row["backends"] != expected or row["devices"] != device or
                         row["n_gpu_layers"] != int(layers) or row["n_threads"] != 4 or not row["flash_attn"]):

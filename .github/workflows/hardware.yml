@@ -128,6 +128,10 @@ jobs:
       - name: Build llama.cpp and check hardware correctness
         shell: bash
         run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --prepare-hardware 2>&1 | tee .ci/results/build.log
+      - name: Require fused SwiGLU reference check
+        if: runner.os == 'macOS'
+        run: |
+          grep -F 'ffn: PASS mismatches 0' .ci/results/ctest.log
       - name: WikiText-2 perplexity — CPU vs FreeANE (100 × 512)
         id: ppl
         shell: bash
