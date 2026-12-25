@@ -101,6 +101,29 @@ separate benchmark rows.
 
 ![Measured throughput versus logical arithmetic intensity](roofline-compare.png)
 
+The refreshed [Asahi sweep](results/roofline-asahi-decode.csv) used FreeANE
+`d928c20`, llama.cpp `012ae5e28` and Linux `7.3.8+`. The F16 adapter forced
+ANE placement with `FREEANE_FORCE_MATMUL=1`. The CPU used four threads on
+cores 4–7. Across 165 paired trials, maximum relative L2 error was 0.00031238.
+The [host log](results/roofline-asahi-decode.log) records 14,050 submissions
+and one-minute load of 3.49–4.10 at the endpoints. The macOS panel retains
+the earlier measurements; the panels use different software revisions.
+
+Median latency per call in microseconds (three trials of eight calls each):
+
+| Projection (N × K) | CPU M=1 | ANE M=1 | CPU M=512 | ANE M=512 | Speedup M=512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Q/O (576 × 576) | 34.22 | 58.96 | 5792.02 | 395.64 | 14.64× |
+| K/V (192 × 576) | 25.15 | 37.09 | 1937.80 | 167.57 | 11.56× |
+| FFN up/gate (1536 × 576) | 55.07 | 122.96 | 15285.27 | 991.09 | 15.42× |
+| FFN down (576 × 1536) | 53.30 | 124.31 | 15359.52 | 988.81 | 15.53× |
+| Vocabulary (49152 × 576) | 1388.79 | 4293.00 | 991705.64 | 31329.95 | 31.65× |
+
+FreeANE peaked at 925.35 GFLOP/s on the 512-row vocabulary projection.
+CPU peaked at 59.27 GFLOP/s. The CPU won all five single-row comparisons.
+
+### Original Asahi and macOS sweeps
+
 For `Y[M,N] = X[M,K] W[N,K]^T`, `X` and `Y` are FP32 and `W` is FP16.
 The following are median microseconds per synchronous `ggml_backend_graph_compute`
 call. Shorter is better. The [Asahi CSV](results/roofline.csv) and
@@ -364,7 +387,8 @@ uv run --no-project --with matplotlib==3.11.2 python scripts/plot_roofline.py \
 ```
 
 Omit `taskset` on macOS. To redraw only the published chart, pass
-`docs/results/roofline.csv` and `docs/results/roofline-macos.csv` as inputs.
+`'Asahi Linux=docs/results/roofline-asahi-decode.csv'` and
+`'macOS (prior run)=docs/results/roofline-macos.csv'` as inputs.
 Matplotlib is needed only to plot. The sweep uses the hardware plugins directly.
 
 ## M1 characterization and engineering decisions

@@ -113,6 +113,19 @@ reference measured 94.74–108.32 tokens/s. Hybrid decode requires the
 and explicit opt-in. See [benchmark settings and historical results](docs/performance.md)
 and the [decode experiments](docs/decode.md).
 
+### M1 matrix throughput
+
+![M1 roofline for five SmolLM2 projections on Asahi Linux and macOS](docs/roofline-compare.png)
+
+On Asahi Linux, the four-thread CPU was faster on all five single-row
+projections. At 512 rows, FreeANE was **11.6–31.7× faster** and peaked at
+**925.35 GFLOP/s** on the vocabulary projection. That point computes logits
+for all 512 rows, which generation rarely needs.
+
+Each point is the median of three trials with prepared weights. Dashed lines
+show the observed bounds for each sweep. The macOS panel uses an earlier run.
+[Measurements and methodology](docs/performance.md#prepared-matrix-multiplication)
+
 ## Limits and further reading
 
 Linux tiles larger matrices automatically. Each submission handles up to
@@ -121,7 +134,6 @@ Linux tiles larger matrices automatically. Each submission handles up to
 `N × K` must fit within 134,217,728 elements (256 MiB of FP16 weights).
 
 - [Build and hardware CI](docs/ci.md)
-- [Prepared matrix benchmarks](docs/performance.md#prepared-matrix-multiplication) and [M1 roofline chart](docs/roofline-compare.png)
 - [Prefill traces and optional llama.cpp patch](docs/results/pp512/asahi/README.md)
 - [M1 register encoder](docs/h13g-linear.md), [command validation](docs/simulation.md) and [Apple compiler comparison](docs/h13g-vs-apple.md)
 - [Accumulator and DMA limits](docs/m1-boundaries.md) and [support for other ANE generations](docs/omarchy-ane.md)
