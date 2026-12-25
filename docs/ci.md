@@ -35,8 +35,11 @@ On Linux, the hardware workflow also runs sanitized
 ## GPU reference
 
 Hardware runs require Metal on macOS or Mesa Honeykrisp on Asahi Linux.
-Install Vulkan development headers, the Vulkan loader, `glslc` and the Mesa
-Vulkan driver on the Asahi runner. Its account needs access to the GPU render
+Linux hardware runs check Vulkan headers, the loader and `glslc` before
+building FreeANE or running WikiText-2. Run `bash scripts/ci_check_vulkan.sh`
+to check these dependencies separately. On Fedora Asahi, install them with
+`sudo dnf install vulkan-loader-devel vulkan-headers glslc mesa-vulkan-drivers`.
+The runner account needs access to the GPU render
 node. Hosted build-only jobs skip GPU compilation.
 
 The GPU plugin is built separately from the same llama.cpp revision. All

@@ -4,6 +4,9 @@ set -euo pipefail
 llama=${1:?usage: bash scripts/ci_llamacpp.sh PATH_TO_LLAMA_CPP [--build-only|--ops-only|--prepare-hardware]}
 [[ $# == 1 || ( $# == 2 && ( $2 == --build-only || $2 == --ops-only || $2 == --prepare-hardware ) ) ]] || exit 2
 test -f "$llama/ggml/src/ggml-freeane/ggml-freeane.cpp"
+if [[ $(uname -s) == Linux && ( $# == 1 || ${2:-} == --prepare-hardware ) ]]; then
+    bash scripts/ci_check_vulkan.sh
+fi
 mkdir -p .ci/results
 revision=.ci/results/llama-revision.log
 modes=(linked dl)
