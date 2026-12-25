@@ -16,6 +16,10 @@ void freeane_close(freeane_device * device);
 uint64_t freeane_submissions(freeane_device * device);
 // Checks N and K only. Allocation or macOS compilation can still fail.
 int freeane_supported(int n, int k);
+// Placement hint for host schedulers. Single-row decode defaults to CPU.
+// Set FREEANE_FORCE_MATMUL=1 before startup to exercise all supported rows.
+#define FREEANE_HAS_MATMUL_POLICY 1
+int freeane_prefers_matmul(int m, int n, int k);
 // Copies row-major IEEE binary16 weights [n,k]. Release before closing the device.
 freeane_weight * freeane_prepare(freeane_device * device, int n, int k, const uint16_t * weights);
 void freeane_weight_free(freeane_weight * weight);

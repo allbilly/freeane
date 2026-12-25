@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(ggml_consumer LANGUAGES C CXX)
+find_package(ggml CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE ggml::ggml)

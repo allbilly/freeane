@@ -76,16 +76,16 @@ jobs:
       - name: Resolve adapter revisions once
         id: resolve
         env:
-          BASELINE: 2e868b64e98bdcf79472f9fdd48e0ea6f5e02936
+          BASELINE: 012ae5e282b3dd03817d0ae8b231d9662630c43c
         run: |
-          ref=$(git ls-remote --exit-code https://github.com/allbilly/llama.cpp refs/heads/freeane)
+          ref=$(git ls-remote --exit-code https://github.com/allbilly/llama.cpp refs/heads/freeane-pr1)
           rolling=${ref%%$'\t'*}
           [[ $BASELINE =~ ^[0-9a-f]{40}$ && $rolling =~ ^[0-9a-f]{40}$ ]]
           echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
           echo "rolling=$rolling" >> "$GITHUB_OUTPUT"
           revisions=$(printf '%s\n' "$BASELINE" "$rolling" | sort -u | jq -Rc . | jq -sc .)
           echo "revisions=$revisions" >> "$GITHUB_OUTPUT"
-          echo "Adapter baseline: $BASELINE; freeane: $rolling" >> "$GITHUB_STEP_SUMMARY"
+          echo "Adapter baseline: $BASELINE; freeane-pr1: $rolling" >> "$GITHUB_STEP_SUMMARY"
 
   llama:
     needs: adapters
@@ -112,6 +112,9 @@ jobs:
         run: |
           bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
           test "$(head -1 .ci/results/llama-revision.log)" = "$LLAMA_COMMIT"
+      - name: Check installed static GGML consumer
+        if: matrix.revision == needs.adapters.outputs.rolling
+        run: bash scripts/ci_static_ggml.sh
 
   hardware:
     if: >-

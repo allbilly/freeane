@@ -9,6 +9,7 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 results = Path(".ci/results").resolve()
@@ -19,11 +20,12 @@ prompt = ("The history of the printing press begins with movable type in East As
           "By the fifteenth century, metal type and oil-based ink made books cheap enough for ordinary")
 
 
-def run(directory, name, *args):
+def run(directory, name, *args, force=False):
     log = results / (name + ".log")
     with log.open("w") as stderr:
         proc = subprocess.run([*pin, directory / args[0], *args[1:]], cwd=directory,
-                              stdout=subprocess.PIPE, stderr=stderr, text=True, check=False)
+                              stdout=subprocess.PIPE, stderr=stderr, text=True, check=False,
+                              env={**os.environ, "FREEANE_FORCE_MATMUL": "1" if force else "0"})
     (results / (name + ".out")).write_text(proc.stdout)
     messages = log.read_text()
     if proc.returncode:
@@ -32,11 +34,10 @@ def run(directory, name, *args):
 
 
 def check_ops(mode):
-    out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT")
+    out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT", force=True)
     report = out + log
     cases = re.findall(r"MUL_MAT\(type_a=(\w+),.*OK", report)
-    # All 161 M >= 1 MUL_MAT cases on both platforms.
-    if len(cases) < 161 or not {"q8_0", "f16"}.issubset(cases):
+    if len(cases) < 116 or set(cases) != {"f16"}:
         raise RuntimeError(f"{mode}: unexpected MUL_MAT coverage: {cases}")
     if not re.search(r"Backend FreeANE:.*OK", report) or not re.search(r"FreeANE: [1-9]\d* device submissions", report):
         raise RuntimeError(f"{mode}: missing successful FreeANE execution")
@@ -48,20 +49,63 @@ def check_ops(mode):
 
 def smollm():
     model = Path.home() / ".cache/freeane/models/SmolLM2-135M-Instruct-F16.gguf"
-    model.parent.mkdir(parents=True, exist_ok=True)
-    url = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/9e6855bc4be717fca1ef21360a1db4b29d5c559a/"
-    source = model if model.exists() else model.with_suffix(".part")
-    if source != model:
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", source, url + model.name], check=True)
+    if not model.exists():
+        hub = Path(os.getenv("HF_HUB_CACHE", Path(os.getenv("HF_HOME", Path.home() / ".cache/huggingface")) / "hub"))
+        repo = "unsloth/SmolLM2-135M-Instruct-GGUF"
+        revision = "9e6855bc4be717fca1ef21360a1db4b29d5c559a"
+        model = hub / ("models--" + repo.replace("/", "--")) / "snapshots" / revision / model.name
+        if not model.exists():
+            parent = next(p for p in model.parents if p.exists())
+            if shutil.disk_usage(parent).free < 512 * 1024**2:
+                raise RuntimeError("Insufficient space for SmolLM2")
+            subprocess.run(["hf", "download", repo, model.name, "--revision", revision], check=True)
     digest = hashlib.sha256()
-    with source.open("rb") as f:
+    with model.open("rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
     if digest.hexdigest() != "5157ca60744d21631818364854ac8e4452e1b8022d2ab4c8a2f9cda2344afb30":
-        raise RuntimeError(f"Unexpected SmolLM2 checksum: {source}")
-    if source != model:
-        source.replace(model)
+        raise RuntimeError(f"Unexpected SmolLM2 checksum: {model}")
     return model
+
+
+def wikitext():
+    corpus = results.parent / "wiki.test.raw"
+    if not corpus.exists():
+        archive = results.parent / "wikitext-2-raw-v1.zip"
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", archive,
+                        "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"], check=True)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != "ef7edb566e3e2b2d31b29c1fdb0c89a4cc683597484c3dc2517919c615435a11":
+            raise RuntimeError("Unexpected WikiText archive")
+        with zipfile.ZipFile(archive) as z:
+            corpus.write_bytes(z.read("wikitext-2-raw/wiki.test.raw"))
+    if hashlib.sha256(corpus.read_bytes()).hexdigest() != "173c87a53759e0201f33e0ccf978e510c2042d7f2cb78229d9a50d79b9e7dd08":
+        raise RuntimeError("Unexpected WikiText corpus")
+    return corpus
+
+
+def perplexity(cpu, model):
+    corpus = wikitext()
+    values = []
+    lines = []
+    for directory, device, layers in ((cpu, "none", "0"), (plugins, "FreeANE", "99")):
+        out, log = run(directory, "ppl-" + device, "llama-perplexity", "-v", "-m", model, "-f", corpus,
+                       "-c", "512", "-b", "512", "--chunks", "100", "-t", "4", "-fa", "on",
+                       "-dev", device, "-ngl", layers)
+        report = out + log
+        match = re.search(r"Final estimate: PPL = (\d+\.\d+) \+/- (\d+\.\d+)", report)
+        if not match or "over 100 chunks" not in report:
+            raise RuntimeError(f"Incomplete perplexity run: {device}")
+        if device == "none" and "FreeANE" in report:
+            raise RuntimeError("CPU perplexity loaded FreeANE")
+        if device == "FreeANE" and not re.search(r"FreeANE: [1-9]\d* device submissions", report):
+            raise RuntimeError("Missing ANE perplexity submissions")
+        values.append(float(match[1]))
+        lines.append(f"- WikiText-2 (100 × 512), {device}: {match[0]}")
+    lines.append(f"- Absolute PPL difference: {abs(values[1] - values[0]):.4f}")
+    print(*lines, sep="\n", flush=True)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print(*lines, sep="\n", file=summary)
 
 
 def log_host(label):
@@ -157,7 +201,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=results.parent) as tmp:
         cpu = Path(tmp)
         for file in plugins.iterdir():
-            if file.is_file() and "freeane" not in file.name and (file.name.startswith("lib") or file.name in ("llama-bench", "llama-simple")):
+            if file.is_file() and "freeane" not in file.name and (file.name.startswith("lib") or file.name in ("llama-bench", "llama-simple", "llama-perplexity")):
                 shutil.copy2(file, cpu)
         args = ("llama-simple", "-m", model, "-n", "8", prompt)
         ref, cpu_log = run(cpu, "smollm-cpu", *args)
@@ -172,6 +216,7 @@ def main():
         (results / "host.log").write_text("")
         merged, host_loads = benchmark_alternated(cpu, plugins, model)
         write_summary(f"linked {linked}, dl {dl} MUL_MAT cases passed", smollm_line, merged, host_loads)
+        perplexity(cpu, model)
 
 
 if __name__ == "__main__":

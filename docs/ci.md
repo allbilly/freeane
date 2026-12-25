@@ -1,16 +1,17 @@
 # FreeANE build and hardware CI
 
-Use the `freeane` branch of `allbilly/llama.cpp`. From the FreeANE root:
+Use the `freeane-pr1` branch of `allbilly/llama.cpp`. From the FreeANE root:
 
 ```sh
 bash scripts/ci_build.sh
 bash scripts/ci_build.sh shared
 CXX=clang++ bash scripts/ci_build.sh sanitize   # Linux ASan + UBSan
 bash scripts/ci_llamacpp.sh ~/llama.cpp --build-only
+bash scripts/ci_static_ggml.sh ~/llama.cpp
 bash scripts/ci_llamacpp.sh ~/llama.cpp         # physical ANE required
 ```
 
-The final command needs Python 3.9+, curl and, on Linux, taskset with CPUs 4-7
+The final command needs Python 3.9+, curl, `hf` for uncached weights and, on Linux, taskset with CPUs 4-7
 available. It builds both linked and dynamically loaded GGML backends, requires
 successful `MUL_MAT` and real device submissions, and verifies the checksum of
 the pinned SmolLM2-135M-Instruct F16 model. It compares eight-token greedy
@@ -19,7 +20,12 @@ pp512 and tg128 rounds for each backend with `cpufreq`/thermal/load logging,
 and writes medians, ranges, CV% and FreeANE/CPU ratios to stdout and
 `$GITHUB_STEP_SUMMARY` (when set). Timings are informational; a warning is
 emitted when 1-minute host load reaches 3.0. Logs and raw results go to
-`.ci/results/`. On Linux, the hardware workflow also runs sanitized
+`.ci/results/`. Operator tests force single-row offload and check F16-only
+coverage. Model runs use the default CPU decode policy. The final comparison
+reports WikiText-2 perplexity (100 chunks of 512 tokens) and absolute difference
+using the same binary with separate CPU and ANE plugin directories. A missing
+result or no ANE submissions fails CI. The numerical difference is informational.
+On Linux, the hardware workflow also runs sanitized
 (`ASan`/`UBSan`) hardware CTest cases and collects system diagnostics.
 
 ## Device requirements
@@ -37,7 +43,7 @@ and row tier. Each plan keeps its own IOSurfaces per tier, so switching layers
 does not require uploading the weights again. Private selectors and tensor layouts can change between OS
 versions. Unsupported layouts or compiler failures cause preparation to fail.
 On an Apple M1 MacBook Air running macOS 27.3, linked and dynamically loaded
-GGML builds passed all 161 `MUL_MAT` cases and matched the CPU 8-token greedy
+GGML builds of the earlier F16/Q8_0 adapter passed 161 `MUL_MAT` cases and matched the CPU 8-token greedy
 completion of SmolLM2-135M-Instruct F16; the matrix unit tests and C example
 also passed on ANE hardware.
 

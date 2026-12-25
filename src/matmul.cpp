@@ -1,4 +1,12 @@
 #include "freeane.h"
+#include <cstdlib>
+#include <cstring>
+
+int freeane_prefers_matmul(int m, int n, int k) {
+    if (m <= 0 || !freeane_supported(n, k)) return 0;
+    const char * force = std::getenv("FREEANE_FORCE_MATMUL");
+    return m > 1 || (force && std::strcmp(force, "1") == 0);
+}
 
 template<class T>
 static int multiply(freeane_device * device, int m, int n, int k, const T * input,

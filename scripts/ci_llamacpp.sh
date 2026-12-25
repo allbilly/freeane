@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the FreeANE root with an existing llama.cpp freeane checkout.
+# Run from the FreeANE root with an existing llama.cpp freeane-pr1 checkout.
 set -euo pipefail
 llama=${1:?usage: bash scripts/ci_llamacpp.sh PATH_TO_LLAMA_CPP [--build-only|--ops-only]}
 [[ $# == 1 || ( $# == 2 && ( $2 == --build-only || $2 == --ops-only ) ) ]] || exit 2
@@ -19,7 +19,7 @@ for mode in "${modes[@]}"; do
     targets=(test-backend-ops)
     if [[ $mode == dl ]]; then
         dl=ON
-        targets+=(ggml-freeane ggml-cpu llama-simple llama-bench)
+        targets+=(ggml-freeane ggml-cpu llama-simple llama-bench llama-perplexity)
     fi
     cmake -S "$llama" -B ".ci/$mode" -DCMAKE_BUILD_TYPE=Release \
         -DGGML_FREEANE=ON -Dfreeane_DIR="$PWD/.ci/prefix/lib/cmake/freeane" \

@@ -7,6 +7,25 @@ the graph rates into expected tokens/s.
 
 ## Model throughput
 
+### F16 PR candidate on macOS 27.3.1
+
+Apple M1 MacBook Air, llama.cpp `012ae5e28`, SmolLM2-135M-Instruct F16,
+four threads, Flash Attention on, Metal and BLAS disabled. Single-row decode
+used the CPU. Three paired trials gave these medians (range), in tokens/s:
+
+| Workload | CPU | FreeANE enabled | Ratio |
+| --- | ---: | ---: | ---: |
+| pp512 | 421.597 (397.015–451.402) | 2562.220 (2483.780–2573.030) | 6.08× |
+| tg128 | 178.499 (167.763–181.887) | 170.976 (166.966–174.618) | 0.96× |
+
+Host load was high (5.40–5.47); interpret the small decode difference with
+caution. WikiText-2 perplexity over 100 × 512 tokens was 18.9165 ± 0.34990
+on CPU and 18.9162 ± 0.34990 with FreeANE (21,407 device submissions).
+The eight-token greedy completion matched CPU. Linked and dynamic builds
+each passed 116 F16 `MUL_MAT` cases with single-row offload forced.
+
+### Earlier Asahi measurements
+
 For the M1 prefill gap, see the [pp512 call traces and replay instructions](results/pp512/README.md).
 They include the two adapter revisions, the effect of 32-row calls on macOS,
 Apple MIL and tensor layouts, and decoded Asahi registers.
@@ -43,7 +62,9 @@ model quality. The benchmark timing excludes this check.
 
 ### Reproduce
 
-From FreeANE on an M1 with the module loaded, using the llama.cpp `freeane` branch:
+For a fresh comparison on an M1 with the module loaded, use the llama.cpp
+`freeane-pr1` branch. Its default decode placement differs from the historical
+run above.
 
 ```sh
 bash scripts/ci_llamacpp.sh ~/llama.cpp

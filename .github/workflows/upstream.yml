@@ -20,12 +20,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: allbilly/llama.cpp
-          ref: freeane
+          ref: freeane-pr1
           path: .ci/llama.cpp
           persist-credentials: false
       - name: Build current adapter with the default runtime branch
         run: |
           bash scripts/ci_llamacpp.sh .ci/llama.cpp --build-only
+          bash scripts/ci_static_ggml.sh
           echo "Runtime $(git rev-parse HEAD), adapter $(head -1 .ci/results/llama-revision.log)" >> "$GITHUB_STEP_SUMMARY"
 
   upstream:

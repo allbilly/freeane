@@ -77,14 +77,15 @@ the timed calls. GFLOP/s counts useful work before padding.
 
 ### llama.cpp inference
 
-With the [FreeANE branch of llama.cpp](https://github.com/allbilly/llama.cpp/tree/freeane)
+With the [F16 adapter for llama.cpp](https://github.com/allbilly/llama.cpp/tree/freeane-pr1)
 at `~/llama.cpp`, run the paired benchmark from the FreeANE root:
 
 ```sh
 # Build both backends, fetch and verify SmolLM2-135M-Instruct F16, then test.
 bash scripts/ci_llamacpp.sh ~/llama.cpp
 
-# Repeat only the FreeANE benchmark on Asahi Linux.
+# Repeat the forced-offload benchmark on Asahi Linux.
+export FREEANE_FORCE_MATMUL=1
 taskset -c 4-7 .ci/dl/bin/llama-bench \
   -m "$HOME/.cache/freeane/models/SmolLM2-135M-Instruct-F16.gguf" \
   -p 512 -n 128 -r 3 -t 4 -dev FreeANE -ngl 99 -fa 1
@@ -96,6 +97,11 @@ taskset -c 4-7 .ci/dl/bin/llama-bench \
 | `llama-bench` tg128 | Asahi Linux | 65.381 (64.314–66.574)       | 92.233 (90.223–93.916)     |     **0.71×** |            17.6 |
 | `llama-bench` pp512 | macOS 27.3  | 2538.630 (2528.030–2577.620) | 527.990 (524.526–574.128)   |     **4.81×** |           682.9 |
 | `llama-bench` tg128 | macOS 27.3  | 30.726 (28.392–31.432)       | 181.859 (150.421–188.919)   |     **0.17×** |             8.3 |
+
+These historical results and the coverage table below predate the F16-only
+adapter. That adapter leaves single-row decode on CPU by default. Set
+`FREEANE_FORCE_MATMUL=1` to include it in ANE tests. Q8_0 expansion and graph
+fusion are isolated on `freeane-fea/quantized-fusion`.
 
 Median (range) of three trials after warm-up, Flash Attention on. Effective
 GFLOP/s is `tokens/s × 2 × 134.5M parameters`. The Asahi Linux rows used CPUs

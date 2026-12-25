@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       llama_commit:
-        description: Full llama.cpp commit SHA (defaults to the freeane branch tip)
+        description: Full llama.cpp commit SHA (defaults to the freeane-pr1 branch tip)
         type: string
         required: false
       platform:
@@ -65,7 +65,7 @@ jobs:
         run: |
           sha=$REQUESTED_SHA
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch && -z $sha ]]; then
-            sha=$(gh api repos/allbilly/llama.cpp/commits/freeane --jq .sha)
+            sha=$(gh api repos/allbilly/llama.cpp/commits/freeane-pr1 --jq .sha)
           fi
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then BASELINE_SHA=$sha; fi
           [[ $BASELINE_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid baseline SHA"; exit 1; }
