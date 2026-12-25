@@ -128,6 +128,12 @@ jobs:
       - name: Build llama.cpp and check hardware correctness
         shell: bash
         run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --prepare-hardware 2>&1 | tee .ci/results/build.log
+      - name: Check mutable weights across graph runs and buffer resets
+        run: |
+          lib="$PWD/.ci/linked/bin"
+          c++ -std=c++17 -I.ci/llama.cpp/ggml/include tests/ggml-weight-cache.cpp \
+            -L"$lib" -Wl,-rpath,"$lib" -lggml -lggml-base -o .ci/test-weight-cache
+          .ci/test-weight-cache
       - name: WikiText-2 perplexity — CPU vs FreeANE (100 × 512)
         id: ppl
         shell: bash

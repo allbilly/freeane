@@ -40,7 +40,9 @@ def check_ops(mode):
     out, log = run(Path(f".ci/{mode}/bin").resolve(), mode, "test-backend-ops", "test", "-b", "FreeANE", "-o", "MUL_MAT", force=True)
     report = out + log
     cases = re.findall(r"MUL_MAT\(type_a=(\w+),.*OK", report)
-    if len(cases) < 116 or set(cases) != {"f16"}:
+    baseline = mode == "baseline-linked"
+    expected = {"f16"} if baseline else {"f16", "q8_0"}
+    if len(cases) < (116 if baseline else 161) or set(cases) != expected:
         raise RuntimeError(f"{mode}: unexpected MUL_MAT coverage: {cases}")
     if not re.search(r"Backend FreeANE:.*OK", report) or not re.search(r"FreeANE: [1-9]\d* device submissions", report):
         raise RuntimeError(f"{mode}: missing successful FreeANE execution")

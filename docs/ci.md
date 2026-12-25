@@ -1,6 +1,6 @@
 # FreeANE build and hardware CI
 
-Use the `freeane-pr1` branch of `allbilly/llama.cpp`. From the FreeANE root:
+Use the `freeane-fea/quantized-fusion` branch of `allbilly/llama.cpp`. From the FreeANE root:
 
 ```sh
 bash scripts/ci_build.sh
@@ -22,8 +22,8 @@ The summary compares each median to the CPU-only median for that test.
 `tg128` includes both default CPU decode and a separate forced NPU run.
 Samples and CV remain in the logs. Timings are informational; a warning is
 emitted when 1-minute host load reaches 3.0. Logs and raw results go to
-`.ci/results/`. Operator tests force single-row offload and check F16-only
-coverage. A dedicated WikiText-2 step runs before GPU setup using the default
+`.ci/results/`. Operator tests force single-row offload and check F16 and Q8_0
+coverage (F16 only for the pinned baseline). A dedicated WikiText-2 step runs before GPU setup using the default
 decode policy, the same binary and separate CPU and ANE plugin directories.
 It reports both perplexity estimates and uncertainties over 100 × 512 tokens.
 CI fails on missing or duplicate results, missing ANE submissions, or
