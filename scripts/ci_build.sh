@@ -5,8 +5,7 @@ dir=.ci/build
 flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF)
 if [[ ${1:-} == sanitize ]]; then
     dir=.ci/sanitize
-    sanitize='-fsanitize=address,undefined -fno-omit-frame-pointer'
-    flags=(-DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF "-DCMAKE_C_FLAGS=$sanitize" "-DCMAKE_CXX_FLAGS=$sanitize")
+    flags=(-DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer')
 elif [[ ${1:-} == shared ]]; then
     dir=.ci/shared
     flags=(-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON)

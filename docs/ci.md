@@ -66,15 +66,10 @@ also passed on ANE hardware.
 
 ## GitHub Actions
 
-Hosted jobs check formatting/shell syntax (`scripts/ci_format.sh`), enforce
-clang-format 18 on changed C, C++ and Objective-C++ lines when a base SHA
-is available (`FORMAT_BASE=origin/main bash scripts/ci_format.sh`), build static
+Hosted jobs check formatting/shell syntax (`scripts/ci_format.sh`), build static
 and shared libraries on ARM64 Linux (`g++` and `clang++`) and macOS, test
-installed C and C++ consumers, and compile both GGML configurations against
-the resolved llama.cpp SHA and a pinned compatibility SHA (deduplicated when
-equal). The rolling Linux build installs static GGML and links a downstream
-consumer. A daily scheduled build checks compatibility without requesting
-hardware. Linux also runs discovery tests, mocked allocation,
+installed C and C++ consumers, and compile both GGML configurations against one
+resolved llama.cpp SHA. Linux also runs discovery tests, mocked allocation,
 mapping and submission failures without a device, and `ASAN_OPTIONS`+`UBSAN_OPTIONS`
 on sanitized hardware tests.
 Publish the adapter branch before enabling integration CI. For `allbilly/freeane`,

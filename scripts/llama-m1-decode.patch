@@ -228,7 +228,7 @@ index 8e1dbed90..b46cac0f9 100644
 
  void llama_model_llama::load_arch_hparams(llama_model_loader & ml) {
      uint32_t n_vocab = 0;
-@@ -140,6 +141,14 @@ llama_model_llama::graph<embed>::graph(const llm_graph_params & params) : llm_gr
+@@ -140,5 +141,13 @@ llama_model_llama::graph<embed>::graph(const llm_graph_params & params) : llm_gr
              auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                      n_embd_head, n_head, n_head_kv, il);
 
@@ -242,4 +242,3 @@ index 8e1dbed90..b46cac0f9 100644
 +
              Qcur = build_rope(Qcur, inp_pos, il);
              Kcur = build_rope(Kcur, inp_pos, il);
-

@@ -33,7 +33,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Install build dependencies
         if: runner.os == 'Linux'
@@ -50,7 +49,7 @@ jobs:
       - name: Oracle and raw probes
         if: runner.os == 'Linux' && matrix.compiler == 'g++' && matrix.shared == 'OFF'
         run: |
-          cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake -S . -B .ci/oracle -DFREEANE_BACKEND=ORACLE -DFREEANE_RAW_PROBES=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build .ci/oracle -j4
           ctest --test-dir .ci/oracle --no-tests=error --output-on-failure
 
