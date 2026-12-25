@@ -80,14 +80,14 @@ jobs:
         env:
           BASELINE: 012ae5e282b3dd03817d0ae8b231d9662630c43c
         run: |
-          ref=$(git ls-remote --exit-code https://github.com/allbilly/llama.cpp refs/heads/freeane-pr1)
+          ref=$(git ls-remote --exit-code https://github.com/allbilly/llama.cpp refs/heads/freeane-fea/quantized-fusion)
           rolling=${ref%%$'\t'*}
           [[ $BASELINE =~ ^[0-9a-f]{40}$ && $rolling =~ ^[0-9a-f]{40}$ ]]
           echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
           echo "rolling=$rolling" >> "$GITHUB_OUTPUT"
           revisions=$(printf '%s\n' "$BASELINE" "$rolling" | sort -u | jq -Rc . | jq -sc .)
           echo "revisions=$revisions" >> "$GITHUB_OUTPUT"
-          echo "Adapter baseline: $BASELINE; freeane-pr1: $rolling" >> "$GITHUB_STEP_SUMMARY"
+          echo "Adapter baseline: $BASELINE; freeane-fea/quantized-fusion: $rolling" >> "$GITHUB_STEP_SUMMARY"
 
   llama:
     needs: adapters
