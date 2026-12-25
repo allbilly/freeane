@@ -160,6 +160,35 @@ flush and still checks both completions. BAR reuse skips unchanged queue
 register writes. The comparison script verifies placement counters and
 greedy parity; each timing sample starts a fresh process.
 
+### Interrupted M1 split sweep (2026-12-24)
+
+The base M1 (T8103, Asahi Linux `7.3.8+`) shut down uncleanly during an
+offline `ggml-freeane-tuning freeane-split` sweep pinned to CPUs 4–7
+with seven repetitions, seed 1234 and cooldown enabled. The cause remains
+unknown. Exclude the partial sweep from generated tuning tables.
+
+| Time (HKT) | Last recorded activity |
+| --- | --- |
+| 14:59:53 | Last completed shape: `N=2304, K=768`. |
+| 15:00:08 | After 11.9% baseline timing drift at `N=6144, K=768`, the tuner logged a 16-second cooldown. |
+| 15:00:39 | Last surviving system journal entry. The next boot reported an unclean user journal. |
+
+The next scheduled action around 15:00:24 was an ANE-only baseline
+measurement. No surviving log confirms whether it started or completed.
+Timing drift alone does not establish overheating. This was a single-row
+(`M=1`) test, outside the [known multi-row KernelDMA hang](m1-boundaries.md#dangerous-multi-row-kerneldma-tiling-width--1).
+
+The previous boot's journal contained no panic, Oops, OOM kill, thermal
+shutdown or ANE/DART fault near the incident. Earlier DART latch messages
+were hours old. The hard watchdog was disabled. No tuner core dump was
+found, and `/var/crash`, `/var/lib/systemd/pstore` and `/sys/fs/pstore`
+were empty after reboot.
+
+Before retrying, capture submission and completion records outside the
+timed benchmark, including timestamps, shape and host rows. Isolate
+`6144×768` and check idle-resume and driver timeout handling before
+resuming the full sweep.
+
 ## Where single-row time goes
 
 [Raw timings](results/decode-ioctl.csv) from `scripts/decode_profile.cpp`
