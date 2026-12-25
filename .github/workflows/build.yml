@@ -25,15 +25,13 @@ jobs:
         include:
           - runner: macos-15
             compiler: clang++
-            shared: "OFF"
-          - runner: macos-15
-            compiler: clang++
-            shared: "ON"
+            shared: "both"
     env:
       CC: ${{ matrix.compiler == 'g++' && 'gcc' || 'clang' }}
       CXX: ${{ matrix.compiler }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
           persist-credentials: false
       - name: Install build dependencies
@@ -42,8 +40,12 @@ jobs:
       - name: scripts/ci_format.sh
         if: runner.os == 'Linux'
         run: bash scripts/ci_format.sh
-      - name: scripts/ci_build.sh
-        run: bash scripts/ci_build.sh "${{ matrix.shared == 'ON' && 'shared' || 'static' }}"
+      - name: Build and test static library
+        if: matrix.shared != 'ON'
+        run: bash scripts/ci_build.sh static
+      - name: Build and test shared library
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (matrix.shared == 'both' || (success() && matrix.shared == 'ON')) }}
+        run: bash scripts/ci_build.sh shared
       - name: Oracle and raw probes
         if: runner.os == 'Linux' && matrix.compiler == 'g++' && matrix.shared == 'OFF'
         run: |
