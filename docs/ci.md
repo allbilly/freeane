@@ -17,8 +17,10 @@ successful `MUL_MAT` and real device submissions, and verifies the checksum of
 the pinned SmolLM2-135M-Instruct F16 model. It compares eight-token greedy
 completion text against a CPU-only plugin directory, runs three alternated
 pp512 and tg128 rounds for each backend with `cpufreq`/thermal/load logging,
-and writes medians, ranges, CV% and ratios to CPU to stdout and
-`$GITHUB_STEP_SUMMARY` (when set). Timings are informational; a warning is
+and ranks configurations fastest-first within each test by median tokens/s.
+The summary compares each median to the CPU-only median for that test.
+`tg128` includes both default CPU decode and a separate forced NPU run.
+Samples and CV remain in the logs. Timings are informational; a warning is
 emitted when 1-minute host load reaches 3.0. Logs and raw results go to
 `.ci/results/`. Operator tests force single-row offload and check F16-only
 coverage. Model runs use the default CPU decode policy. The final comparison

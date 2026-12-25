@@ -136,20 +136,23 @@ def write_summary(ops_summary, smollm_line, merged, host_loads):
             print(f"::warning::High host load ({max(host_loads):.2f}) during benchmark; TPS may be noisy.", flush=True)
     lines += [
         "",
-        "| Workload | Backend | Median tok/s | Range | CV | vs CPU |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        "| Test | Configuration | Tokens/s | vs. CPU-only |",
+        "| --- | --- | ---: | ---: |",
     ]
-    for index, wl in enumerate(("pp512", "tg128")):
-        cpu_med = statistics.median(merged["CPU"][index]["samples_ts"])
+    for wl, prompt_tokens in (("pp512", 512), ("tg128", 0)):
+        labels = {"CPU": "CPU-only (baseline)", gpu: f"{gpu} (GPU)",
+                  "FreeANE": "FreeANE (NPU)" if prompt_tokens else "FreeANE (CPU)",
+                  "FreeANE-forced": "FreeANE (NPU)"}
+        rates = {}
         for name, rows in merged.items():
-            row = rows[index]
-            s = row["samples_ts"]
-            med = statistics.median(s)
-            cv = 100.0 * statistics.stdev(s) / statistics.mean(s) if len(s) > 1 else 0.0
-            lines.append(
-                f"| `{wl}` | {name} | {med:.3f} | {min(s):.3f}–{max(s):.3f} | {cv:.1f}% | **{med / cpu_med:.2f}×** |"
-            )
-    lines += ["", f"GPU reference: {gpu}, 31/31 layers offloaded, Flash Attention enabled.", ""]
+            for row in rows:
+                if row["n_prompt"] == prompt_tokens:
+                    rates[name] = statistics.median(row["samples_ts"])
+        for i, (name, rate) in enumerate(sorted(rates.items(), key=lambda item: item[1], reverse=True)):
+            test = f"`{wl}`" if i == 0 else ""
+            lines.append(f"| {test} | {labels[name]} | {rate:,.2f} | {rate / rates['CPU']:.2f}× |")
+    lines += ["", "Median of three runs. FreeANE defaults to CPU decode; the NPU decode row forces offload.",
+              "", f"GPU reference: {gpu}, 31/31 layers offloaded, Flash Attention enabled.", ""]
     text = "\n".join(lines) + "\n"
     print("\n" + text, end="", flush=True)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -166,21 +169,26 @@ def benchmark_alternated(cpu_dir, ane_dir, gpu_dir, model, rounds=3):
     targets = [
         ("CPU", cpu_dir, "none", "0"),
         ("FreeANE", ane_dir, "FreeANE", "99"),
+        ("FreeANE-forced", ane_dir, "FreeANE", "99"),
         (gpu, gpu_dir, match[1], "99"),
     ]
     merged = {name: None for name, *_ in targets}
     host_loads = []
     for r in range(rounds):
         for backend, directory, device, layers in targets:
+            forced = backend == "FreeANE-forced"
             host_loads.append(os.getloadavg()[0])
             log_host(f"{backend} round {r + 1}")
             out, log = run(directory, f"{backend}-{r + 1}", "llama-bench", "-m", model,
-                         "-dev", device, "-ngl", layers, "-fa", "1", "-p", "512",
-                         "-n", "128", "-t", "4", "-r", "1", "-o", "json", "-v")
+                         "-dev", device, "-ngl", layers, "-fa", "1", "-p", "0" if forced else "512",
+                         "-n", "128", "-t", "4", "-r", "1", "-o", "json", "-v", force=forced)
             rows = json.loads(out)
-            if [(row["n_prompt"], row["n_gen"]) for row in rows] != [(512, 0), (0, 128)]:
+            shapes = [(0, 128)] if forced else [(512, 0), (0, 128)]
+            if [(row["n_prompt"], row["n_gen"]) for row in rows] != shapes:
                 raise RuntimeError("Unexpected benchmark rows")
-            expected = "MTL" if backend == "Metal" else backend
+            if device == "FreeANE" and not re.search(r"FreeANE: [1-9]\d* device submissions", log):
+                raise RuntimeError(f"Missing {backend} device submissions")
+            expected = {"Metal": "MTL", "FreeANE-forced": "FreeANE"}.get(backend, backend)
             for row in rows:
                 if (row["backends"] != expected or row["devices"] != device or
                         row["n_gpu_layers"] != int(layers) or row["n_threads"] != 4 or not row["flash_attn"]):
