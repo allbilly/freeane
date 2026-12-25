@@ -159,10 +159,12 @@ struct copy_pool {
 }
 
 struct freeane_device {
+    static constexpr size_t x_bytes = size_t(max_k)*batch*sizeof(half_t);
+    static constexpr size_t y_bytes = size_t(max_n)*batch*sizeof(half_t);
     std::mutex mutex;
     connection driver;
-    buffer input, output, output2, bootstrap, scratch, bias, constants;
-    half_t x[max_k*batch], y[max_n*batch];
+    buffer input, output, output2, command, bootstrap, scratch, bias, constants;
+    int cmd_n = 0, cmd_k = 0;
 #ifndef FREEANE_SIM
     copy_pool pool;
     buffer kdm_input, kdm_cmd, kdm_boot;
@@ -172,7 +174,8 @@ struct freeane_device {
 };
 
 struct linear_tile {
-    buffer command, weights;
+    h13g::Program command;
+    buffer weights;
 #ifndef FREEANE_SIM
     mutable buffer kdm_weights;
     mutable int kdm_pitch_n = 0, kdm_slice_e = 0;
@@ -204,10 +207,13 @@ freeane_device * freeane_open() {
 #else
     int fd = d->driver.fd = h13g::open_device();
 #endif
-    if (fd < 0 || !d->input.allocate(fd, sizeof(d->x)) || !d->output.allocate(fd, 2*sizeof(d->y)) ||
-        !d->bootstrap.allocate(fd, td_size) || !d->scratch.allocate(fd, sizeof(d->x)) ||
-        !d->bias.allocate(fd, max_n*2) || !d->constants.allocate(fd, 16384)) return nullptr;
-    std::memset(d->input.data, 0, sizeof(d->x));
+    if (fd < 0 || !d->input.allocate(fd, freeane_device::x_bytes) ||
+        !d->output.allocate(fd, 2 * freeane_device::y_bytes) ||
+        !d->command.allocate(fd, cmd_size + 1) || !d->bootstrap.allocate(fd, td_size) ||
+        !d->scratch.allocate(fd, freeane_device::x_bytes) || !d->bias.allocate(fd, max_n * 2) ||
+        !d->constants.allocate(fd, 16384))
+        return nullptr;
+    std::memset(d->input.data, 0, freeane_device::x_bytes);
     return d.release();
 }
 
@@ -229,11 +235,9 @@ static bool prepare_tile(linear_tile * p, int fd, int n, int k, const uint16_t *
     p->n = n;
     const int K = p->pitch_k = (k+31) & ~31;
     const int N = p->pitch_n = (n+31) & ~31;
-    if (!p->command.allocate(fd, cmd_size+1) ||
-        !p->weights.allocate(fd, size_t(K)*N*2)) return false;
-    const auto program = h13g::linear(N, K);
-    std::memcpy(p->command.data, program.data(), cmd_size);
-    std::memcpy(p->boot, program.data(), td_size);
+    if (!p->weights.allocate(fd, size_t(K) * N * 2)) return false;
+    p->command = h13g::linear(N, K);
+    std::memcpy(p->boot, p->command.data(), td_size);
     uint32_t h0;
     std::memcpy(&h0, p->boot, 4);
     h0 = (h0 & ~(0xffu<<16)) | (0x40u<<16);
@@ -338,7 +342,27 @@ void freeane_weight_free(freeane_weight * p) {
 template<bool Add>
 static uint32_t store_row(const half_t * src, float * dst, int n, float inv) {
     uint32_t bad = 0;
-    for (int j = 0; j < n; ++j) {
+    int j = 0;
+#if defined(__aarch64__) && !defined(FREEANE_SIM)
+    const float32x4_t vinv = vdupq_n_f32(inv);
+    const uint32x4_t mask = vdupq_n_u32(0x7fffffffu), inf = vdupq_n_u32(0x7f800000u);
+    uint32x4_t vbad = vdupq_n_u32(0);
+    for (; j + 8 <= n; j += 8) {
+        const float16x8_t h = vld1q_f16(reinterpret_cast<const float16_t *>(src + j));
+        float32x4_t v0 = vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vinv);
+        float32x4_t v1 = vmulq_f32(vcvt_high_f32_f16(h), vinv);
+        if (Add) {
+            v0 = vaddq_f32(v0, vld1q_f32(dst + j));
+            v1 = vaddq_f32(v1, vld1q_f32(dst + j + 4));
+        }
+        vbad = vorrq_u32(vbad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v0), mask), inf));
+        vbad = vorrq_u32(vbad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v1), mask), inf));
+        vst1q_f32(dst + j, v0);
+        vst1q_f32(dst + j + 4, v1);
+    }
+    if (vmaxvq_u32(vbad)) bad = 1;
+#endif
+    for (; j < n; ++j) {
         float v = float(src[j]) * inv;
         if (Add) v += dst[j];
         uint32_t b;
@@ -349,17 +373,17 @@ static uint32_t store_row(const half_t * src, float * dst, int n, float inv) {
     return bad;
 }
 
-static bool unpack_tile(const freeane_device * d, const linear_tile * p, int rows,
+static bool unpack_tile(const half_t * base, const linear_tile * p, int rows,
                         const row_scale * scale, float * y, size_t y_stride,
                         uint16_t * raw_y, int part, double * wide) {
     const int N = p->pitch_n;
     if (raw_y) {
-        for (int i = 0; i < rows; ++i) std::memcpy(raw_y+i*y_stride, d->y+i*N, p->n*2);
+        for (int i = 0; i < rows; ++i) std::memcpy(raw_y+i*y_stride, base+i*N, p->n*2);
         return true;
     }
     const bool add = p->inner || part;
     for (int i = 0; i < rows; ++i) {
-        const half_t * src = d->y + i*N;
+        const half_t * src = base + i*N;
         float * dst = y + i*y_stride;
         if (!wide && !p->weight_shift && scale[i].inv) {
             if (add ? store_row<true>(src, dst, p->n, scale[i].inv)
@@ -634,7 +658,7 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
     const int max_sn = whole_multi ? N : std::min(N, se * kdm_engines);
     const int nslices = whole_multi ? 1 : (e_ch + se - 1) / se;
     int max_w = kdm_max_w;
-    const size_t slot_bytes = sizeof(d->y);
+    const size_t slot_bytes = freeane_device::y_bytes;
     while (max_w > 1) {
         const size_t ds = (size_t(max_w) * 2 + 63) & ~size_t(63);
         const size_t l2s = (size_t(max_w) * 2 + 15) & ~size_t(15);
@@ -729,9 +753,9 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
                     const uint16_t * raw_x, uint16_t * raw_y, int part = 0,
                     double * wide = nullptr) {
 #ifndef FREEANE_SIM
-    // Multi-row prefill uses 1-task 16-engine KernelDMA; narrow decode keeps
-    // 4-task TileDMA for contiguous single-row output readout.
-    if (m > 8 && !raw_x) return run_kdm_tile(d, p, m, x, y, x_stride, y_stride, part, wide);
+    // A full TileDMA batch still needs only one submission per weight tile.
+    // KernelDMA splits wide projections across multiple output slices.
+    if (m > batch && !raw_x) return run_kdm_tile(d, p, m, x, y, x_stride, y_stride, part, wide);
 #endif
     const int K = p->pitch_k, N = p->pitch_n;
 #ifdef FREEANE_RAW_PROBES
@@ -741,16 +765,24 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #endif
     const int start = part ? p->split : 0;
     const int end = !part && p->split && !raw_x ? p->split : p->k;
-    std::memcpy(d->bootstrap.data, p->boot, td_size);
+    // Synchronous submits under the device mutex allow one stable DART mapping.
+    if (d->cmd_n != N || d->cmd_k != K) {
+        std::memcpy(d->command.data, p->command.data(), cmd_size);
+        std::memcpy(d->bootstrap.data, p->boot, td_size);
+        d->cmd_n = N;
+        d->cmd_k = K;
+    }
 #ifndef FREEANE_SIM
-    if (m > batch && !d->output2.bo.handle) d->output2.allocate(d->driver.fd, sizeof(d->y));
+    if (m > batch && !d->output2.bo.handle) d->output2.allocate(d->driver.fd, freeane_device::y_bytes);
     const bool dbl = m > batch && d->output2.data != MAP_FAILED;
 #else
     const bool dbl = false;
 #endif
+    auto * in = static_cast<half_t *>(d->input.data);
     bool pending = false;
     int p_rows = 0, step = 0;
     row_scale p_scale[batch];
+    const half_t * p_src = nullptr;
     float * p_y = nullptr;
     uint16_t * p_raw_y = nullptr;
     auto drain = [&]() -> bool {
@@ -759,33 +791,36 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #ifndef FREEANE_SIM
         d->pool.finish();
 #endif
-        return unpack_tile(d, p, p_rows, p_scale, p_y, y_stride, p_raw_y, part, wide);
+        return unpack_tile(p_src, p, p_rows, p_scale, p_y, y_stride, p_raw_y, part, wide);
     };
     while (m) {
         int rows = std::min(m, batch);
         row_scale scale[batch];
-        if (K != p->k || p->split) std::memset(d->x, 0, size_t(rows)*K*2);
+        if (K != p->k || p->split) std::memset(in, 0, size_t(rows)*K*2);
         for (int i = 0; i < rows; ++i) {
-            if (raw_x) std::memcpy(d->x+i*K, raw_x+i*x_stride, p->k*2);
+            if (raw_x) std::memcpy(in+i*K, raw_x+i*x_stride, p->k*2);
             else if (!scale_row(x+i*x_stride+start, end-start, p->limit[part],
-                                d->x+i*K+start, scale[i])) {
+                                in+i*K+start, scale[i])) {
 #ifndef FREEANE_SIM
                 d->pool.finish(true);
 #endif
                 return 0;
             }
         }
-        std::memcpy(d->input.data, d->x, size_t(rows)*K*2);
         auto & out = (dbl && (step & 1)) ? d->output2 : d->output;
-        std::memset(out.data, 0xff, size_t(rows)*N*2);
 #ifdef FREEANE_SIM
         extern bool simulate_linear(const void *, const void *, const void *, void *, int, int, int, int);
-        if (!simulate_linear(p->command.data, d->input.data, weights.data,
-                             out.data, rows, (p->n+1)&~1, K, N)) return 0;
+        if (!simulate_linear(d->command.data, d->input.data, weights.data, out.data, rows, (p->n + 1) & ~1, K,
+                             N))
+            return 0;
 #else
-        submit request {cmd_size, 4, td_size, {p->command.bo.handle, 0, d->constants.bo.handle,
-            d->scratch.bo.handle, d->input.bo.handle, weights.bo.handle, d->bias.bo.handle,
-            out.bo.handle}, d->bootstrap.bo.handle, 0};
+        submit request{cmd_size,
+                       4,
+                       td_size,
+                       {d->command.bo.handle, 0, d->constants.bo.handle, d->scratch.bo.handle,
+                        d->input.bo.handle, weights.bo.handle, d->bias.bo.handle, out.bo.handle},
+                       d->bootstrap.bo.handle,
+                       0};
         if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
             d->pool.finish(true);
             d->retired = true;
@@ -800,9 +835,9 @@ static int run_tile(freeane_device * d, const linear_tile * p, int m,
 #endif
             return 0;
         }
-        std::memcpy(d->y, out.data, size_t(rows)*N*2);
         pending = true;
         p_rows = rows;
+        p_src = static_cast<const half_t *>(out.data);
         if (!raw_x) std::memcpy(p_scale, scale, rows*sizeof(row_scale));
         p_y = y;
         p_raw_y = raw_y;

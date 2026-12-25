@@ -60,6 +60,27 @@ The separate `llama-simple` check compared the greedy completion after the same
 FreeANE reported 1,704 submissions. This checks one continuation, not general
 model quality. The benchmark timing excludes this check.
 
+### Updated NEON and hybrid decode results
+
+On base M1 T8103, Asahi Linux 7.3.8+, SmolLM2-135M-Instruct F16, `reuse_bars=N`
+and `poll_sleep_us=1`, the NEON tile path and lock-free hybrid decode updates
+measured:
+
+| Workload | Mode | Before | After | Change |
+| -------- | ---- | -----: | ----: | -----: |
+| pp512    | FreeANE 4T (`OMP_WAIT_POLICY=PASSIVE` / `ci_hardware.py`) | 2,379.17 tok/s | 2,573.83 tok/s (CV 0.2%) | +8.2% |
+| pp512    | FreeANE 4T (`GOMP_SPINCOUNT=0`) | 2,495.87 tok/s | 2,581.54–2,722.07 tok/s | +3.4%–9.1% |
+| tg128    | Pure ANE 1T QKV (`LLAMA_FREEANE_DECODE_QKV=1`) | 85.98 tok/s | 90.87 tok/s (median, 4 rounds) | +5.7% |
+| tg128    | Hybrid 1T QKV (`LLAMA_FREEANE_SPLIT=auto`) | 99.15 tok/s | 140.07 tok/s (median, 4 rounds) | +41.3% |
+| tg128    | CPU-only 4T reference (`decode_split.py`) | 108.32 tok/s | 94.74–108.32 tok/s | Hybrid ~1.30–1.48× CPU |
+
+Prepared `ci-matmul` median latency at M=32 also fell: 576×576 from 46.63 to
+42.66 µs (-8.5%), 576×1536 from 84.93 to 74.21 µs (-12.6%) and 1536×576 from
+81.40 to 71.60 µs (-12.0%). The updated paths matched eight-token greedy output
+across CPU, automatic, forced ANE, QKV and hybrid auto modes (3,999 ANE
+submissions / 3,999 split projections). Four-chunk WikiText-2 perplexity was
+17.8725 on CPU and 17.8712 on FreeANE.
+
 ### Reproduce
 
 For a fresh comparison on an M1 with the module loaded, use the llama.cpp
@@ -79,6 +100,29 @@ separate benchmark rows.
 ## Prepared matrix multiplication
 
 ![Measured throughput versus logical arithmetic intensity](roofline-compare.png)
+
+The refreshed [Asahi sweep](results/roofline-asahi-decode.csv) used FreeANE
+`d928c20`, llama.cpp `012ae5e28` and Linux `7.3.8+`. The F16 adapter forced
+ANE placement with `FREEANE_FORCE_MATMUL=1`. The CPU used four threads on
+cores 4–7. Across 165 paired trials, maximum relative L2 error was 0.00031238.
+The [host log](results/roofline-asahi-decode.log) records 14,050 submissions
+and one-minute load of 3.49–4.10 at the endpoints. The macOS panel retains
+the earlier measurements; the panels use different software revisions.
+
+Median latency per call in microseconds (three trials of eight calls each):
+
+| Projection (N × K) | CPU M=1 | ANE M=1 | CPU M=512 | ANE M=512 | Speedup M=512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Q/O (576 × 576) | 34.22 | 58.96 | 5792.02 | 395.64 | 14.64× |
+| K/V (192 × 576) | 25.15 | 37.09 | 1937.80 | 167.57 | 11.56× |
+| FFN up/gate (1536 × 576) | 55.07 | 122.96 | 15285.27 | 991.09 | 15.42× |
+| FFN down (576 × 1536) | 53.30 | 124.31 | 15359.52 | 988.81 | 15.53× |
+| Vocabulary (49152 × 576) | 1388.79 | 4293.00 | 991705.64 | 31329.95 | 31.65× |
+
+FreeANE peaked at 925.35 GFLOP/s on the 512-row vocabulary projection.
+CPU peaked at 59.27 GFLOP/s. The CPU won all five single-row comparisons.
+
+### Original Asahi and macOS sweeps
 
 For `Y[M,N] = X[M,K] W[N,K]^T`, `X` and `Y` are FP32 and `W` is FP16.
 The following are median microseconds per synchronous `ggml_backend_graph_compute`
@@ -131,14 +175,14 @@ rows 32–47 and corrupted earlier rows. With six engines, keeping eight
 rows per engine, the submission did not complete: the driver timed out after
 one second and the device then refused further work until reload.
 
-For multi-row calls (`M > 8`), FreeANE now lazily repacks weights to the
+For calls larger than one TileDMA batch (`M > 32`), FreeANE lazily repacks weights to the
 single-task 16-engine KernelDMA schedule (`h13g::kernel`, BAR 3 weights)
 which executes up to 512 rows in one submission while keeping each slice
 strictly within the [safe `<= 40 KiB/engine` multi-row cap](m1-boundaries.md#dangerous-multi-row-kerneldma-tiling-width--1)
 (exceeding it — e.g. `960×576` at `69.1 KiB/engine, W=128` — causes
 `ETIMEDOUT` and wedges the ANE until reload/reboot). Single-row and narrow
-calls (`M <= 8`) remain on the 4-task TileDMA path so decode keeps contiguous
-output readout.
+calls (`M <= 32`) use the 4-task TileDMA path for contiguous output readout
+and one submission per tile. See the [decode replay](decode.md).
 
 Direct M1 measurements also localized the remaining Linux-vs-macOS gap to
 uncached DMA output readout when the `ane` driver mapped GEM buffers with
@@ -337,13 +381,14 @@ and after the run. Keep other ANE clients closed.
 bin="$PWD/.ci/dl/bin"
 c++ -O3 -std=c++17 -I"$HOME/llama.cpp/ggml/include" scripts/roofline.cpp \
     -L"$bin" -Wl,-rpath,"$bin" -lggml -lggml-base -o .ci/roofline
-OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 .ci/roofline "$bin" > .ci/results/roofline.csv
+FREEANE_FORCE_MATMUL=1 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 .ci/roofline "$bin" > .ci/results/roofline.csv
 uv run --no-project --with matplotlib==3.11.2 python scripts/plot_roofline.py \
     .ci/results/roofline.png Asahi=.ci/results/roofline.csv macOS=.ci/results/roofline-macos.csv
 ```
 
 Omit `taskset` on macOS. To redraw only the published chart, pass
-`docs/results/roofline.csv` and `docs/results/roofline-macos.csv` as inputs.
+`'Asahi Linux=docs/results/roofline-asahi-decode.csv'` and
+`'macOS (prior run)=docs/results/roofline-macos.csv'` as inputs.
 Matplotlib is needed only to plot. The sweep uses the hardware plugins directly.
 
 ## M1 characterization and engineering decisions

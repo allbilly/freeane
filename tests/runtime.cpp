@@ -58,21 +58,24 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...) {
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "failed: %s\n", #expr); return 1; } } while (0)
 
 int main() {
-    for (fail_at = 1; fail_at <= 6; ++fail_at)
+    for (fail_at = 1; fail_at <= 7; ++fail_at)
         CHECK(!freeane_open() && !live);
     fail_at = 0;
     bad_mapping = true;
     CHECK(!freeane_open() && !live);
     bad_mapping = false;
     auto d = freeane_open();
-    CHECK(d && live == 6);
+    CHECK(d && live == 7);
     const uint16_t w = 0x3800, inf = 0x7c00;
     fail_at = 8;
-    CHECK(!freeane_prepare(d, 1, 1, &w) && live == 6);
+    CHECK(!freeane_prepare(d, 1, 1, &w) && live == 7);
     fail_at = 0;
-    CHECK(!freeane_prepare(d, 1, 1, &inf) && live == 6);
+    CHECK(!freeane_prepare(d, 1, 1, &inf) && live == 7);
     auto p = freeane_prepare(d, 1, 1, &w);
     CHECK(p && live == 8);
+    auto second = freeane_prepare(d, 1, 1, &w);
+    CHECK(second && live == 9);
+    freeane_weight_free(second);
     float x = NAN, y = 3;
     CHECK(!freeane_run(p, 1, &x, &y) && !submits && y == 3);
     x = 1;
@@ -83,7 +86,7 @@ int main() {
     freeane_close(d);
     CHECK(!live);
     d = freeane_open();
-    CHECK(d && !freeane_matmul(d, 1, 1, 1, &x, &w, &y) && submits == 2 && live == 6);
+    CHECK(d && !freeane_matmul(d, 1, 1, 1, &x, &w, &y) && submits == 2 && live == 7);
     freeane_close(d);
     CHECK(!live);
 }

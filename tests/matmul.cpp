@@ -89,7 +89,7 @@ static bool dense(int m, int n, int k, uint64_t submissions) {
     auto p = freeane_prepare(d, n, k, w.data());
     bool ok = p && freeane_run(p, m, x.data(), y.data());
     const uint64_t first = freeane_submissions(d);
-    ok = ok && (first == submissions || (m > 8 && first > 0 && first <= submissions));
+    ok = ok && (first == submissions || (m > 32 && first > 0 && first <= submissions));
     std::vector<uint16_t> halves(x.size());
     const uint16_t values[] = {0xc000, 0xbc00, 0, 0x3c00, 0x4000};
     for (size_t i = 0; i < halves.size(); ++i) halves[i] = values[i%5];
@@ -154,9 +154,9 @@ int main(int argc, char ** argv) {
                !freeane_run(nullptr, 1, &x, &y) && y == 2 ? 0 : 1;
     }
 #ifdef FREEANE_TILED
-    if (!dense(1, 1, 1, 1) || !dense(3, 771, 801, 1) ||
-        !dense(33, 5, 4099, 4) || !dense(2, 16387, 7, 2) ||
-        !dense(2, 33, 8193, 3)) return 1;
+    if (!dense(1, 1, 1, 1) || !dense(3, 771, 801, 1) || !dense(9, 960, 576, 1) || !dense(32, 576, 1536, 1) ||
+        !dense(33, 5, 4099, 4) || !dense(2, 16387, 7, 2) || !dense(2, 33, 8193, 3))
+        return 1;
 #endif
     bool ok = check(1536, 1024) && check(192, 576) && check(576, 1536);
 #ifndef FREEANE_TILED
