@@ -15,6 +15,7 @@ from pathlib import Path
 results = Path(".ci/results").resolve()
 plugins = Path(".ci/dl/bin").resolve()
 linux = platform.system() == "Linux"
+gpu = "Vulkan" if linux else "Metal"
 pin = ["taskset", "-c", "4-7"] if linux else []
 prompt = ("The history of the printing press begins with movable type in East Asia. "
           "By the fifteenth century, metal type and oil-based ink made books cheap enough for ordinary")
@@ -135,20 +136,20 @@ def write_summary(ops_summary, smollm_line, merged, host_loads):
             print(f"::warning::High host load ({max(host_loads):.2f}) during benchmark; TPS may be noisy.", flush=True)
     lines += [
         "",
-        "| Workload | Backend | Median tok/s | Range | CV | FreeANE / CPU |",
+        "| Workload | Backend | Median tok/s | Range | CV | vs CPU |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
     ]
-    for wl, np, ng in (("pp512", 512, 0), ("tg128", 0, 128)):
-        cpu_row = next(r for r in merged["CPU"] if (r["n_prompt"], r["n_gen"]) == (np, ng))
-        ane_row = next(r for r in merged["FreeANE"] if (r["n_prompt"], r["n_gen"]) == (np, ng))
-        cpu_med = statistics.median(cpu_row["samples_ts"])
-        for name, row in (("CPU", cpu_row), ("FreeANE", ane_row)):
+    for index, wl in enumerate(("pp512", "tg128")):
+        cpu_med = statistics.median(merged["CPU"][index]["samples_ts"])
+        for name, rows in merged.items():
+            row = rows[index]
             s = row["samples_ts"]
             med = statistics.median(s)
             cv = 100.0 * statistics.stdev(s) / statistics.mean(s) if len(s) > 1 else 0.0
             lines.append(
                 f"| `{wl}` | {name} | {med:.3f} | {min(s):.3f}–{max(s):.3f} | {cv:.1f}% | **{med / cpu_med:.2f}×** |"
             )
+    lines += ["", f"GPU reference: {gpu}, 31/31 layers offloaded, Flash Attention enabled.", ""]
     text = "\n".join(lines) + "\n"
     print("\n" + text, end="", flush=True)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -157,22 +158,38 @@ def write_summary(ops_summary, smollm_line, merged, host_loads):
             f.write(text)
 
 
-def benchmark_alternated(cpu_dir, ane_dir, model, rounds=3):
-    merged = {"CPU": None, "FreeANE": None}
+def benchmark_alternated(cpu_dir, ane_dir, gpu_dir, model, rounds=3):
+    devices, _ = run(gpu_dir, "gpu-devices", "llama-bench", "--list-devices")
+    match = re.search(r"^\s*((?:Vulkan|MTL)\d+): .*Apple M1\b", devices, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Apple M1 GPU unavailable: {devices}")
+    targets = [
+        ("CPU", cpu_dir, "none", "0"),
+        ("FreeANE", ane_dir, "FreeANE", "99"),
+        (gpu, gpu_dir, match[1], "99"),
+    ]
+    merged = {name: None for name, *_ in targets}
     host_loads = []
     for r in range(rounds):
-        for backend, directory, device, layers in (
-            ("CPU", cpu_dir, "none", "0"),
-            ("FreeANE", ane_dir, "FreeANE", "99"),
-        ):
+        for backend, directory, device, layers in targets:
             host_loads.append(os.getloadavg()[0])
             log_host(f"{backend} round {r + 1}")
-            out, _ = run(directory, f"{backend}-{r + 1}", "llama-bench", "-m", model,
+            out, log = run(directory, f"{backend}-{r + 1}", "llama-bench", "-m", model,
                          "-dev", device, "-ngl", layers, "-fa", "1", "-p", "512",
-                         "-n", "128", "-t", "4", "-r", "1", "-o", "json")
+                         "-n", "128", "-t", "4", "-r", "1", "-o", "json", "-v")
             rows = json.loads(out)
             if [(row["n_prompt"], row["n_gen"]) for row in rows] != [(512, 0), (0, 128)]:
                 raise RuntimeError("Unexpected benchmark rows")
+            expected = "MTL" if backend == "Metal" else backend
+            for row in rows:
+                if (row["backends"] != expected or row["devices"] != device or
+                        row["n_gpu_layers"] != int(layers) or row["n_threads"] != 4 or not row["flash_attn"]):
+                    raise RuntimeError(f"Unexpected {backend} placement: {row}")
+            if backend == gpu and not (
+                    "offloaded 31/31 layers to GPU" in log and
+                    re.search(rf"\b{device}(?:_Mapped)? model buffer size", log) and
+                    re.search(r"flash_attn\s+= enabled", log)):
+                raise RuntimeError(f"Missing full {gpu} offload or Flash Attention")
             if merged[backend] is None:
                 merged[backend] = rows
             else:
@@ -182,7 +199,7 @@ def benchmark_alternated(cpu_dir, ane_dir, model, rounds=3):
     for backend, rows in merged.items():
         for row in rows:
             samples = row["samples_ts"]
-            if row["backends"] != backend or len(samples) != rounds or not all(math.isfinite(t) and t > 0 for t in samples):
+            if len(samples) != rounds or not all(math.isfinite(t) and t > 0 for t in samples):
                 raise RuntimeError(f"Invalid {backend} benchmark: {row}")
             row["avg_ts"] = statistics.mean(samples)
             row["stddev_ts"] = statistics.stdev(samples) if len(samples) > 1 else 0.0
@@ -199,7 +216,8 @@ def main():
     model = smollm()
     # GGML searches both the executable directory and cwd for plugins.
     with tempfile.TemporaryDirectory(dir=results.parent) as tmp:
-        cpu = Path(tmp)
+        cpu = Path(tmp) / "cpu"
+        cpu.mkdir()
         for file in plugins.iterdir():
             if file.is_file() and "freeane" not in file.name and (file.name.startswith("lib") or file.name in ("llama-bench", "llama-simple", "llama-perplexity")):
                 shutil.copy2(file, cpu)
@@ -214,7 +232,9 @@ def main():
         smollm_line = f"matched 8-token completion, {submitted[1]} device submissions"
         print(f"SmolLM2: {smollm_line}", flush=True)
         (results / "host.log").write_text("")
-        merged, host_loads = benchmark_alternated(cpu, plugins, model)
+        gpu_dir = shutil.copytree(cpu, Path(tmp) / "gpu")
+        shutil.copy2(Path(".ci/gpu/bin") / f"libggml-{gpu.lower()}.so", gpu_dir)
+        merged, host_loads = benchmark_alternated(cpu, plugins, gpu_dir, model)
         write_summary(f"linked {linked}, dl {dl} MUL_MAT cases passed", smollm_line, merged, host_loads)
         perplexity(cpu, model)
 

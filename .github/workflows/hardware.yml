@@ -125,7 +125,7 @@ jobs:
       - name: Set up board-local compiler cache
         if: runner.os == 'Linux'
         run: bash scripts/ci_ccache.sh
-      - name: Correctness, ggml integration and paired benchmarks
+      - name: Correctness, ggml integration and CPU / FreeANE / GPU benchmarks
         shell: bash
         env:
           PYTHONUNBUFFERED: "1"

@@ -17,7 +17,7 @@ successful `MUL_MAT` and real device submissions, and verifies the checksum of
 the pinned SmolLM2-135M-Instruct F16 model. It compares eight-token greedy
 completion text against a CPU-only plugin directory, runs three alternated
 pp512 and tg128 rounds for each backend with `cpufreq`/thermal/load logging,
-and writes medians, ranges, CV% and FreeANE/CPU ratios to stdout and
+and writes medians, ranges, CV% and ratios to CPU to stdout and
 `$GITHUB_STEP_SUMMARY` (when set). Timings are informational; a warning is
 emitted when 1-minute host load reaches 3.0. Logs and raw results go to
 `.ci/results/`. Operator tests force single-row offload and check F16-only
@@ -27,6 +27,19 @@ using the same binary with separate CPU and ANE plugin directories. A missing
 result or no ANE submissions fails CI. The numerical difference is informational.
 On Linux, the hardware workflow also runs sanitized
 (`ASan`/`UBSan`) hardware CTest cases and collects system diagnostics.
+
+## GPU reference
+
+Hardware runs require Metal on macOS or Mesa Honeykrisp on Asahi Linux.
+Install Vulkan development headers, the Vulkan loader, `glslc` and the Mesa
+Vulkan driver on the Asahi runner. Its account needs access to the GPU render
+node. Hosted build-only jobs skip GPU compilation.
+
+The GPU plugin is built separately from the same llama.cpp revision. All
+three backends use the same `llama-bench` executable with separate plugin
+directories. The GPU row requires an Apple M1 device, all 31 layers offloaded
+and Flash Attention enabled. Missing GPU support fails the hardware run.
+Greedy completion and perplexity still compare CPU and FreeANE only.
 
 ## Device requirements
 
