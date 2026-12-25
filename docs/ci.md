@@ -23,10 +23,12 @@ The summary compares each median to the CPU-only median for that test.
 Samples and CV remain in the logs. Timings are informational; a warning is
 emitted when 1-minute host load reaches 3.0. Logs and raw results go to
 `.ci/results/`. Operator tests force single-row offload and check F16-only
-coverage. Model runs use the default CPU decode policy. The final comparison
-reports WikiText-2 perplexity (100 chunks of 512 tokens) and absolute difference
-using the same binary with separate CPU and ANE plugin directories. A missing
-result or no ANE submissions fails CI. The numerical difference is informational.
+coverage. A dedicated WikiText-2 step runs before GPU setup using the default
+decode policy, the same binary and separate CPU and ANE plugin directories.
+It reports both perplexity estimates and uncertainties over 100 × 512 tokens.
+CI fails on missing or duplicate results, missing ANE submissions, or
+`abs(FreeANE PPL - CPU PPL) / CPU PPL > 1%`. After `--build-only`, rerun
+this comparison independently with `python3 scripts/ci_hardware.py --ppl`.
 On Linux, the hardware workflow also runs sanitized
 (`ASan`/`UBSan`) hardware CTest cases and collects system diagnostics.
 

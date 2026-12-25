@@ -125,11 +125,21 @@ jobs:
       - name: Set up board-local compiler cache
         if: runner.os == 'Linux'
         run: bash scripts/ci_ccache.sh
-      - name: Correctness, ggml integration and CPU / FreeANE / GPU benchmarks
+      - name: Build llama.cpp and check hardware correctness
+        shell: bash
+        run: bash scripts/ci_llamacpp.sh .ci/llama.cpp --prepare-hardware 2>&1 | tee .ci/results/build.log
+      - name: WikiText-2 perplexity — CPU vs FreeANE (100 × 512)
+        id: ppl
+        shell: bash
+        run: python3 -u scripts/ci_hardware.py --ppl 2>&1 | tee .ci/results/perplexity.log
+      - name: Report missing WikiText-2 results
+        if: failure() && steps.ppl.outcome == 'failure'
+        run: echo 'WikiText-2 check failed. See the perplexity step and release logs.' >> "$GITHUB_STEP_SUMMARY"
+      - name: ggml integration and CPU / FreeANE / GPU benchmarks
         shell: bash
         env:
           PYTHONUNBUFFERED: "1"
-        run: bash scripts/ci_llamacpp.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
+        run: bash scripts/ci_bench.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.BASELINE_COMMIT != env.LLAMA_COMMIT
         with:

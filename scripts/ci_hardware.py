@@ -8,8 +8,10 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 
 results = Path(".ci/results").resolve()
@@ -84,29 +86,51 @@ def wikitext():
     return corpus
 
 
+def estimate(report, device):
+    lines = [line for line in report.splitlines() if "Final estimate:" in line]
+    match = re.search(r"Final estimate: PPL = (\d+(?:\.\d+)?) \+/- (\d+(?:\.\d+)?)\s*$", lines[0]) if len(lines) == 1 else None
+    if not match or Decimal(match[1]) <= 0 or report.count("Final estimate:") != 1:
+        raise RuntimeError(f"Expected one valid perplexity estimate: {device}")
+    if not re.search(r"over 100 chunks, n_ctx=512, batch_size=512\b", report):
+        raise RuntimeError(f"Incomplete WikiText-2 run: {device}")
+    if device == "none" and "FreeANE" in report:
+        raise RuntimeError("CPU perplexity loaded FreeANE")
+    if device == "FreeANE" and ("using device FreeANE" not in report or
+                                not re.search(r"FreeANE: [1-9]\d* device submissions", report)):
+        raise RuntimeError("Missing ANE perplexity submissions")
+    return Decimal(match[1]), Decimal(match[2])
+
+
+def report_perplexity(cpu_result, ane_result):
+    cpu, cpu_err = cpu_result
+    ane, ane_err = ane_result
+    delta = abs(ane - cpu)
+    passed = delta * 100 <= cpu
+    platform_name = "Asahi" if linux else "macOS"
+    text = (
+        f"### WikiText-2 perplexity · {platform_name} · 100 × 512 tokens\n\n"
+        "| CPU-only PPL | FreeANE PPL | Absolute Δ | Difference vs CPU | Limit | Result |\n"
+        "| ---: | ---: | ---: | ---: | ---: | :--- |\n"
+        f"| {cpu} ± {cpu_err} | {ane} ± {ane_err} | {delta:.4f} | {delta * 100 / cpu:.4f}% "
+        f"| 1% | **{'Pass' if passed else 'Fail'}** |\n\n"
+    )
+    print(text, flush=True)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.write(text)
+    if not passed:
+        raise RuntimeError("WikiText-2 perplexity differs from CPU by more than 1%")
+
+
 def perplexity(cpu, model):
     corpus = wikitext()
     values = []
-    lines = []
     for directory, device, layers in ((cpu, "none", "0"), (plugins, "FreeANE", "99")):
         out, log = run(directory, "ppl-" + device, "llama-perplexity", "-v", "-m", model, "-f", corpus,
                        "-c", "512", "-b", "512", "--chunks", "100", "-t", "4", "-fa", "on",
                        "-dev", device, "-ngl", layers)
-        report = out + log
-        match = re.search(r"Final estimate: PPL = (\d+\.\d+) \+/- (\d+\.\d+)", report)
-        if not match or "over 100 chunks" not in report:
-            raise RuntimeError(f"Incomplete perplexity run: {device}")
-        if device == "none" and "FreeANE" in report:
-            raise RuntimeError("CPU perplexity loaded FreeANE")
-        if device == "FreeANE" and not re.search(r"FreeANE: [1-9]\d* device submissions", report):
-            raise RuntimeError("Missing ANE perplexity submissions")
-        values.append(float(match[1]))
-        lines.append(f"- WikiText-2 (100 × 512), {device}: {match[0]}")
-    lines.append(f"- Absolute PPL difference: {abs(values[1] - values[0]):.4f}")
-    print(*lines, sep="\n", flush=True)
-    if os.getenv("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            print(*lines, sep="\n", file=summary)
+        values.append(estimate(out + "\n" + log, device))
+    report_perplexity(*values)
 
 
 def log_host(label):
@@ -219,8 +243,8 @@ def benchmark_alternated(cpu_dir, ane_dir, gpu_dir, model, rounds=3):
 
 
 def main():
-    linked = check_ops("linked")
-    dl = check_ops("dl")
+    if sys.argv[1:] not in ([], ["--ppl"], ["--bench"]):
+        raise SystemExit("usage: ci_hardware.py [--ppl|--bench]")
     model = smollm()
     # GGML searches both the executable directory and cwd for plugins.
     with tempfile.TemporaryDirectory(dir=results.parent) as tmp:
@@ -229,6 +253,12 @@ def main():
         for file in plugins.iterdir():
             if file.is_file() and "freeane" not in file.name and (file.name.startswith("lib") or file.name in ("llama-bench", "llama-simple", "llama-perplexity")):
                 shutil.copy2(file, cpu)
+        if "--bench" not in sys.argv:
+            perplexity(cpu, model)
+        if "--ppl" in sys.argv:
+            return
+        linked = check_ops("linked")
+        dl = check_ops("dl")
         args = ("llama-simple", "-m", model, "-n", "8", prompt)
         ref, cpu_log = run(cpu, "smollm-cpu", *args)
         actual, log = run(plugins, "smollm-ane", *args)
@@ -244,7 +274,6 @@ def main():
         shutil.copy2(Path(".ci/gpu/bin") / f"libggml-{gpu.lower()}.so", gpu_dir)
         merged, host_loads = benchmark_alternated(cpu, plugins, gpu_dir, model)
         write_summary(f"linked {linked}, dl {dl} MUL_MAT cases passed", smollm_line, merged, host_loads)
-        perplexity(cpu, model)
 
 
 if __name__ == "__main__":
