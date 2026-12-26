@@ -6,7 +6,56 @@ reported `MIL is only supported for H13+ ANE architectures.` The app and
 runtime skip this device before compilation. This restriction applies to
 the private MIL path; it does not imply that the phone has no ANE.
 
-This uses Apple's private AppleNeuralEngine
+## Compiler check without a phone
+
+Run from the FreeANE root on Apple silicon with Xcode and `uv`:
+
+```sh
+uv run --no-project --python 3.12 --with coremltools==9.0 python ios/probe/check.py
+```
+
+This creates synthetic weights and a fresh `.ci/probe/` subdirectory.
+The compiler helper uses the Mac's private `ANECompiler` with explicit
+`h12` and `h13` targets. These are comparison targets, not a query of the
+phone's hardware. No generated HWX is loaded or sent to a device.
+Simulator cannot reproduce the phone's ANE, firmware or compiler service.
+
+Results on M1, macOS 27.3.1, Xcode 27.1:
+
+| Input | h12 | h13 |
+|---|---|---|
+| FreeANE MIL 1.3, `ios18` or `ios16` function | InvalidMILProgram | compiled |
+| Espresso two-input matmul, 32 rows, all four SmolLM2 projections | compiled | compiled |
+| Espresso 1×1 convolution, fixed 576×576 FP16 weights, 32 rows | alignment error | compiled |
+| Same convolution, 128 rows | compiled | compiled |
+
+The older path is Core ML `neuralNetwork` → `coremlcompiler` with ML Program
+upgrades disabled → Espresso → `net.plist` → `ANECCompile`. The check verifies
+two FP16 IR inputs, a matrix multiply and the emitted HWX header (subtype 3
+or 4). Separately it runs the Core ML model with float32 I/O on the **Mac**,
+checks the CPU and CPU+ANE configurations against NumPy and prints the
+preferred device. The model uses values exactly representable in FP16.
+The Mac plan, numerical checks and offline compilation do not prove that
+the iOS 18 service accepts this IR or that A13 executes it.
+
+For the next physical test, use the `PROBE_DIR=... bash ios/build.sh` command
+printed after a successful check, then open
+`.ci/phone-probe/FreeANEPhone.xcodeproj`. The separate project keeps the
+normal build independent of the probe. Sign as below and tap **Core ML
+baseline (public API)**. The button is enabled on SE 2 while the private
+MIL tests remain disabled. It checks all 18,432 values of one 32×576×576
+projection and reports the Core ML plan preference. CPU fallback is allowed;
+verify execution with the Core ML Instruments trace on the device. The
+app bundles only the compiled Core ML model, never the offline HWX files.
+
+References: [Apple's model format comparison](https://apple.github.io/coremltools/docs-guides/source/comparing-ml-programs-and-neural-networks.html),
+[Koan-Sin Tan's Espresso compiler workflow](https://github.com/freedomtan/coreml_to_ane_hwx),
+[allbilly/ane offline MIL compiler](https://github.com/allbilly/ane/blob/main/gpt2/training/dump_hwx.m)
+and [Apple's compute plan documentation](https://developer.apple.com/documentation/coreml/mlcomputeplan-1w21n).
+
+## Private runtime
+
+The original three tests use Apple's private AppleNeuralEngine
 compiler and runtime, IOSurface, and the system driver. No custom iPhone
 driver or firmware is involved. Private APIs can change, return permission
 errors, or be unavailable. Use development signing on a research device only.

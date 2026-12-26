@@ -1,0 +1,8 @@
+if(NOT DEFINED ENV{TARGET_BUILD_DIR} OR NOT DEFINED ENV{WRAPPER_NAME})
+    message(FATAL_ERROR "This step requires an Xcode app build")
+endif()
+set(dest "$ENV{TARGET_BUILD_DIR}/$ENV{WRAPPER_NAME}/projection.mlmodelc")
+file(COPY "${projection}/" DESTINATION "${dest}")
+if(NOT EXISTS "${dest}/model.espresso.net")
+    message(FATAL_ERROR "Missing legacy Core ML network in application bundle")
+endif()

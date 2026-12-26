@@ -13,6 +13,18 @@ foreach(flag GGML_OPENMP GGML_NATIVE GGML_METAL GGML_BLAS GGML_ACCELERATE
 endforeach()
 add_subdirectory("${LLAMA}" llama EXCLUDE_FROM_ALL)
 add_executable(FreeANEPhone MACOSX_BUNDLE main.mm)
+if(PROBE_DIR)
+    set(projection "${PROBE_DIR}/dynamic-32-576-576.mlmodelc")
+    if(NOT EXISTS "${projection}/model.espresso.net")
+        message(FATAL_ERROR "Run ios/probe/check.py and use its output directory")
+    endif()
+    target_sources(FreeANEPhone PRIVATE probe/baseline.mm)
+    target_compile_definitions(FreeANEPhone PRIVATE FREEANE_COREML_PROBE=1)
+    target_link_libraries(FreeANEPhone PRIVATE "-framework CoreML")
+    add_custom_command(TARGET FreeANEPhone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-Dprojection=${projection}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/probe/bundle.cmake" VERBATIM)
+endif()
 target_compile_options(FreeANEPhone PRIVATE -fobjc-arc -fobjc-arc-exceptions)
 target_link_libraries(FreeANEPhone PRIVATE llama ggml freeane::freeane "-framework UIKit")
 set_target_properties(FreeANEPhone PROPERTIES OBJCXX_STANDARD 17

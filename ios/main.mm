@@ -11,6 +11,9 @@
 extern "C" uint64_t freeane_ios_calls();
 extern "C" void freeane_ios_enable(bool);
 extern "C" const char * freeane_ios_incompatibility();
+#ifdef FREEANE_COREML_PROBE
+NSString *baseline(NSURL *);
+#endif
 
 // Reuse one projection shape for both smoke tests. Distinct rows and
 // alternating output channels detect swapped operands and bad strides.
@@ -113,6 +116,9 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
 }
 
 static NSString *test(NSInteger index) {
+#ifdef FREEANE_COREML_PROBE
+    if (index == 3) return baseline([NSBundle.mainBundle URLForResource:@"projection" withExtension:@"mlmodelc"]);
+#endif
     freeane_ios_enable(true);
     if (index < 2) return smoke(index == 1) ? @"PASS: exact FP16 projection" : @"FAIL: projection or runtime unavailable";
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/SmolLM2-135M-Instruct-F16.gguf"];
@@ -146,7 +152,11 @@ static NSString *test(NSInteger index) {
         [_stack.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [_stack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
         [_stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20]]];
-    for (NSString *title in @[@"1. FP16 matmul", @"2. GGML MUL_MAT", @"3. SmolLM2 CPU vs ANE"]) {
+    NSArray *titles = @[@"1. FP16 matmul", @"2. GGML MUL_MAT", @"3. SmolLM2 CPU vs ANE"];
+#ifdef FREEANE_COREML_PROBE
+    titles = [titles arrayByAddingObject:@"Core ML baseline (public API)"];
+#endif
+    for (NSString *title in titles) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.tag = _stack.arrangedSubviews.count;
         [button setTitle:title forState:UIControlStateNormal];
@@ -159,7 +169,7 @@ static NSString *test(NSInteger index) {
     [_stack addArrangedSubview:_status];
     if (const char *reason = freeane_ios_incompatibility()) {
         for (UIView *item in _stack.arrangedSubviews)
-            if ([item isKindOfClass:UIButton.class]) ((UIButton *)item).enabled = NO;
+            if ([item isKindOfClass:UIButton.class] && item.tag < 3) ((UIButton *)item).enabled = NO;
         _status.text = [NSString stringWithUTF8String:reason];
         fprintf(stderr, "FreeANE: %s Skipping all compiler requests.\n", reason);
     }
@@ -172,7 +182,7 @@ static NSString *test(NSInteger index) {
         @autoreleasepool {
             uint64_t before = freeane_ios_calls();
             NSString *result = test(index);
-            NSString *text = [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
+            NSString *text = index == 3 ? result : [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
             NSLog(@"FreeANE: %@", text);
             dispatch_async(dispatch_get_main_queue(), ^{
                 self->_status.text = text;
