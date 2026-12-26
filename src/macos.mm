@@ -67,6 +67,19 @@ struct surface {
         }
         return !IOSurfaceUnlock(ref, flags, nullptr) && base;
     }
+    bool transpose(const uint16_t * w, int n, int k) {
+        if (IOSurfaceLock(ref, 0, nullptr)) return false;
+        auto base = static_cast<char *>(IOSurfaceGetBaseAddress(ref));
+        if (base) {
+            for (int i = 0; i < n; i += 32) {
+                for (int j = 0; j < k; ++j) {
+                    auto dst = reinterpret_cast<uint16_t *>(base+j*stride);
+                    for (int r = i; r < std::min(i+32, n); ++r) dst[r] = w[r*k+j];
+                }
+            }
+        }
+        return !IOSurfaceUnlock(ref, 0, nullptr) && base;
+    }
 };
 
 // Share a compiled MIL program per shape. Each plan binds its own weights.
@@ -75,6 +88,7 @@ struct program {
     NSString * directory = nil;
     bool loaded = false;
     int cap = 0;
+    bool packed = false;
     surface lhs, result;
     id x = nil, y = nil, weights = nil;
     NSUInteger ix = 0, iw = 0;
@@ -88,14 +102,17 @@ struct program {
     }
     bool build(int n, int k, int rows) {
         cap = rows;
+        // Move RHS transposition out of repeated small projections.
+        packed = rows == narrow_batch && ((k == 576 && (n == 192 || n == 576 || n == 1536)) ||
+                                          (k == 1536 && n == 576));
         input.resize(cap*k);
         output.resize(cap*n);
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
-             " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
+             " bool ty = const()[name=string(\"ty\"), val=bool(%@)];\n"
              " tensor<fp16,[1,1,%d,%d]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)"
-             "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,n,k,cap,n];
+             "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,packed?k:n,packed?n:k,packed?@"false":@"true",cap,n];
         NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
         id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
         if (!desc) return false;
@@ -136,7 +153,7 @@ struct binding {
     id request = nil;
     bool build(const std::shared_ptr<program> & model, int n, int k) {
         owner = model;
-        id w = rhs.bind(owner->weights, size_t(n), size_t(k));
+        id w = rhs.bind(owner->weights, owner->packed ? k : n, owner->packed ? n : k);
         if (!w) return false;
         request = [api(@"_ANERequest") requestWithInputs:@[owner->x,w] inputIndices:@[@(owner->ix),@(owner->iw)]
                     outputs:@[owner->y] outputIndices:@[@0] procedureIndex:@0];
@@ -202,7 +219,8 @@ static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * w
     @autoreleasepool {
         @try {
             if (!op->build(model, n, k) ||
-                !op->rhs.transfer(const_cast<uint16_t *>(weights), false, size_t(n))) op = nullptr;
+                !(model->packed ? op->rhs.transpose(weights, n, k) :
+                  op->rhs.transfer(const_cast<uint16_t *>(weights), false, size_t(n)))) op = nullptr;
         } @catch (NSException * ex) { NSLog(@"FreeANE bind %d rows: %@", cap, ex); op = nullptr; }
     }
     return op;

@@ -35,6 +35,7 @@ def compare(root):
     if not reference.startswith(prompt) or not reference[len(prompt):].strip():
         raise RuntimeError("Missing CPU completion from ci_bench.sh")
     rates = {key: {} for key in [*SHAPES, "pp512", "tg128"]}
+    plans = {}
     os.environ["APPLE_ASSETS"] = str(root)
     for api in APIS:
         print(f"Measuring {api}", flush=True)
@@ -47,6 +48,9 @@ def compare(root):
             out, log = run(root / "bin", f"{api}-{shape}", "private" if private else "public", key)
             if not private and not re.search(marker, log):
                 raise RuntimeError(f"{api} did not run {shape}")
+            if api == "CoreML":
+                match = re.search(r"CoreML plan .*matmul: (\w+)", log)
+                plans[shape] = match[1] if match else "unknown"
             record(rates, shape, api, [float(line.split()[1]) for line in out.splitlines()
                                        if line.startswith(key + " ")])
         out, log = run(directory, f"{api}-greedy", "llama-simple", "-m", model, "-n", "8", prompt, force=True)
@@ -66,13 +70,13 @@ def compare(root):
                     row["n_threads"] != 4 or not row["flash_attn"] or row["n_gpu_layers"] != 99):
                 raise RuntimeError(f"Unexpected placement: {row}")
             record(rates, key, api, row["samples_ts"])
-    return rates
+    return rates, plans
 
 
-def report(rates):
+def report(rates, plans):
     lines = ["### macOS · FP16 matmul API comparison", "",
              "Prepared plans, median of three trials. All paths matched CPU greedy text (8 tokens).",
-             "Core ML allows CPU + ANE; Core AI prefers ANE. Actual public API placement is unverified.", ""]
+             "Core ML labels show the compute plan preference. Core AI requests ANE. Actual public API placement is unverified.", ""]
     for latency, keys in ((True, SHAPES), (False, ["pp512", "tg128"])):
         title, unit = ("M×N×K", "µs/call") if latency else ("SmolLM2-135M F16 · forced offload", "tokens/s")
         lines += [f"| {title} | API | {unit} | CV | Speed vs private |", "|---|---|---:|---:|---:|"]
@@ -82,7 +86,8 @@ def report(rates):
             for i, (api, (value, cv)) in enumerate(ranked):
                 speed = baseline/value if latency else value/baseline
                 spread = f"{cv:.1%}" + (" ⚠" if cv > 0.10 else "")
-                lines.append(f"| {key if not i else ''} | {api} | {value:,.2f} | {spread} | {speed:.3f}× |")
+                label = f"CoreML ({plans[key]} plan)" if latency and api == "CoreML" else api
+                lines.append(f"| {key if not i else ''} | {label} | {value:,.2f} | {spread} | {speed:.3f}× |")
         lines.append("")
     text = "\n".join(lines)
     print(text)
@@ -98,4 +103,4 @@ if __name__ == "__main__":
                         "--with", "coremltools==9.0", "--with", "torch==2.13.0",
                         "python", "scripts/apple/export.py", tmp], check=True)
         subprocess.run(["bash", "scripts/apple/build.sh", tmp], check=True)
-        report(compare(Path(tmp)))
+        report(*compare(Path(tmp)))

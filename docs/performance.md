@@ -311,6 +311,27 @@ Future optimizations to close the remaining gap:
 
 ### M1 macOS follow-up
 
+On `fea/apple-api`, the private 32-row program packs SmolLM2's FP16 projections
+(the three shapes below plus the 192-output key/value projection)
+into `[K,N]` once at bind time and uses `transpose_y=false`. This moves
+work out of repeated calls, at the cost of a more expensive prepare. Larger
+tiers keep the original `[N,K]` weights. On an M1 running macOS 27.3.1,
+three-trial prepared medians in µs/call were:
+
+| M×N×K | Original private | Packed private | Core ML (CPU plan) |
+|---|---:|---:|---:|
+| 32×576×576 | 142.39 | 128.83 | 113.89 |
+| 32×1536×576 | 270.27 | 167.97 | 151.44 |
+| 32×576×1536 | 198.85 | 172.93 | 162.88 |
+
+These are separate runs, not guaranteed speedups. A timing probe after
+packing attributed 128–164 µs per call to synchronous evaluation alone.
+QoS 21, 25 and 33 showed no consistent advantage in the original path.
+Core ML preferred CPU for these shapes and ANE for all three 512-row
+shapes. The private path had lower latency for each 512-row shape and
+led SmolLM2 forced prefill/decode at 2,453.14/29.36 tokens/s. Run
+`python3 scripts/ci_apple.py` after hardware integration to reproduce.
+
 The GGML adapter offloads `MUL_MAT` only. Decode still pays for a 32-row
 program and a synchronous dispatch per submission. The
 [dispatch probe](../scripts/macos_dispatch_probe.mm) obtains `_ANEModel`

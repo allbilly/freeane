@@ -60,7 +60,9 @@ using Core ML Tools and [Core AI PyTorch Extensions](https://apple.github.io/cor
 The Swift bridge uses Core ML `.cpuAndNeuralEngine` and
 [Core AI](https://developer.apple.com/documentation/coreai) with a Neural
 Engine preference. Both permit fallback. A prediction count proves the
-framework was called; it cannot certify ANE residency. The inherited
+framework was called; it cannot certify ANE residency. The matmul table
+reports `MLComputePlan`'s preferred device for each Core ML operation.
+This is a scheduling preference rather than a hardware trace. The inherited
 GGML `device submissions` counter counts predictions in these test plugins.
 
 The benchmark relinks a copy of the same GGML adapter object with a

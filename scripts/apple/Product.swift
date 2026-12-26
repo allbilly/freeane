@@ -30,6 +30,22 @@ private final class Product: @unchecked Sendable {
             config.computeUnits = .cpuAndNeuralEngine
             let compiled = try await MLModel.compileModel(at: path)
             defer { try? FileManager.default.removeItem(at: compiled) }
+            let plan = try await MLComputePlan.load(contentsOf: compiled, configuration: config)
+            if case let .program(program) = plan.modelStructure,
+               let main = program.functions["main"] {
+                for op in main.block.operations where op.operatorName != "const" {
+                    if let usage = plan.deviceUsage(for: op) {
+                        let device: String
+                        switch usage.preferred {
+                        case .cpu: device = "CPU"
+                        case .neuralEngine: device = "ANE"
+                        case .gpu: device = "GPU"
+                        @unknown default: device = "unknown"
+                        }
+                        fputs("CoreML plan \(path.lastPathComponent) \(op.operatorName): \(device)\n", stderr)
+                    }
+                }
+            }
             ml = try await MLModel.load(contentsOf: compiled, configuration: config)
         }
     }
