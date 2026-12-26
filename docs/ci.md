@@ -48,6 +48,37 @@ directories. The GPU row requires an Apple M1 device, all 31 layers offloaded
 and Flash Attention enabled. Missing GPU support fails the hardware run.
 Greedy completion and perplexity still compare CPU and FreeANE only.
 
+## macOS public API comparison
+
+The macOS hardware job also runs `python3 scripts/ci_apple.py` after
+`ci_bench.sh`. It requires Apple silicon, macOS 27+, the macOS 27 SDK,
+Swift and `uv`. The first run needs network access for Python 3.12 and
+the exporter packages. No additional model weights are needed.
+
+The exporter creates FP16 `lhs @ rhs.T` graphs with two runtime inputs
+using Core ML Tools and [Core AI PyTorch Extensions](https://apple.github.io/coreai-torch/).
+The Swift bridge uses Core ML `.cpuAndNeuralEngine` and
+[Core AI](https://developer.apple.com/documentation/coreai) with a Neural
+Engine preference. Both permit fallback. A prediction count proves the
+framework was called; it cannot certify ANE residency. The inherited
+GGML `device submissions` counter counts predictions in these test plugins.
+
+The benchmark relinks a copy of the same GGML adapter object with a
+CI-only implementation for SmolLM2 projection sizes. The installed runtime
+and normal plugin stay unchanged. All paths use the same checked F16 GGUF,
+llama.cpp executables, row scaling and FP32 outputs. Only the eligible
+matrix products change; the rest of the model stays in llama.cpp.
+Single-row offload is forced for all three paths so `tg128` exercises
+each API. The standard CPU decode result remains in the main table.
+
+Prepared matmul latency includes input and output handling, and the public
+paths include the synchronous wait for Swift inference. Model export,
+compilation and first prediction are outside the timed loop. The summary
+ranks medians of three trials by workload; speed ratios above 1 favor
+the measured API. A warning marks a coefficient of variation above 10%.
+Incorrect greedy text, missing predictions and invalid
+samples fail the job. Raw logs and `apple-api.md` are in `.ci/results/`.
+
 ## Device requirements
 
 Linux scans `/sys/class/accel/accel*` for `apple,t8103-ane`, checks the

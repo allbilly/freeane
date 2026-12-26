@@ -140,6 +140,12 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: bash scripts/ci_bench.sh .ci/llama.cpp 2>&1 | tee .ci/results/integration.log
+      - name: Compare private ANE, Core ML and Core AI — matmul and SmolLM2
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          python3 -u scripts/ci_apple.py 2>&1 | tee .ci/results/apple-api.log
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.BASELINE_COMMIT != env.LLAMA_COMMIT
         with:

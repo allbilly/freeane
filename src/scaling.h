@@ -106,6 +106,42 @@ inline void scale_copy(const float * x, int k, float factor, __fp16 * out) {
 }
 #endif
 
+#ifdef __APPLE__
+// Reverse the row scale and reject non-finite results. The common path (a
+// representable inverse) runs eight lanes at a time.
+static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s) {
+#if defined(__aarch64__)
+    if (s.inv) {
+        const float32x4_t inv = vdupq_n_f32(s.inv);
+        const uint32x4_t magnitude = vdupq_n_u32(0x7fffffffu), infinity = vdupq_n_u32(0x7f800000u);
+        uint32x4_t bad = vdupq_n_u32(0);
+        int j = 0;
+        for (; j + 8 <= n; j += 8) {
+            const float32x4_t v0 = vmulq_f32(vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t *>(src + j))), inv);
+            const float32x4_t v1 = vmulq_f32(vcvt_f32_f16(vld1_f16(reinterpret_cast<const float16_t *>(src + j + 4))), inv);
+            vst1q_f32(dst + j, v0);
+            vst1q_f32(dst + j + 4, v1);
+            bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v0), magnitude), infinity));
+            bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v1), magnitude), infinity));
+        }
+        uint32_t lanes[4];
+        vst1q_u32(lanes, bad);
+        if (lanes[0] | lanes[1] | lanes[2] | lanes[3]) return false;
+        for (; j < n; ++j) {
+            dst[j] = float(src[j]) * s.inv;
+            if (!std::isfinite(dst[j])) return false;
+        }
+        return true;
+    }
+#endif
+    for (int j = 0; j < n; ++j) {
+        dst[j] = s.undo(float(src[j]));
+        if (!std::isfinite(dst[j])) return false;
+    }
+    return true;
+}
+#endif
+
 template<class Input, class T>
 bool scale_row(const Input * x, int k, float limit, T * out, row_scale & scale) {
     if (!compute_row_scale(x, k, limit, scale)) return false;
