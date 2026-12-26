@@ -82,6 +82,12 @@ def legacy(m, n, k, fixed=False):
         weights = spec.neuralNetwork.layers[0].convolution.weights
         weights.float16Value = np.asarray(weights.floatValue, dtype="<f2").tobytes()
         weights.ClearField("floatValue")
+        if m == 128:
+            # Bundle only protobuf framing. The phone inserts GGUF weights.
+            assert weights.float16Value == w.astype("<f2").tobytes()
+            prefix, suffix = spec.SerializeToString().split(weights.float16Value)
+            (run / f"conv-{n}-{k}.head").write_bytes(prefix)
+            (run / f"conv-{n}-{k}.tail").write_bytes(suffix)
     else:
         b.add_batched_mat_mul("projection", ["lhs", "rhs"], "product", transpose_b=True)
         spec = b.spec
@@ -116,8 +122,8 @@ def legacy(m, n, k, fixed=False):
 
 for n, k in ((576, 576), (192, 576), (1536, 576), (576, 1536)):
     legacy(32, n, k)
-for m in (32, 128):
-    legacy(m, 576, 576, fixed=True)
+    legacy(128, n, k, fixed=True)
+legacy(32, 576, 576, fixed=True)
 if failures:
     raise SystemExit(f"Compiler checks failed: {failures}")
 print(f"Optional phone build: PROBE_DIR={run} bash ios/build.sh")

@@ -5,6 +5,7 @@
 #include "ggml-alloc.h"
 #include "llama.h"
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -12,7 +13,7 @@ extern "C" uint64_t freeane_ios_calls();
 extern "C" void freeane_ios_enable(bool);
 extern "C" const char * freeane_ios_incompatibility();
 #ifdef FREEANE_COREML_PROBE
-NSString *baseline(NSURL *);
+NSString *baseline(NSURL *, bool);
 #endif
 
 // Reuse one projection shape for both smoke tests. Distinct rows and
@@ -35,6 +36,7 @@ static bool smoke(bool graph) {
         if (!backend) return false;
         auto ctx = ggml_init({2<<20, nullptr, true});
         auto a = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, k, n);
+        ggml_set_name(a, "blk.0.smoke");
         auto b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, m);
         auto c = ggml_mul_mat(ctx, a, b);
         auto g = ggml_new_graph(ctx);
@@ -50,8 +52,23 @@ static bool smoke(bool graph) {
         ggml_free(ctx);
         ggml_backend_free(backend);
     }
-    for (int i = 0; i < m*n; ++i)
-        if (y[i] != (i/n+1)*(i%2 ? -0.5f : 0.5f)) return false;
+    float worst = 0;
+    for (int i = 0; i < m*n; ++i) {
+        float expected = (i/n+1)*(i%2 ? -0.5f : 0.5f);
+        float tolerance = 0;
+#ifdef FREEANE_COREML_PROBE
+        // The A13 convolution path can round an exact product by one FP16 ULP.
+        tolerance = std::ldexp(1.f, std::ilogb(std::fabs(expected))-10);
+#endif
+        float error = std::fabs(y[i]-expected);
+        worst = std::max(worst, error);
+        if (!(error <= tolerance)) {
+            fprintf(stderr, "Mismatch at %d,%d: got %g expected %g; first: %g %g %g %g\n",
+                    i/n, i%n, y[i], expected, y[0], y[1], y[n], y[n+1]);
+            return false;
+        }
+    }
+    fprintf(stderr, "%d values, max absolute error %g\n", m*n, worst);
     return ok && freeane_ios_calls() > before;
 }
 
@@ -111,25 +128,30 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         tokens.push_back(ids[0]);
         count = 1;
     }
+#ifdef FREEANE_COREML_PROBE
+    return freeane_ios_calls() == before+(ane ? 7 : 0);
+#else
     // The final layer can prune to one row, which stays on CPU.
     return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
+#endif
 }
 
 static NSString *test(NSInteger index) {
 #ifdef FREEANE_COREML_PROBE
-    if (index == 3) return baseline([NSBundle.mainBundle URLForResource:@"projection" withExtension:@"mlmodelc"]);
+    if (index == 3) return baseline([NSBundle.mainBundle URLForResource:@"projection" withExtension:@"mlmodelc"], false);
+    if (index == 4) return baseline([NSBundle.mainBundle URLForResource:@"fixed" withExtension:@"mlmodelc"], true);
 #endif
     freeane_ios_enable(true);
-    if (index < 2) return smoke(index == 1) ? @"PASS: exact FP16 projection" : @"FAIL: projection or runtime unavailable";
+    if (index < 2) return smoke(index == 1) ? @"PASS: FP16 projection" : @"FAIL: projection or runtime unavailable";
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/SmolLM2-135M-Instruct-F16.gguf"];
     if (!verify(path)) return @"Missing or incorrect SmolLM2-135M-Instruct-F16.gguf in Documents";
     std::vector<llama_token> cpu, ane;
     if (!generate(path, false, cpu)) return @"FAIL: CPU reference";
-    if (!generate(path, true, ane)) return @"FAIL: inference or missing ANE submissions";
+    if (!generate(path, true, ane)) return @"FAIL: inference or unexpected projection count";
     NSMutableString *text = [NSMutableString stringWithString:cpu == ane ? @"PASS" : @"FAIL: token mismatch"];
     [text appendString:@"\nCPU:"];
     for (auto id : cpu) [text appendFormat:@" %d", id];
-    [text appendString:@"\nANE:"];
+    [text appendString:@"\nHybrid:"];
     for (auto id : ane) [text appendFormat:@" %d", id];
     return text;
 }
@@ -154,7 +176,9 @@ static NSString *test(NSInteger index) {
         [_stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20]]];
     NSArray *titles = @[@"1. FP16 matmul", @"2. GGML MUL_MAT", @"3. SmolLM2 CPU vs ANE"];
 #ifdef FREEANE_COREML_PROBE
+    titles = @[@"1. Fixed FP16 matmul", @"2. GGML fixed MUL_MAT", @"3. SmolLM2 CPU vs hybrid (block 0)"];
     titles = [titles arrayByAddingObject:@"Core ML baseline (public API)"];
+    titles = [titles arrayByAddingObject:@"Core ML fixed projection"];
 #endif
     for (NSString *title in titles) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -171,8 +195,18 @@ static NSString *test(NSInteger index) {
         for (UIView *item in _stack.arrangedSubviews)
             if ([item isKindOfClass:UIButton.class] && item.tag < 3) ((UIButton *)item).enabled = NO;
         _status.text = [NSString stringWithUTF8String:reason];
-        fprintf(stderr, "FreeANE: %s Skipping all compiler requests.\n", reason);
+        fprintf(stderr, "FreeANE: %s Skipping private MIL requests.\n", reason);
     }
+#ifdef FREEANE_COREML_PROBE
+    _status.text = @"Core ML • fixed weights\nSmolLM2: block 0 projections only. CPU decode.";
+    NSArray *flags = @[@"--fp16", @"--ggml", @"--coreml-smollm", @"--coreml-matmul", @"--coreml-fixed"];
+    for (NSUInteger i = 0; i < flags.count; ++i) {
+        if ([NSProcessInfo.processInfo.arguments containsObject:flags[i]]) {
+            [self run:(UIButton *)_stack.arrangedSubviews[i]];
+            break;
+        }
+    }
+#endif
 }
 - (void)run:(UIButton *)sender {
     NSInteger index = sender.tag;
@@ -182,8 +216,13 @@ static NSString *test(NSInteger index) {
         @autoreleasepool {
             uint64_t before = freeane_ios_calls();
             NSString *result = test(index);
-            NSString *text = index == 3 ? result : [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
+#ifdef FREEANE_COREML_PROBE
+            NSString *text = index >= 3 ? result : [NSString stringWithFormat:@"%@\nCore ML predictions: %llu", result, freeane_ios_calls()-before];
+#else
+            NSString *text = [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
+#endif
             NSLog(@"FreeANE: %@", text);
+            fprintf(stderr, "FreeANE result: %s\n", text.UTF8String);
             dispatch_async(dispatch_get_main_queue(), ^{
                 self->_status.text = text;
                 self->_stack.userInteractionEnabled = YES;

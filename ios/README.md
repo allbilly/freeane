@@ -1,9 +1,10 @@
 # FreeANE iPhone research app
 
-Target: iPhone 15 (A16), arm64 iOS 18+, pending device validation.
+Tested: iPhone SE 2 (A13), iOS 18.0, public Core ML fixed-weight path.
+The private path on iPhone 15 (A16) still needs device validation.
 On iPhone SE 2 (`iPhone12,8`, A13), iOS 18.0's `ANECompilerService`
 reported `MIL is only supported for H13+ ANE architectures.` The app and
-runtime skip this device before compilation. This restriction applies to
+runtime skip private MIL compilation on this device. This restriction applies to
 the private MIL path; it does not imply that the phone has no ANE.
 
 ## Compiler check without a phone
@@ -38,15 +39,43 @@ preferred device. The model uses values exactly representable in FP16.
 The Mac plan, numerical checks and offline compilation do not prove that
 the iOS 18 service accepts this IR or that A13 executes it.
 
-For the next physical test, use the `PROBE_DIR=... bash ios/build.sh` command
-printed after a successful check, then open
-`.ci/phone-probe/FreeANEPhone.xcodeproj`. The separate project keeps the
-normal build independent of the probe. Sign as below and tap **Core ML
-baseline (public API)**. The button is enabled on SE 2 while the private
-MIL tests remain disabled. It checks all 18,432 values of one 32×576×576
-projection and reports the Core ML plan preference. CPU fallback is allowed;
-verify execution with the Core ML Instruments trace on the device. The
-app bundles only the compiled Core ML model, never the offline HWX files.
+## SE 2: public Core ML and SmolLM2
+
+Use the matching adapter revision below. Run the `PROBE_DIR=... bash
+ios/build.sh` command printed by the compiler check, then open
+`.ci/phone-probe/FreeANEPhone.xcodeproj` and sign as below. This build
+substitutes a Core ML runtime for the private backend. It never loads a
+standalone HWX. Transfer the checked GGUF to Documents as described below.
+
+On the SE 2, the two-input **Core ML baseline** produced correct values
+but Espresso reported CPU fallback. The **fixed projection** used the ANE.
+The first three buttons use fixed FP16 weights as 1×1 convolution kernels.
+Each input channel holds one feature across 128 positions. Unused rows
+are zero padded; input and output at the Core ML boundary are FP32.
+
+| Button / launch argument | Physical iOS 18.0 result |
+|---|---|
+| Fixed FP16 matmul / `--fp16` | 32×576×576, relative L2 error 0.0343% |
+| GGML fixed MUL_MAT / `--ggml` | Same error, 18,432 outputs checked |
+| SmolLM2 CPU vs hybrid / `--coreml-smollm` | Eight greedy IDs matched, seven successful ANE requests |
+
+For the 14-token prompt, only block 0's Q, K, V, attention output, gate,
+up and down projections are offloaded. Blocks 1–29 and decode use the CPU.
+Both runs returned `378 808 8057 1863 436 8057 281 3275`. The device log
+showed seven `ANEProgramProcessRequestDirect() status=0x0` events in the
+inference process. Plan preference alone does not establish execution.
+The app checks each projection against a separate CPU dot product with
+a 1% relative L2 limit (worst observed 0.3443%). The synthetic test also
+checks each value within one FP16 ULP; exact equality failed on A13.
+These include correctness checks and are unsuitable for timing.
+
+The app builds each fixed model from protobuf framing generated on the
+Mac plus the actual GGUF tensor bytes on the phone. It caches compiled
+models by shape and weight digest, limits in-memory models to eight
+(one smoke test plus seven projections), reserves at most 12 compilation
+attempts in `Library/coreml-attempts` and requires 4 GiB available for
+new compiles. Avoid sweeping all layers: each different weight requires
+its own compiled model. The app cannot bound the system compiler cache.
 
 References: [Apple's model format comparison](https://apple.github.io/coremltools/docs-guides/source/comparing-ml-programs-and-neural-networks.html),
 [Koan-Sin Tan's Espresso compiler workflow](https://github.com/freedomtan/coreml_to_ane_hwx),
@@ -65,8 +94,10 @@ Do not submit this app to the App Store.
 
 Use full Xcode with the iPhoneOS SDK, CMake 3.24+, and the matching
 `allbilly/llama.cpp` branch `freeane-fea/ios` at
-`2653187ddeb72b8e0ff96258db8cc3860b1ee272`. The adapter uses `vm_region_64`
+`e2c0b0feb539dada41cbcf58e5087700face4a68`. The adapter uses `vm_region_64`
 because the iPhone SDK rejects `<mach/mach_vm.h>`.
+
+For the private MIL build only:
 
 ```sh
 BUNDLE_ID=your.unique.bundle.id bash ios/build.sh ~/llama-freeane-ios
