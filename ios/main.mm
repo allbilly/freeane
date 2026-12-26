@@ -14,6 +14,9 @@ extern "C" void freeane_ios_enable(bool);
 extern "C" const char * freeane_ios_incompatibility();
 #ifdef FREEANE_COREML_PROBE
 NSString *baseline(NSURL *, bool);
+extern "C" bool freeane_probe_ffn() {
+    return [NSProcessInfo.processInfo.arguments containsObject:@"--h12-ffn"];
+}
 #endif
 
 // Reuse one projection shape for both smoke tests. Distinct rows and
@@ -90,6 +93,10 @@ static bool verify(NSString *path) {
 }
 
 static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens) {
+#ifdef FREEANE_COREML_PROBE
+    bool decode = freeane_probe_ffn() || [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"];
+    if (decode) setenv("FREEANE_FORCE_MATMUL", "1", 1);
+#endif
     freeane_ios_enable(ane);
     auto before = freeane_ios_calls();
     auto mp = llama_model_default_params();
@@ -113,6 +120,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
     if (!batch) return false;
     llama_pos pos = 0;
+    double prefill = 0, decodeTime = 0;
     for (int i = 0; i < 8; ++i) {
         llama_batch_ext_clear(batch.get());
         for (int j = 0; j < count; ++j, ++pos) {
@@ -121,15 +129,20 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
             llama_batch_ext_set_pos(batch.get(), idx, &pos);
         }
         llama_batch_ext_set_output_logits(batch.get(), count-1, true);
+        double start = NSProcessInfo.processInfo.systemUptime;
         if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) return false;
         float *logits = llama_get_logits_ith(ctx.get(), -1);
+        double elapsed = NSProcessInfo.processInfo.systemUptime-start;
+        if (i == 0) prefill = count/elapsed;
+        else decodeTime += elapsed;
         if (!logits) return false;
         ids[0] = static_cast<llama_token>(std::max_element(logits, logits+llama_vocab_n_tokens(vocab))-logits);
         tokens.push_back(ids[0]);
         count = 1;
     }
+    fprintf(stderr, "%s prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", prefill, 7/decodeTime);
 #ifdef FREEANE_COREML_PROBE
-    return freeane_ios_calls() == before+(ane ? 7 : 0);
+    return freeane_ios_calls() == before+(ane ? (freeane_probe_ffn() ? 80 : decode ? 56 : 7) : 0);
 #else
     // The final layer can prune to one row, which stays on CPU.
     return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
@@ -198,9 +211,13 @@ static NSString *test(NSInteger index) {
         fprintf(stderr, "FreeANE: %s Skipping private MIL requests.\n", reason);
     }
 #ifdef FREEANE_COREML_PROBE
-    _status.text = @"Core ML • fixed weights\nSmolLM2: block 0 projections only. CPU decode.";
+    _status.text = freeane_probe_ffn() ? @"Block 0 + block 1 FFN, including decode" :
+        [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"] ?
+        @"Block 0 including decode" : @"Block 0 prefill only. CPU decode.";
     NSArray *flags = @[@"--fp16", @"--ggml", @"--coreml-smollm", @"--coreml-matmul", @"--coreml-fixed"];
-    for (NSUInteger i = 0; i < flags.count; ++i) {
+    if (freeane_probe_ffn() || [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"])
+        [self run:(UIButton *)_stack.arrangedSubviews[2]];
+    else for (NSUInteger i = 0; i < flags.count; ++i) {
         if ([NSProcessInfo.processInfo.arguments containsObject:flags[i]]) {
             [self run:(UIButton *)_stack.arrangedSubviews[i]];
             break;

@@ -71,11 +71,32 @@ These include correctness checks and are unsuitable for timing.
 
 The app builds each fixed model from protobuf framing generated on the
 Mac plus the actual GGUF tensor bytes on the phone. It caches compiled
-models by shape and weight digest, limits in-memory models to eight
-(one smoke test plus seven projections), reserves at most 12 compilation
+models by shape and weight digest, limits in-memory models to eleven
+(one smoke test plus ten projections), reserves at most 12 compilation
 attempts in `Library/coreml-attempts` and requires 4 GiB available for
 new compiles. Avoid sweeping all layers: each different weight requires
 its own compiled model. The app cannot bound the system compiler cache.
+
+### H12 experiments
+
+Launch with `--h12-decode` for block 0 through seven decode steps (56
+successful ANE requests including prefill), or `--h12-ffn` to also offload
+block 1 gate, up and down (80 predictions). Both matched the default CPU
+tokens. The latter passed per-projection checks with worst relative L2
+0.3986%; 69 hardware completions were captured during that run.
+
+Adding `--h12-timing` skips the reference dot products. With `--h12-ffn`
+the SE 2 logged 80 successful direct requests and matched tokens again.
+CPU vs hybrid tok/s: 143.75 vs 11.32 prefill, 50.36 vs 28.21 decode.
+One short trial, CPU first, compiled files cached but first-use model
+loading and plan inspection included. Decode pads one row to 128.
+
+Append `--h12` to the offline check for a row sweep. Fixed 576-square
+convolution compiled for 64, 96, 128, 160 and 256 rows. At 32 the compiler
+reported 8 channels × 2 bytes failing 64-byte alignment. This does not
+establish a general row multiple. Dynamic 128 also compiled offline.
+See [coreml_to_ane_hwx](https://github.com/freedomtan/coreml_to_ane_hwx/tree/7e888f0103e551697e0cf03335f513e41be6bace/hwx_dump)
+for parser references; its published register maps start at H13.
 
 References: [Apple's model format comparison](https://apple.github.io/coremltools/docs-guides/source/comparing-ml-programs-and-neural-networks.html),
 [Koan-Sin Tan's Espresso compiler workflow](https://github.com/freedomtan/coreml_to_ane_hwx),
@@ -93,8 +114,8 @@ Do not submit this app to the App Store.
 ## Build and run
 
 Use full Xcode with the iPhoneOS SDK, CMake 3.24+, and the matching
-`allbilly/llama.cpp` branch `freeane-fea/ios` at
-`e2c0b0feb539dada41cbcf58e5087700face4a68`. The adapter uses `vm_region_64`
+`allbilly/llama.cpp` at
+`f311e85610de69f842214bb16b9fb3f426faf53e` (`freeane-fea/h12`). The adapter uses `vm_region_64`
 because the iPhone SDK rejects `<mach/mach_vm.h>`.
 
 For the private MIL build only:

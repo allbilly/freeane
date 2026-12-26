@@ -117,13 +117,17 @@ def legacy(m, n, k, fixed=False):
                 any(graph[i]["InputType"] != "Float16" for i in graph["Inputs"]) or
                 not any(graph[i]["Type"] == "MatrixMultiplication" for i in graph["Units"])):
             raise RuntimeError("Expected two FP16 inputs and a matrix multiplication")
-    offline(ir / "net.plist", name, ("h13",) if fixed and m == 32 else ("h12", "h13"))
+    offline(ir / "net.plist", name, ("h13",) if fixed and m != 128 else ("h12", "h13"))
 
 
 for n, k in ((576, 576), (192, 576), (1536, 576), (576, 1536)):
     legacy(32, n, k)
     legacy(128, n, k, fixed=True)
 legacy(32, 576, 576, fixed=True)
+if "--h12" in sys.argv:
+    for rows in (64, 96, 160, 256):
+        legacy(rows, 576, 576, fixed=True)
+    legacy(128, 576, 576)
 if failures:
     raise SystemExit(f"Compiler checks failed: {failures}")
 print(f"Optional phone build: PROBE_DIR={run} bash ios/build.sh")

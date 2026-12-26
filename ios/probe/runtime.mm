@@ -45,7 +45,7 @@ static MLModel *load(int n, int k, const uint16_t *w) {
     for (auto b : hash) [key appendFormat:@"%02x", b];
     if (!models) models = [NSMutableDictionary dictionary];
     if (models[key]) return models[key];
-    if (models.count >= 8) return nil;
+    if (models.count >= 11) return nil;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *cache = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *dest = [cache URLByAppendingPathComponent:[key stringByAppendingString:@".mlmodelc"]];
@@ -131,6 +131,7 @@ static int project(const freeane_weight *p, int m, const T *x, float *y) {
                 y[i*p->n+j] = v;
             }
         // Independent FP32 reference for every real projection and smoke test.
+        if (![NSProcessInfo.processInfo.arguments containsObject:@"--h12-timing"]) {
         double squared_error = 0, squared_reference = 0;
         for (int i = 0; i < m; ++i)
             for (int j = 0; j < p->n; ++j) {
@@ -144,6 +145,7 @@ static int project(const freeane_weight *p, int m, const T *x, float *y) {
         double relative = std::sqrt(squared_error/std::max(squared_reference, 1e-20));
         fprintf(stderr, "Core ML projection: %dx%dx%d relative L2 %.6f\n", m, p->n, p->k, relative);
         if (!(relative <= 0.01)) return 0;
+        }
         ++p->dev->count;
         ++calls;
         return 1;
