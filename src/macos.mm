@@ -1,7 +1,13 @@
 #include "freeane.h"
 #include "scaling.h"
 #import <Foundation/Foundation.h>
-#import <IOSurface/IOSurface.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
+#include <atomic>
+#include <sys/statvfs.h>
+#endif
+// See ngxson, llama.cpp PR #31969, ggml-ane-runtime.h (iOS SDK header).
+#import <IOSurface/IOSurfaceRef.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
 #if defined(__aarch64__)
@@ -33,6 +39,31 @@
 @end
 
 namespace {
+#if TARGET_OS_IOS
+// Limit the research app to four distinct MIL programs. Apple's separate
+// compiler cache is opaque. Reserve a persistent attempt before compiling,
+// including failures and interrupted runs.
+std::atomic<uint64_t> ios_calls{0};
+std::atomic<bool> ios_enabled{true};
+bool reserve_compile() {
+    static std::mutex guard;
+    static bool failed = false;
+    std::lock_guard<std::mutex> lock(guard);
+    if (failed) return false;
+    failed = true;
+    struct statvfs fs{};
+    if (statvfs(NSTemporaryDirectory().fileSystemRepresentation, &fs) ||
+        uint64_t(fs.f_bavail)*fs.f_frsize < (4ull<<30)) return false;
+    NSString * ledger = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/freeane-attempts"];
+    NSData * old = [NSData dataWithContentsOfFile:ledger];
+    if (!old && [[NSFileManager defaultManager] fileExistsAtPath:ledger]) return false;
+    if (old.length >= 24) return false;
+    NSMutableData * next = [NSMutableData dataWithLength:old.length+1];
+    if (![next writeToFile:ledger atomically:YES]) return false;
+    failed = false;
+    return true;
+}
+#endif
 // A narrow program dispatches faster, a wide one amortizes better per row.
 constexpr int narrow_batch = 32, wide_batch = 128, wider_batch = 256, widest_batch = 512;
 
@@ -106,6 +137,12 @@ struct program {
         NSString * path = [NSTemporaryDirectory() stringByAppendingPathComponent:key];
         if (mkdir(path.fileSystemRepresentation, 0700)) { std::perror("FreeANE staging"); return false; }
         directory = path;
+#if TARGET_OS_IOS
+        if (!reserve_compile()) {
+            NSLog(@"FreeANE: iOS compile budget exhausted, storage low or ledger unavailable");
+            return false;
+        }
+#endif
         NSError * error = nil;
         if (![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
             ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {
@@ -181,9 +218,18 @@ uint64_t freeane_submissions(freeane_device * d) {
 }
 
 int freeane_supported(int n, int k) {
+#if TARGET_OS_IOS
+    return ios_enabled && ((k == 576 && (n == 192 || n == 576 || n == 1536)) || (n == 576 && k == 1536));
+#else
     // One IOSurface holds each operand; 256 MiB is the transfer limit.
     return n > 0 && k > 0 && int64_t(n)*k <= (1<<27);
+#endif
 }
+
+#if TARGET_OS_IOS
+extern "C" uint64_t freeane_ios_calls() { return ios_calls.load(); }
+extern "C" void freeane_ios_enable(bool enabled) { ios_enabled = enabled; }
+#endif
 
 // Build or reuse the compiled program for a shape and bind one plan to it.
 static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * weights, int n, int k, int cap) {
@@ -276,8 +322,10 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     std::lock_guard<std::mutex> lock(p->device->mutex);
     constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
     int tier = 0;
+#if !TARGET_OS_IOS
     while (tier < 3 && caps[tier] < m) ++tier;
     if (p->n > 16384) tier = std::min(tier, 1); // very wide matrices gain less from large row tiers
+#endif
     std::shared_ptr<binding> holder;
     for (; tier >= 0; --tier) {
         if (tier == 0) { holder = p->op; break; }
@@ -304,6 +352,9 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
+#if TARGET_OS_IOS
+        ++ios_calls;
+#endif
         if (!shape.result.transfer(shape.output.data(), true, size_t(rows))) return 0;
         for (int i = 0; i < rows; ++i) {
             if (!undo_row(shape.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;

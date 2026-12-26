@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.24)
+project(FreeANEPhone LANGUAGES C CXX OBJCXX)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" OR NOT EXISTS "${LLAMA}/ggml/src/ggml-freeane")
+    message(FATAL_ERROR "Use the iOS build script and freeane-fea/ios")
+endif()
+find_package(freeane CONFIG REQUIRED)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_FREEANE ON CACHE BOOL "" FORCE)
+foreach(flag GGML_OPENMP GGML_NATIVE GGML_METAL GGML_BLAS GGML_ACCELERATE
+             LLAMA_BUILD_COMMON LLAMA_BUILD_TESTS LLAMA_BUILD_EXAMPLES LLAMA_BUILD_TOOLS
+             LLAMA_BUILD_SERVER LLAMA_CURL)
+    set(${flag} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory("${LLAMA}" llama EXCLUDE_FROM_ALL)
+add_executable(FreeANEPhone MACOSX_BUNDLE main.mm)
+target_compile_options(FreeANEPhone PRIVATE -fobjc-arc -fobjc-arc-exceptions)
+target_link_libraries(FreeANEPhone PRIVATE llama ggml freeane::freeane "-framework UIKit")
+set_target_properties(FreeANEPhone PROPERTIES OBJCXX_STANDARD 17
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
+    XCODE_GENERATE_SCHEME YES XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY 1
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${BUNDLE_ID}"
+    XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES
+    XCODE_ATTRIBUTE_INFOPLIST_KEY_UILaunchScreen_Generation YES
+    XCODE_ATTRIBUTE_INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace YES
+    XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 1 XCODE_ATTRIBUTE_MARKETING_VERSION 0.1)

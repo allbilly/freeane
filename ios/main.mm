@@ -1,0 +1,199 @@
+#import <UIKit/UIKit.h>
+#include <CommonCrypto/CommonDigest.h>
+#include "freeane.h"
+#include "ggml-backend.h"
+#include "ggml-alloc.h"
+#include "llama.h"
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+extern "C" uint64_t freeane_ios_calls();
+extern "C" void freeane_ios_enable(bool);
+
+// Reuse one projection shape for both smoke tests. Distinct rows and
+// alternating output channels detect swapped operands and bad strides.
+static bool smoke(bool graph) {
+    constexpr int k = 576, n = 576, m = 32;
+    std::vector<uint16_t> w(n*k);
+    std::vector<float> x(m*k), y(m*n);
+    for (int i = 0; i < n; ++i) w[i*k+i%2] = 0x3800;
+    for (int i = 0; i < m; ++i) { x[i*k] = i+1; x[i*k+1] = -i-1; }
+    bool ok = false;
+    auto before = freeane_ios_calls();
+    if (!graph) {
+        auto d = freeane_open();
+        if (!d) return false;
+        ok = freeane_matmul(d, m, n, k, x.data(), w.data(), y.data());
+        freeane_close(d);
+    } else {
+        auto backend = ggml_backend_init_by_name("FreeANE", nullptr);
+        if (!backend) return false;
+        auto ctx = ggml_init({2<<20, nullptr, true});
+        auto a = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, k, n);
+        auto b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, m);
+        auto c = ggml_mul_mat(ctx, a, b);
+        auto g = ggml_new_graph(ctx);
+        ggml_build_forward_expand(g, c);
+        auto buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        if (buf && ggml_backend_supports_op(backend, c)) {
+            ggml_backend_tensor_set(a, w.data(), 0, ggml_nbytes(a));
+            ggml_backend_tensor_set(b, x.data(), 0, ggml_nbytes(b));
+            ok = ggml_backend_graph_compute(backend, g) == GGML_STATUS_SUCCESS;
+            if (ok) ggml_backend_tensor_get(c, y.data(), 0, ggml_nbytes(c));
+        }
+        if (buf) ggml_backend_buffer_free(buf);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+    for (int i = 0; i < m*n; ++i)
+        if (y[i] != (i/n+1)*(i%2 ? -0.5f : 0.5f)) return false;
+    return ok && freeane_ios_calls() > before;
+}
+
+static bool verify(NSString *path) {
+    FILE *f = fopen(path.fileSystemRepresentation, "rb");
+    if (!f) return false;
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+    std::vector<unsigned char> block(1<<20);
+    while (auto len = fread(block.data(), 1, block.size(), f))
+        CC_SHA256_Update(&sha, block.data(), (CC_LONG)len);
+    bool ok = !ferror(f);
+    fclose(f);
+    unsigned char hash[32];
+    CC_SHA256_Final(hash, &sha);
+    NSMutableString *hex = [NSMutableString string];
+    for (auto byte : hash) [hex appendFormat:@"%02x", byte];
+    return ok && [hex isEqualToString:@"5157ca60744d21631818364854ac8e4452e1b8022d2ab4c8a2f9cda2344afb30"];
+}
+
+static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens) {
+    freeane_ios_enable(ane);
+    auto before = freeane_ios_calls();
+    auto mp = llama_model_default_params();
+    mp.n_gpu_layers = 0; // GGML ACCEL devices participate on CPU layers
+    std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
+        llama_model_load_from_file(path.fileSystemRepresentation, mp), llama_model_free);
+    if (!model) return false;
+    auto cp = llama_context_default_params();
+    cp.n_ctx = 256;
+    cp.n_batch = cp.n_ubatch = 128;
+    cp.n_threads = cp.n_threads_batch = 2;
+    std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
+        llama_init_from_model(model.get(), cp), llama_free);
+    if (!ctx) return false;
+    auto vocab = llama_model_get_vocab(model.get());
+    const char prompt[] = "The history of the printing press begins with movable type in East Asia.";
+    llama_token ids[128];
+    int count = llama_tokenize(vocab, prompt, sizeof(prompt)-1, ids, 128, true, true);
+    if (count < 2 || count > 128) return false;
+    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
+        llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
+    if (!batch) return false;
+    llama_pos pos = 0;
+    for (int i = 0; i < 8; ++i) {
+        llama_batch_ext_clear(batch.get());
+        for (int j = 0; j < count; ++j, ++pos) {
+            int idx = llama_batch_ext_add_token(batch.get(), 0, ids[j]);
+            if (idx < 0) return false;
+            llama_batch_ext_set_pos(batch.get(), idx, &pos);
+        }
+        llama_batch_ext_set_output_logits(batch.get(), count-1, true);
+        if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get())) return false;
+        float *logits = llama_get_logits_ith(ctx.get(), -1);
+        if (!logits) return false;
+        ids[0] = static_cast<llama_token>(std::max_element(logits, logits+llama_vocab_n_tokens(vocab))-logits);
+        tokens.push_back(ids[0]);
+        count = 1;
+    }
+    // The final layer can prune to one row, which stays on CPU.
+    return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
+}
+
+static NSString *test(NSInteger index) {
+    freeane_ios_enable(true);
+    if (index < 2) return smoke(index == 1) ? @"PASS: exact FP16 projection" : @"FAIL: projection or runtime unavailable";
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/SmolLM2-135M-Instruct-F16.gguf"];
+    if (!verify(path)) return @"Missing or incorrect SmolLM2-135M-Instruct-F16.gguf in Documents";
+    std::vector<llama_token> cpu, ane;
+    if (!generate(path, false, cpu)) return @"FAIL: CPU reference";
+    if (!generate(path, true, ane)) return @"FAIL: inference or missing ANE submissions";
+    NSMutableString *text = [NSMutableString stringWithString:cpu == ane ? @"PASS" : @"FAIL: token mismatch"];
+    [text appendString:@"\nCPU:"];
+    for (auto id : cpu) [text appendFormat:@" %d", id];
+    [text appendString:@"\nANE:"];
+    for (auto id : ane) [text appendFormat:@" %d", id];
+    return text;
+}
+
+@interface Phone : UIViewController
+@end
+@implementation Phone {
+    UILabel *_status;
+    UIStackView *_stack;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    _stack = [UIStackView new];
+    _stack.axis = UILayoutConstraintAxisVertical;
+    _stack.spacing = 16;
+    _stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_stack.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [_stack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [_stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20]]];
+    for (NSString *title in @[@"1. FP16 matmul", @"2. GGML MUL_MAT", @"3. SmolLM2 CPU vs ANE"]) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.tag = _stack.arrangedSubviews.count;
+        [button setTitle:title forState:UIControlStateNormal];
+        [button addTarget:self action:@selector(run:) forControlEvents:UIControlEventTouchUpInside];
+        [_stack addArrangedSubview:button];
+    }
+    _status = [UILabel new];
+    _status.numberOfLines = 0;
+    _status.text = @"FreeANE research • private API\nRun in order. Stop on failure.";
+    [_stack addArrangedSubview:_status];
+}
+- (void)run:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    _stack.userInteractionEnabled = NO;
+    _status.text = @"Running… Keep the app open.";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            uint64_t before = freeane_ios_calls();
+            NSString *result = test(index);
+            NSString *text = [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
+            NSLog(@"FreeANE: %@", text);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_status.text = text;
+                self->_stack.userInteractionEnabled = YES;
+            });
+        }
+    });
+}
+@end
+
+@interface App : UIResponder <UIApplicationDelegate>
+@end
+@implementation App
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    llama_backend_init();
+    return YES;
+}
+@end
+@interface PhoneScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation PhoneScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [Phone new];
+    [self.window makeKeyAndVisible];
+}
+@end
+int main(int argc, char **argv) {
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class)); }
+}
