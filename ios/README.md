@@ -1,7 +1,12 @@
 # FreeANE iPhone research app
 
-Targets: iPhone 15 (A16) first, then iPhone SE 2 (A13), arm64 iOS 18+.
-Neither phone has been validated. This uses Apple's private AppleNeuralEngine
+Target: iPhone 15 (A16), arm64 iOS 18+, pending device validation.
+On iPhone SE 2 (`iPhone12,8`, A13), iOS 18.0's `ANECompilerService`
+reported `MIL is only supported for H13+ ANE architectures.` The app and
+runtime skip this device before compilation. This restriction applies to
+the private MIL path; it does not imply that the phone has no ANE.
+
+This uses Apple's private AppleNeuralEngine
 compiler and runtime, IOSurface, and the system driver. No custom iPhone
 driver or firmware is involved. Private APIs can change, return permission
 errors, or be unavailable. Use development signing on a research device only.

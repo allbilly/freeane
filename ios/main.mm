@@ -10,6 +10,7 @@
 
 extern "C" uint64_t freeane_ios_calls();
 extern "C" void freeane_ios_enable(bool);
+extern "C" const char * freeane_ios_incompatibility();
 
 // Reuse one projection shape for both smoke tests. Distinct rows and
 // alternating output channels detect swapped operands and bad strides.
@@ -156,6 +157,12 @@ static NSString *test(NSInteger index) {
     _status.numberOfLines = 0;
     _status.text = @"FreeANE research • private API\nRun in order. Stop on failure.";
     [_stack addArrangedSubview:_status];
+    if (const char *reason = freeane_ios_incompatibility()) {
+        for (UIView *item in _stack.arrangedSubviews)
+            if ([item isKindOfClass:UIButton.class]) ((UIButton *)item).enabled = NO;
+        _status.text = [NSString stringWithUTF8String:reason];
+        fprintf(stderr, "FreeANE: %s Skipping all compiler requests.\n", reason);
+    }
 }
 - (void)run:(UIButton *)sender {
     NSInteger index = sender.tag;

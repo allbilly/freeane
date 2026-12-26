@@ -5,6 +5,7 @@
 #if TARGET_OS_IOS
 #include <atomic>
 #include <sys/statvfs.h>
+#include <sys/utsname.h>
 #endif
 // See ngxson, llama.cpp PR #31969, ggml-ane-runtime.h (iOS SDK header).
 #import <IOSurface/IOSurfaceRef.h>
@@ -197,7 +198,21 @@ struct freeane_weight {
     mutable std::shared_ptr<binding> wide, wider, widest;
 };
 
+#if TARGET_OS_IOS
+extern "C" const char * freeane_ios_incompatibility() {
+    struct utsname info{};
+    if (uname(&info) == 0 && std::strcmp(info.machine, "iPhone12,8") == 0) {
+        return "iPhone SE 2 (A13): Apple's ANE compiler requires H13+ for MIL. "
+               "FreeANE cannot use this path on this device.";
+    }
+    return nullptr;
+}
+#endif
+
 freeane_device * freeane_open() {
+#if TARGET_OS_IOS
+    if (freeane_ios_incompatibility()) return nullptr;
+#endif
     @autoreleasepool {
         static void * framework = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW);
         @try {
