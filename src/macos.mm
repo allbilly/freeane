@@ -122,16 +122,32 @@ struct surface {
     id bind(NSDictionary * desc, size_t rows, size_t cols) {
         height = rows;
         width = cols*2;
-        stride = [desc[@"RowStride"] unsignedLongLongValue];
+        size_t ch = [desc[@"Channels"] unsignedLongLongValue];
+        size_t h = [desc[@"Height"] unsignedLongLongValue];
+        bool ch_major = (ch == rows && h == 1);
+        stride = [desc[ch_major ? @"PlaneStride" : @"RowStride"] unsignedLongLongValue];
         size_t bytes = [desc[@"BatchStride"] unsignedLongLongValue];
-        if (![desc[@"Type"] isEqual:@"Float16"] || [desc[@"Channels"] intValue] != 1 ||
-            [desc[@"Height"] unsignedLongLongValue] != rows || [desc[@"Width"] unsignedLongLongValue] != cols ||
+        if (![desc[@"Type"] isEqual:@"Float16"] || (!ch_major && (ch != 1 || h != rows)) ||
+            [desc[@"Width"] unsignedLongLongValue] != cols ||
             stride < width || bytes > (256u<<20) || stride > bytes/rows) return nil;
         ref = IOSurfaceCreate((__bridge CFDictionaryRef)@{
             (__bridge id)kIOSurfaceWidth:@(bytes), (__bridge id)kIOSurfaceHeight:@1,
             (__bridge id)kIOSurfaceBytesPerElement:@1, (__bridge id)kIOSurfaceBytesPerRow:@(bytes),
             (__bridge id)kIOSurfaceAllocSize:@(bytes)});
         return ref ? [api(@"_ANEIOSurfaceObject") objectWithIOSurface:ref] : nil;
+    }
+    bool transpose(const uint16_t * w, int n, int k) {
+        if (IOSurfaceLock(ref, 0, nullptr)) return false;
+        auto base = static_cast<char *>(IOSurfaceGetBaseAddress(ref));
+        if (base) {
+            for (int i = 0; i < n; i += 32) {
+                for (int j = 0; j < k; ++j) {
+                    auto dst = reinterpret_cast<uint16_t *>(base+j*stride);
+                    for (int r = i; r < std::min(i+32, n); ++r) dst[r] = w[r*k+j];
+                }
+            }
+        }
+        return !IOSurfaceUnlock(ref, 0, nullptr) && base;
     }
     bool transfer(void * data, bool read, size_t rows) {
         IOSurfaceLockOptions flags = read ? kIOSurfaceLockReadOnly : (IOSurfaceLockOptions)0;
@@ -180,7 +196,7 @@ struct program {
         cap = rows;
 #if FREEANE_IR
         if (freeane_use_anecir()) {
-        NSString *name = [NSString stringWithFormat:@"ir-%d-%d-%d", cap, n, k];
+        NSString *name = [NSString stringWithFormat:@"ir-p-%d-%d-%d", cap, n, k];
         NSURL *url = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:name isDirectory:YES];
         client = [api(@"_ANEClient") sharedConnection];
         model = [api(@"_ANEModel") modelAtURL:url key:@"net"];
@@ -215,9 +231,9 @@ struct program {
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
-             " bool ty = const()[name=string(\"ty\"), val=bool(true)];\n"
+             " bool ty = const()[name=string(\"ty\"), val=bool(false)];\n"
              " tensor<fp16,[1,1,%d,%d]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)"
-             "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,n,k,cap,n];
+             "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,k,n,cap,n];
         NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
         id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
         if (!desc) return false;
@@ -265,7 +281,7 @@ struct binding {
     id request = nil;
     bool build(const std::shared_ptr<program> & model, int n, int k) {
         owner = model;
-        id w = rhs.bind(owner->weights, size_t(n), size_t(k));
+        id w = rhs.bind(owner->weights, size_t(k), size_t(n));
         if (!w) return false;
         request = [api(@"_ANERequest") requestWithInputs:@[owner->x,w] inputIndices:@[@(owner->ix),@(owner->iw)]
                     outputs:@[owner->y] outputIndices:@[@0] procedureIndex:@0];
@@ -387,7 +403,7 @@ static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * w
     @autoreleasepool {
         @try {
             if (!op->build(model, n, k) ||
-                !op->rhs.transfer(const_cast<uint16_t *>(weights), false, size_t(n))) op = nullptr;
+                !op->rhs.transpose(weights, n, k)) op = nullptr;
         } @catch (NSException * ex) { NSLog(@"FreeANE bind %d rows: %@", cap, ex); op = nullptr; }
     }
     return op;
@@ -434,6 +450,29 @@ void freeane_weight_free(freeane_weight * p) {
 // representable inverse) runs eight lanes at a time.
 static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s) {
 #if defined(__aarch64__)
+    if (s.inv && s.shift >= -110) {
+        const float32x4_t inv = vdupq_n_f32(s.inv);
+        const uint16x8_t mask = vdupq_n_u16(0x7fffu);
+        uint16x8_t m0 = vdupq_n_u16(0), m1 = vdupq_n_u16(0);
+        int j = 0;
+        const auto * p = reinterpret_cast<const float16_t *>(src);
+        for (; j + 16 <= n; j += 16) {
+            const float16x8_t h0 = vld1q_f16(p + j);
+            const float16x8_t h1 = vld1q_f16(p + j + 8);
+            m0 = vmaxq_u16(m0, vandq_u16(vreinterpretq_u16_f16(h0), mask));
+            m1 = vmaxq_u16(m1, vandq_u16(vreinterpretq_u16_f16(h1), mask));
+            vst1q_f32(dst + j,      vmulq_f32(vcvt_f32_f16(vget_low_f16(h0)), inv));
+            vst1q_f32(dst + j + 4,  vmulq_f32(vcvt_high_f32_f16(h0), inv));
+            vst1q_f32(dst + j + 8,  vmulq_f32(vcvt_f32_f16(vget_low_f16(h1)), inv));
+            vst1q_f32(dst + j + 12, vmulq_f32(vcvt_high_f32_f16(h1), inv));
+        }
+        if (vmaxvq_u16(vmaxq_u16(m0, m1)) >= 0x7c00u) return false;
+        for (; j < n; ++j) {
+            dst[j] = float(src[j]) * s.inv;
+            if (!std::isfinite(dst[j])) return false;
+        }
+        return true;
+    }
     if (s.inv) {
         const float32x4_t inv = vdupq_n_f32(s.inv);
         const uint32x4_t magnitude = vdupq_n_u32(0x7fffffffu), infinity = vdupq_n_u32(0x7f800000u);
@@ -447,9 +486,7 @@ static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s
             bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v0), magnitude), infinity));
             bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v1), magnitude), infinity));
         }
-        uint32_t lanes[4];
-        vst1q_u32(lanes, bad);
-        if (lanes[0] | lanes[1] | lanes[2] | lanes[3]) return false;
+        if (vmaxvq_u32(bad)) return false;
         for (; j < n; ++j) {
             dst[j] = float(src[j]) * s.inv;
             if (!std::isfinite(dst[j])) return false;

@@ -44,12 +44,14 @@ inline bool row_peak(const float * x, int k, float & peak) {
     int j = 0;
 #if defined(__aarch64__)
     const uint32x4_t mask = vdupq_n_u32(0x7fffffffu);
-    uint32x4_t m0 = vdupq_n_u32(0), m1 = vdupq_n_u32(0);
-    for (; j + 8 <= k; j += 8) {
+    uint32x4_t m0 = vdupq_n_u32(0), m1 = vdupq_n_u32(0), m2 = vdupq_n_u32(0), m3 = vdupq_n_u32(0);
+    for (; j + 16 <= k; j += 16) {
         m0 = vmaxq_u32(m0, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j)), mask));
         m1 = vmaxq_u32(m1, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 4)), mask));
+        m2 = vmaxq_u32(m2, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 8)), mask));
+        m3 = vmaxq_u32(m3, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 12)), mask));
     }
-    max_u = vmaxvq_u32(vmaxq_u32(m0, m1));
+    max_u = vmaxvq_u32(vmaxq_u32(vmaxq_u32(m0, m1), vmaxq_u32(m2, m3)));
 #endif
     for (; j < k; ++j) {
         uint32_t bits;
@@ -79,8 +81,16 @@ bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
     if (!row_peak(x, k, peak)) return false;
     int shift = 0;
     if (peak) {
-        shift = std::ilogb(limit) - std::ilogb(peak);
-        if (std::ldexp(peak, shift) > limit) --shift;
+        uint32_t peak_u, lim_u;
+        std::memcpy(&peak_u, &peak, 4);
+        std::memcpy(&lim_u, &limit, 4);
+        if (peak_u >= 0x00800000u && lim_u >= 0x00800000u) {
+            shift = int(lim_u >> 23) - int(peak_u >> 23);
+            if ((peak_u & 0x7fffffu) > (lim_u & 0x7fffffu)) --shift;
+        } else {
+            shift = std::ilogb(limit) - std::ilogb(peak);
+            if (std::ldexp(peak, shift) > limit) --shift;
+        }
     }
     scale.shift = shift;
     scale.inv = (shift >= -126 && shift <= 126) ? pow2f(-shift) : 0.f;
@@ -98,9 +108,13 @@ inline void scale_copy(const float * x, int k, float factor, __fp16 * out) {
     int j = 0;
     const float32x4_t vf = vdupq_n_f32(factor);
     auto * dst = reinterpret_cast<float16_t *>(out);
-    for (; j + 8 <= k; j += 8) {
-        vst1_f16(dst + j, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j), vf)));
-        vst1_f16(dst + j + 4, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j + 4), vf)));
+    for (; j + 16 <= k; j += 16) {
+        const float16x8_t h0 = vcvt_high_f16_f32(vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j), vf)),
+                                                 vmulq_f32(vld1q_f32(x + j + 4), vf));
+        const float16x8_t h1 = vcvt_high_f16_f32(vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j + 8), vf)),
+                                                 vmulq_f32(vld1q_f32(x + j + 12), vf));
+        vst1q_f16(dst + j, h0);
+        vst1q_f16(dst + j + 8, h1);
     }
     for (; j < k; ++j) out[j] = static_cast<__fp16>(x[j]*factor);
 }

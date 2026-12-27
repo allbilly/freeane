@@ -52,7 +52,7 @@ def offline(source, name, required=()):
 
 # Use the actual Objective-C string literal rather than a second MIL generator.
 src = (root / "src/macos.mm").read_text().split("NSString * mil = [NSString stringWithFormat:", 1)[1]
-fmt = "".join(ast.literal_eval(s) for s in re.findall(r'"(?:\\.|[^"\\])*"', src.split(", cap,k,n,k,cap,n];", 1)[0]))
+fmt = "".join(ast.literal_eval(s) for s in re.findall(r'"(?:\\.|[^"\\])*"', src.split(", cap,k,k,n,cap,n];", 1)[0]))
 mil = run / "model.mil"
 mil.write_text(fmt % (32, 576, 576, 576, 32, 576))
 offline(mil, "freeane", ("h13",))
