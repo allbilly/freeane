@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
 project(FreeANEPhone LANGUAGES C CXX OBJCXX)
 option(ANECIR "Use private dynamic Espresso graphs on SE 2 or M1" OFF)
-option(TEST_MIL "Use MIL in the macOS ANECIR comparison harness" OFF)
+option(TEST_MIL "Use MIL in the shared throughput harness" OFF)
 set(IR_ROWS 32 CACHE STRING "Graph width (32/128; Mac also 256/512)")
-if(TEST_MIL AND (NOT ANECIR OR NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
-    message(FATAL_ERROR "TEST_MIL requires the macOS ANECIR harness")
+if(TEST_MIL AND NOT ANECIR)
+    message(FATAL_ERROR "TEST_MIL requires the ANECIR harness")
 endif()
 if(ANECIR AND NOT IR_ROWS MATCHES "^(32|128)$" AND
    NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND IR_ROWS MATCHES "^(256|512)$"))
@@ -23,7 +23,7 @@ if(PROBE_DIR)
         add_library(phone_coreml STATIC ../src/macos.mm ../src/matmul.cpp)
         target_compile_definitions(phone_coreml PUBLIC FREEANE_IR=1 IR_ROWS=${IR_ROWS})
         if(TEST_MIL)
-            target_compile_definitions(phone_coreml PRIVATE FREEANE_TEST_MIL=1)
+            target_compile_definitions(phone_coreml PUBLIC FREEANE_TEST_MIL=1)
         endif()
         target_link_libraries(phone_coreml PUBLIC "-framework IOSurface")
     else()
@@ -60,9 +60,11 @@ if(PROBE_DIR)
             set(ir_dest xcode)
             set(arch h12)
         endif()
-        add_custom_command(TARGET FreeANEPhone POST_BUILD
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/probe/ir.py"
-            "${PROBE_DIR}" "${ir_dest}" "${arch}" "${IR_ROWS}" VERBATIM)
+        if(NOT TEST_MIL)
+            add_custom_command(TARGET FreeANEPhone POST_BUILD
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/probe/ir.py"
+                "${PROBE_DIR}" "${ir_dest}" "${arch}" "${IR_ROWS}" VERBATIM)
+        endif()
     else()
         target_compile_definitions(ggml-freeane PRIVATE FREEANE_COREML_PROBE=1)
     endif()
@@ -90,3 +92,6 @@ set_target_properties(FreeANEPhone PROPERTIES OBJCXX_STANDARD 17
     XCODE_ATTRIBUTE_INFOPLIST_KEY_UILaunchScreen_Generation YES
     XCODE_ATTRIBUTE_INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace YES
     XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 1 XCODE_ATTRIBUTE_MARKETING_VERSION 0.1)
+if(TEST_MIL)
+    set_target_properties(FreeANEPhone PROPERTIES XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+endif()

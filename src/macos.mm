@@ -273,6 +273,13 @@ struct freeane_weight {
 
 #if TARGET_OS_IOS || FREEANE_IR
 extern "C" const char * freeane_ios_incompatibility() {
+#if TARGET_OS_IOS && FREEANE_TEST_MIL
+    struct utsname target{};
+    if (uname(&target) || std::strcmp(target.machine, "iPhone15,4") != 0)
+        return "CPU only. This MIL benchmark targets iPhone 15 (A16).";
+    if (@available(iOS 18.0, *)) return nullptr;
+    return "CPU only. This MIL benchmark requires iOS 18 or newer.";
+#endif
 #if FREEANE_IR
     return nullptr;
 #endif

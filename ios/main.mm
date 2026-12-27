@@ -98,7 +98,8 @@ static bool verify(NSString *path) {
     return ok && [hex isEqualToString:@"5157ca60744d21631818364854ac8e4452e1b8022d2ab4c8a2f9cda2344afb30"];
 }
 
-static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens) {
+static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens, NSMutableString *rates = nil) {
+    std::vector<double> pp, tg;
 #ifdef FREEANE_COREML_PROBE
     bool decode = freeane_probe_ffn() || [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--prefill-only"]) decode = false;
@@ -125,7 +126,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     cp.n_threads = 4;
     cp.n_threads_batch = 6;
 #endif
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"]) {
+    if (rates || [NSProcessInfo.processInfo.arguments containsObject:@"--throughput"]) {
         generated = 65;
         int threads = [NSProcessInfo.processInfo.environment[@"FREEANE_THREADS"] intValue];
         if (threads >= 1 && threads <= 8) cp.n_threads = cp.n_threads_batch = threads;
@@ -213,6 +214,10 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         count = 1;
     }
     fprintf(stderr, "%s pass %d rows %d prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", pass, rows, prefill, (generated-1)/decodeTime);
+    if (rates && pass) {
+        pp.push_back(prefill);
+        tg.push_back((generated-1)/decodeTime);
+    }
 #ifdef FREEANE_COREML_PROBE
 #if FREEANE_IR
     fprintf(stderr, "IR requests %llu\n", freeane_ios_calls()-before);
@@ -227,6 +232,11 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     // The final layer can prune to one row, which stays on CPU.
     return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
 #endif
+    }
+    if (rates && pp.size() == 3) {
+        std::sort(pp.begin(), pp.end());
+        std::sort(tg.begin(), tg.end());
+        [rates appendFormat:@"\n%s: %.1f prefill / %.1f decode tok/s", ane ? "Hybrid" : "CPU", pp[1], tg[1]];
     }
     return true;
 }
@@ -244,10 +254,18 @@ static NSString *test(NSInteger index) {
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/SmolLM2-135M-Instruct-F16.gguf"];
     if (!verify(path)) return @"Missing or incorrect SmolLM2-135M-Instruct-F16.gguf in Documents";
     std::vector<llama_token> cpu, ane;
-    if (!generate(path, false, cpu)) return @"FAIL: CPU reference";
-    if (!generate(path, true, ane)) return @"FAIL: inference or unexpected projection count";
+    NSMutableString *rates = nil;
+#if TARGET_OS_IOS && FREEANE_TEST_MIL
+    rates = [NSMutableString string];
+#endif
+    if (!generate(path, false, cpu, rates)) return @"FAIL: CPU reference";
+#if TARGET_OS_IOS && FREEANE_TEST_MIL
+    if (freeane_ios_incompatibility() || [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"])
+        return [NSString stringWithFormat:@"CPU only: %zu token positions generated%@", cpu.size(), rates];
+#endif
+    if (!generate(path, true, ane, rates)) return @"FAIL: inference or unexpected projection count";
     NSMutableString *text = [NSMutableString stringWithString:cpu == ane ? @"PASS" : @"FAIL: token mismatch"];
-    if (cpu.size() > 8) return [text stringByAppendingFormat:@": %zu token positions checked", cpu.size()];
+    if (cpu.size() > 8) return [text stringByAppendingFormat:@": %zu token positions checked%@", cpu.size(), rates ?: @""];
     [text appendString:@"\nCPU:"];
     for (auto id : cpu) [text appendFormat:@" %d", id];
     [text appendString:@"\nHybrid:"];
@@ -310,6 +328,17 @@ int main(int argc, char **argv) {
     _status.numberOfLines = 0;
     _status.text = @"FreeANE research • private API\nRun in order. Stop on failure.";
     [_stack addArrangedSubview:_status];
+#if FREEANE_TEST_MIL
+    for (UIButton *button in _stack.arrangedSubviews)
+        if ([button isKindOfClass:UIButton.class]) button.hidden = button.tag != 2;
+    UIButton *bench = (UIButton *)_stack.arrangedSubviews[2];
+    bool cpuOnly = freeane_ios_incompatibility() || [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"];
+    [bench setTitle:cpuOnly ? @"Run SmolLM2 on CPU" : @"Run SmolLM2 CPU vs ANE" forState:UIControlStateNormal];
+    _status.text = cpuOnly ? @"CPU only • 128 prompt + 64 decode" : @"A16 MIL • ANE prefill, CPU decode";
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"] ||
+        [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"]) [self run:bench];
+    return;
+#endif
     if (const char *reason = freeane_ios_incompatibility()) {
         for (UIView *item in _stack.arrangedSubviews)
             if ([item isKindOfClass:UIButton.class] && item.tag < 3) ((UIButton *)item).enabled = NO;
