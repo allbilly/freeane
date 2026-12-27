@@ -153,7 +153,7 @@ struct program {
     ~program() {
         @autoreleasepool {
             @try {
-#if FREEANE_IR
+#if FREEANE_IR && !FREEANE_TEST_MIL
                 if (loaded) [client unloadModel:model options:@{} qos:25 error:nullptr];
 #else
                 if (loaded) [model unloadWithQoS:21 error:nullptr];
@@ -165,7 +165,7 @@ struct program {
     }
     bool build(int n, int k, int rows) {
         cap = rows;
-#if FREEANE_IR
+#if FREEANE_IR && !FREEANE_TEST_MIL
         NSString *name = [NSString stringWithFormat:@"ir-%d-%d-%d", cap, n, k];
         NSURL *url = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:name isDirectory:YES];
         client = [api(@"_ANEClient") sharedConnection];
@@ -186,8 +186,10 @@ struct program {
         }
         fprintf(stderr, "ANECIR loaded %dx%d\n", n,k);
 #else
+#if !FREEANE_IR
         input.resize(cap*k);
         output.resize(cap*n);
+#endif
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
@@ -482,7 +484,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         @autoreleasepool {
             NSError * error = nil;
             @try {
-#if FREEANE_IR
+#if FREEANE_IR && !FREEANE_TEST_MIL
                 if (![shape.client evaluateWithModel:shape.model options:shape.options request:op.request qos:25 error:&error]) {
 #else
                 if (![shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {

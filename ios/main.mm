@@ -112,8 +112,12 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         llama_model_load_from_file(path.fileSystemRepresentation, mp), llama_model_free);
     if (!model) return false;
     auto cp = llama_context_default_params();
-    cp.n_ctx = 256;
-    cp.n_batch = cp.n_ubatch = 128;
+    int width = 128;
+#if FREEANE_IR && !TARGET_OS_IOS
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"]) width = IR_ROWS;
+#endif
+    cp.n_ctx = width+128;
+    cp.n_batch = cp.n_ubatch = width;
     cp.n_threads = cp.n_threads_batch = 2;
     int generated = 8;
 #if FREEANE_IR
@@ -135,6 +139,38 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         llama_init_from_model(model.get(), cp), llama_free);
     if (!ctx) return false;
     auto vocab = llama_model_get_vocab(model.get());
+#if FREEANE_IR && !TARGET_OS_IOS
+    NSString *wiki = NSProcessInfo.processInfo.environment[@"FREEANE_WIKI"];
+    if (wiki && width == 512) {
+        NSData *data = [NSData dataWithContentsOfFile:wiki];
+        std::vector<llama_token> words(data.length+8);
+        if (!data || llama_tokenize(vocab, (const char *)data.bytes, data.length,
+                                    words.data(), words.size(), true, true) < 2048) return false;
+        double loss = 0;
+        int nv = llama_vocab_n_tokens(vocab);
+        for (int c=0; c<4; ++c) {
+            llama_memory_clear(llama_get_memory(ctx.get()), true);
+            auto p = words.data()+512*c;
+            if (llama_vocab_get_add_bos(vocab)) p[0] = llama_vocab_bos(vocab);
+            auto b = llama_batch_get_one(p, 512);
+            int8_t flags[512] = {};
+            std::fill(flags+256, flags+511, 1);
+            b.logits = flags;
+            if (llama_decode(ctx.get(), b)) return false;
+            float *all = llama_get_logits(ctx.get());
+            if (!all) return false;
+            for (int i=256; i<511; ++i) {
+                auto a = all+(i-256)*nv;
+                double peak = *std::max_element(a,a+nv), sum = 0;
+                for (int j=0; j<nv; ++j) sum += std::exp(a[j]-peak);
+                loss += peak+std::log(sum)-a[p[i+1]];
+            }
+        }
+        double ppl = std::exp(loss/1020);
+        fprintf(stderr,"%s PPL %.6f calls %llu\n",ane?"Hybrid":"CPU",ppl,freeane_ios_calls()-before);
+        return std::isfinite(ppl) && freeane_ios_calls()-before == (ane ? 840 : 0);
+    }
+#endif
     int passes = 1;
 #ifdef FREEANE_COREML_PROBE
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--h12-timing"]) passes = 9;
@@ -144,12 +180,12 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     if (pass) llama_memory_clear(llama_get_memory(ctx.get()), true);
     before = freeane_ios_calls();
     const char prompt[] = "The history of the printing press begins with movable type in East Asia.";
-    llama_token ids[128];
-    int count = llama_tokenize(vocab, prompt, sizeof(prompt)-1, ids, 128, true, true);
-    if (count < 2 || count > 128) return false;
+    llama_token ids[512];
+    int count = llama_tokenize(vocab, prompt, sizeof(prompt)-1, ids, width, true, true);
+    if (count < 2 || count > width) return false;
     if (pass >= 5 || generated > 8) {
-        for (int j = count; j < 128; ++j) ids[j] = ids[j%count];
-        count = 128;
+        for (int j = count; j < width; ++j) ids[j] = ids[j%count];
+        count = width;
     }
     int rows = count;
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
@@ -229,6 +265,7 @@ int main(int argc, char **argv) {
         if ([NSProcessInfo.processInfo.arguments containsObject:@"--fp16"]) return !smoke(false);
         std::vector<llama_token> cpu, hybrid;
         if (!generate(path, false, cpu) || !generate(path, true, hybrid)) return 1;
+        if (cpu.empty()) return 0; // Perplexity mode scores logits directly.
         fprintf(stderr, "%zu tokens, match=%d\n", cpu.size(), cpu == hybrid);
         return cpu != hybrid;
     }
