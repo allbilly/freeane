@@ -13,6 +13,9 @@
 #include <vector>
 
 extern "C" uint64_t freeane_ios_calls();
+#if FREEANE_IR
+extern "C" void freeane_profile_report();
+#endif
 extern "C" void freeane_ios_enable(bool);
 extern "C" const char * freeane_ios_incompatibility();
 #ifdef FREEANE_COREML_PROBE
@@ -178,6 +181,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
 #if FREEANE_IR
     fprintf(stderr, "IR requests %llu\n", freeane_ios_calls()-before);
     const int tiles = (rows+IR_ROWS-1)/IR_ROWS;
+    freeane_profile_report();
     const int expected = decode ? 210*(tiles+generated-1) : 207*tiles;
     if (freeane_ios_calls()-before != (ane ? expected : 0)) return false;
 #else

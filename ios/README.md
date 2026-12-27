@@ -12,6 +12,26 @@ Override with `FREEANE_THREADS` (both) and `FREEANE_BATCH_THREADS`
 measurements below used two threads; reproduce that setting with
 `FREEANE_THREADS=2` in throughput mode for the longer decode test.
 
+Set `FREEANE_PROFILE=1` before launching to print per-pass microseconds
+per projection. Input includes row scaling and IOSurface access, evaluation
+includes the synchronous Apple runtime call and device work, and output
+includes IOSurface access, conversion and rescaling. The timer does not
+separate host dispatch from hardware latency. Leave profiling unset for TPS.
+
+On M1, alternating three launches per build against `fc7b2cb` gave these
+medians over nine warm passes per build (128 prompt tokens, 64 decode
+steps). Each launch matched 260 greedy token positions with CPU. Maximum
+RSS is the median of three `/usr/bin/time -l` process peaks.
+
+| ANECIR | Prompt tok/s | Decode tok/s | Combined compute ms | Max RSS MiB |
+|---|---:|---:|---:|---:|
+| Staged | 1503.85 | 169.62 | 462.45 | 701.4 |
+| Direct IOSurface conversion | 1516.64 | 170.24 | 460.57 | 501.2 |
+
+The single-tier path keeps weights in their bound surfaces and reuses
+evaluation options. CPU decode is unchanged. This measurement does not
+cover A13.
+
 The ANECIR build uses the system compiler and four legacy Espresso graphs
 with two runtime FP16 inputs each. It bypasses Core ML placement decisions.
 It does not load standalone HWX. Credit: Koan-Sin Tan's

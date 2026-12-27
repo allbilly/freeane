@@ -1,5 +1,24 @@
 #include "freeane.h"
 #include "scaling.h"
+#if FREEANE_IR
+#include <chrono>
+#include <cstdlib>
+namespace {
+using timer = std::chrono::steady_clock;
+struct ir_stats {
+    uint64_t input = 0, evaluate = 0, output = 0, count = 0;
+};
+ir_stats stats;
+const bool profiling = std::getenv("FREEANE_PROFILE") != nullptr;
+}
+extern "C" void freeane_profile_report() {
+    if (!profiling || !stats.count) return;
+    const double divisor = 1000.*stats.count;
+    fprintf(stderr, "IR profile %llu calls: input %.2f evaluate %.2f output %.2f us/call\n",
+            stats.count, stats.input/divisor, stats.evaluate/divisor, stats.output/divisor);
+    stats = {};
+}
+#endif
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 #if TARGET_OS_IOS || FREEANE_IR
@@ -79,6 +98,15 @@ struct surface {
     IOSurfaceRef ref = nullptr;
     size_t stride = 0, width = 0, height = 0;
     ~surface() { if (ref) CFRelease(ref); }
+#if FREEANE_IR
+    template<class Fn>
+    bool mapped(IOSurfaceLockOptions flags, Fn fn) {
+        if (stride % sizeof(__fp16) || IOSurfaceLock(ref, flags, nullptr)) return false;
+        auto base = static_cast<__fp16 *>(IOSurfaceGetBaseAddress(ref));
+        const bool ok = base && fn(base, stride/sizeof(__fp16));
+        return !IOSurfaceUnlock(ref, flags, nullptr) && ok;
+    }
+#endif
     id bind(NSDictionary * desc, size_t rows, size_t cols) {
         height = rows;
         width = cols*2;
@@ -110,6 +138,7 @@ struct surface {
 struct program {
 #if FREEANE_IR
     id<FreeANEPrivate> client = nil;
+    NSDictionary *options = @{};
 #endif
     id<FreeANEPrivate> model = nil;
     NSString * directory = nil;
@@ -118,7 +147,9 @@ struct program {
     surface lhs, result;
     id x = nil, y = nil, weights = nil;
     NSUInteger ix = 0, iw = 0;
+#if !FREEANE_IR
     std::vector<__fp16> input, output;
+#endif
     ~program() {
         @autoreleasepool {
             @try {
@@ -134,8 +165,6 @@ struct program {
     }
     bool build(int n, int k, int rows) {
         cap = rows;
-        input.resize(cap*k);
-        output.resize(cap*n);
 #if FREEANE_IR
         NSString *name = [NSString stringWithFormat:@"ir-%d-%d-%d", cap, n, k];
         NSURL *url = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:name isDirectory:YES];
@@ -157,6 +186,8 @@ struct program {
         }
         fprintf(stderr, "ANECIR loaded %dx%d\n", n,k);
 #else
+        input.resize(cap*k);
+        output.resize(cap*n);
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
@@ -351,7 +382,12 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     auto op = bind_plan(d, w, n, k, narrow_batch);
 #endif
     if (!op) return nullptr;
+#if FREEANE_IR
+    // The only tier already owns its weight IOSurface.
+    return new freeane_weight{d, n, k, 32736.f/bound, {}, op};
+#else
     return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
+#endif
 } catch (const std::exception & e) {
     std::fprintf(stderr, "FreeANE: prepare %dx%d: %s\n", n, k, e.what());
     return nullptr;
@@ -401,6 +437,9 @@ template<class Input>
 static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
+#if FREEANE_IR
+    auto & op = *p->op;
+#else
     constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
     int tier = 0;
 #if !TARGET_OS_IOS && !FREEANE_IR
@@ -415,19 +454,36 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         if (slot) { holder = slot; break; }
     }
     auto & op = *holder;
+#endif
     auto & shape = *op.owner;
     while (m) {
+#if FREEANE_IR
+        timer::time_point start, ready, done;
+        if (profiling) start = timer::now();
+#endif
         int rows = std::min(m, shape.cap);
+#if FREEANE_IR
+        row_scale scale[IR_ROWS];
+        if (!shape.lhs.mapped((IOSurfaceLockOptions)0, [&](__fp16 *base, size_t stride) {
+            for (int i = 0; i < rows; ++i)
+                if (!scale_row(x+i*p->k, p->k, p->limit, base+i*stride, scale[i])) return false;
+            return true;
+        })) return 0;
+#else
         row_scale scale[widest_batch];
         for (int i = 0; i < rows; ++i) {
             if (!scale_row(x+i*p->k, p->k, p->limit, shape.input.data()+i*p->k, scale[i])) return 0;
         }
         if (!shape.lhs.transfer(shape.input.data(), false, size_t(rows))) return 0;
+#endif
+#if FREEANE_IR
+        if (profiling) ready = timer::now();
+#endif
         @autoreleasepool {
             NSError * error = nil;
             @try {
 #if FREEANE_IR
-                if (![shape.client evaluateWithModel:shape.model options:@{} request:op.request qos:25 error:&error]) {
+                if (![shape.client evaluateWithModel:shape.model options:shape.options request:op.request qos:25 error:&error]) {
 #else
                 if (![shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
 #endif
@@ -436,14 +492,34 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
                 }
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
+#if FREEANE_IR
+        if (profiling) done = timer::now();
+#endif
         ++p->device->submissions;
 #if TARGET_OS_IOS || FREEANE_IR
         ++ios_calls;
 #endif
+#if FREEANE_IR
+        if (!shape.result.mapped(kIOSurfaceLockReadOnly, [&](const __fp16 *base, size_t stride) {
+            for (int i = 0; i < rows; ++i)
+                if (!undo_row(base+i*stride, y+i*p->n, p->n, scale[i])) return false;
+            return true;
+        })) return 0;
+#else
         if (!shape.result.transfer(shape.output.data(), true, size_t(rows))) return 0;
         for (int i = 0; i < rows; ++i) {
             if (!undo_row(shape.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;
         }
+#endif
+#if FREEANE_IR
+        if (profiling) {
+            auto ns = [](timer::duration d) { return std::chrono::duration_cast<std::chrono::nanoseconds>(d).count(); };
+            stats.input += ns(ready-start);
+            stats.evaluate += ns(done-ready);
+            stats.output += ns(timer::now()-done);
+            ++stats.count;
+        }
+#endif
         m -= rows;
         x += rows*p->k;
         y += rows*p->n;
