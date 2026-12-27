@@ -6,7 +6,7 @@ import shutil
 import sys
 
 root, dest, arch, rows = sys.argv[1:]
-if arch == "h12":
+if arch in ("h12", "h15"):
     dest = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["WRAPPER_NAME"]
 for n, k in ((576, 576), (192, 576), (1536, 576), (576, 1536)):
     wide = arch == "h13" and rows in ("256", "512")

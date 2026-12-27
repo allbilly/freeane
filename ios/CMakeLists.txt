@@ -58,9 +58,13 @@ if(PROBE_DIR)
             set(arch h13)
         else()
             set(ir_dest xcode)
-            set(arch h12)
+            if(TEST_MIL)
+                set(arch h15)
+            else()
+                set(arch h12)
+            endif()
         endif()
-        if(NOT TEST_MIL)
+        if(NOT TEST_MIL OR NOT host_probe)
             add_custom_command(TARGET FreeANEPhone POST_BUILD
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/probe/ir.py"
                 "${PROBE_DIR}" "${ir_dest}" "${arch}" "${IR_ROWS}" VERBATIM)
@@ -92,6 +96,3 @@ set_target_properties(FreeANEPhone PROPERTIES OBJCXX_STANDARD 17
     XCODE_ATTRIBUTE_INFOPLIST_KEY_UILaunchScreen_Generation YES
     XCODE_ATTRIBUTE_INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace YES
     XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 1 XCODE_ATTRIBUTE_MARKETING_VERSION 0.1)
-if(TEST_MIL)
-    set_target_properties(FreeANEPhone PROPERTIES XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
-endif()

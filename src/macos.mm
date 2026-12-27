@@ -65,6 +65,18 @@ extern "C" void freeane_profile_report() {
 
 namespace {
 #if TARGET_OS_IOS || FREEANE_IR
+#if FREEANE_IR
+extern "C" bool freeane_use_anecir() {
+#if TARGET_OS_IOS && FREEANE_TEST_MIL
+    static const bool enabled = [NSProcessInfo.processInfo.arguments containsObject:@"--anecir"];
+    return enabled;
+#elif FREEANE_TEST_MIL
+    return false;
+#else
+    return true;
+#endif
+}
+#endif
 // Limit the research app to four distinct MIL programs. Apple's separate
 // compiler cache is opaque. Reserve a persistent attempt before compiling,
 // including failures and interrupted runs.
@@ -153,11 +165,12 @@ struct program {
     ~program() {
         @autoreleasepool {
             @try {
-#if FREEANE_IR && !FREEANE_TEST_MIL
-                if (loaded) [client unloadModel:model options:@{} qos:25 error:nullptr];
-#else
-                if (loaded) [model unloadWithQoS:21 error:nullptr];
+#if FREEANE_IR
+                if (client) {
+                    if (loaded) [client unloadModel:model options:@{} qos:25 error:nullptr];
+                } else
 #endif
+                if (loaded) [model unloadWithQoS:21 error:nullptr];
             }
             @catch (NSException * ex) { NSLog(@"FreeANE unload: %@", ex); }
             if (directory) [[NSFileManager defaultManager] removeItemAtPath:directory error:nullptr];
@@ -165,7 +178,8 @@ struct program {
     }
     bool build(int n, int k, int rows) {
         cap = rows;
-#if FREEANE_IR && !FREEANE_TEST_MIL
+#if FREEANE_IR
+        if (freeane_use_anecir()) {
         NSString *name = [NSString stringWithFormat:@"ir-%d-%d-%d", cap, n, k];
         NSURL *url = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:name isDirectory:YES];
         client = [api(@"_ANEClient") sharedConnection];
@@ -178,14 +192,22 @@ struct program {
         NSDictionary *options = @{@"kANEFModelType":@"kANEFModelANECIR",
             @"kANEFCompilerOptionsFilenameKey":@"compiler_options_net.plist",
             @"kANEFNetPlistFilenameKey":@"net.plist",
-            @"kANEFTargetArchitectureKey":TARGET_OS_IOS ? @"h12" : @"h13"};
+            @"kANEFTargetArchitectureKey":TARGET_OS_IOS ?
+#if FREEANE_TEST_MIL
+                @"h15" :
+#else
+                @"h12" :
+#endif
+                @"h13"};
         NSError *error = nil;
         if (![client loadModel:model options:options qos:25 error:&error]) {
             NSLog(@"ANECIR load failed: %@", error);
             return false;
         }
         fprintf(stderr, "ANECIR loaded %dx%d\n", n,k);
-#else
+        } else
+#endif
+        {
 #if !FREEANE_IR
         input.resize(cap*k);
         output.resize(cap*n);
@@ -218,7 +240,7 @@ struct program {
             NSLog(@"FreeANE compile/load: %@", error);
             return false;
         }
-#endif
+        }
         loaded = true;
         NSDictionary * attrs = [model modelAttributes];
         NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
@@ -276,9 +298,9 @@ extern "C" const char * freeane_ios_incompatibility() {
 #if TARGET_OS_IOS && FREEANE_TEST_MIL
     struct utsname target{};
     if (uname(&target) || std::strcmp(target.machine, "iPhone15,4") != 0)
-        return "CPU only. This MIL benchmark targets iPhone 15 (A16).";
+        return "This benchmark requires iPhone 15 (A16).";
     if (@available(iOS 18.0, *)) return nullptr;
-    return "CPU only. This MIL benchmark requires iOS 18 or newer.";
+    return "This benchmark requires iOS 18 or newer.";
 #endif
 #if FREEANE_IR
     return nullptr;
@@ -491,11 +513,12 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         @autoreleasepool {
             NSError * error = nil;
             @try {
-#if FREEANE_IR && !FREEANE_TEST_MIL
-                if (![shape.client evaluateWithModel:shape.model options:shape.options request:op.request qos:25 error:&error]) {
-#else
-                if (![shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
+                BOOL ok =
+#if FREEANE_IR
+                    shape.client ? [shape.client evaluateWithModel:shape.model options:shape.options request:op.request qos:25 error:&error] :
 #endif
+                    [shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error];
+                if (!ok) {
                     NSLog(@"FreeANE evaluate: %@", error);
                     return 0;
                 }

@@ -95,6 +95,15 @@ to compile the graphs.
 
 Tested: iPhone SE 2 (A13), iOS 18.0, public Core ML fixed-weight path.
 The private path on iPhone 15 (A16) still needs device validation.
+
+For the iPhone 15 (`iPhone15,4`, iOS 18+) configure the iOS probe with
+`-DANECIR=ON -DTEST_MIL=ON -DIR_ROWS=128` and the prepared `PROBE_DIR`.
+Use `--throughput` for MIL and relaunch with `--throughput --anecir`
+for H15 Espresso. The choice is fixed per process. Each run compares
+CPU with ANE prefill and CPU decode (128 prompt tokens, 64 decode steps,
+one cold and three warm passes). Allow four private compilation attempts
+per launch under the existing shared ledger. No automatic backend retry.
+The four source graphs passed offline H15 compilation on Mac.
 On iPhone SE 2 (`iPhone12,8`, A13), iOS 18.0's `ANECompilerService`
 reported `MIL is only supported for H13+ ANE architectures.` The app and
 runtime skip private MIL compilation on this device. This restriction applies to

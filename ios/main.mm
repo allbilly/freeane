@@ -15,6 +15,7 @@
 extern "C" uint64_t freeane_ios_calls();
 #if FREEANE_IR
 extern "C" void freeane_profile_report();
+extern "C" bool freeane_use_anecir();
 #endif
 extern "C" void freeane_ios_enable(bool);
 extern "C" const char * freeane_ios_incompatibility();
@@ -259,10 +260,6 @@ static NSString *test(NSInteger index) {
     rates = [NSMutableString string];
 #endif
     if (!generate(path, false, cpu, rates)) return @"FAIL: CPU reference";
-#if TARGET_OS_IOS && FREEANE_TEST_MIL
-    if (freeane_ios_incompatibility() || [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"])
-        return [NSString stringWithFormat:@"CPU only: %zu token positions generated%@", cpu.size(), rates];
-#endif
     if (!generate(path, true, ane, rates)) return @"FAIL: inference or unexpected projection count";
     NSMutableString *text = [NSMutableString stringWithString:cpu == ane ? @"PASS" : @"FAIL: token mismatch"];
     if (cpu.size() > 8) return [text stringByAppendingFormat:@": %zu token positions checked%@", cpu.size(), rates ?: @""];
@@ -332,11 +329,16 @@ int main(int argc, char **argv) {
     for (UIButton *button in _stack.arrangedSubviews)
         if ([button isKindOfClass:UIButton.class]) button.hidden = button.tag != 2;
     UIButton *bench = (UIButton *)_stack.arrangedSubviews[2];
-    bool cpuOnly = freeane_ios_incompatibility() || [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"];
-    [bench setTitle:cpuOnly ? @"Run SmolLM2 on CPU" : @"Run SmolLM2 CPU vs ANE" forState:UIControlStateNormal];
-    _status.text = cpuOnly ? @"CPU only • 128 prompt + 64 decode" : @"A16 MIL • ANE prefill, CPU decode";
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"] ||
-        [NSProcessInfo.processInfo.arguments containsObject:@"--cpu-only"]) [self run:bench];
+    if (const char *reason = freeane_ios_incompatibility()) {
+        bench.enabled = NO;
+        _status.text = [NSString stringWithUTF8String:reason];
+        return;
+    }
+    [bench setTitle:@"Run SmolLM2 CPU vs ANE" forState:UIControlStateNormal];
+    _status.text = freeane_use_anecir() ? @"A16 ANECIR • ANE prefill, CPU decode" :
+                                         @"A16 MIL • ANE prefill, CPU decode";
+    fprintf(stderr, "%s\n", _status.text.UTF8String);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"]) [self run:bench];
     return;
 #endif
     if (const char *reason = freeane_ios_incompatibility()) {
