@@ -127,7 +127,8 @@ legacy(32, 576, 576, fixed=True)
 if "--h12" in sys.argv:
     for rows in (64, 96, 160, 256):
         legacy(rows, 576, 576, fixed=True)
-    legacy(128, 576, 576)
+    for n, k in ((576, 576), (192, 576), (1536, 576), (576, 1536)):
+        legacy(128, n, k)
 if failures:
     raise SystemExit(f"Compiler checks failed: {failures}")
 print(f"Optional phone build: PROBE_DIR={run} bash ios/build.sh")

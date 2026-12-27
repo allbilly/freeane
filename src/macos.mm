@@ -2,7 +2,7 @@
 #include "scaling.h"
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
 #include <atomic>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -25,6 +25,11 @@
 
 // Resolve private classes at runtime; do not link the private framework.
 @protocol FreeANEPrivate
++ (id)sharedConnection;
++ (id)modelAtURL:(NSURL *)url key:(NSString *)key;
+- (BOOL)loadModel:(id)m options:(NSDictionary *)o qos:(unsigned)q error:(NSError **)e;
+- (BOOL)unloadModel:(id)m options:(NSDictionary *)o qos:(unsigned)q error:(NSError **)e;
+- (BOOL)evaluateWithModel:(id)m options:(NSDictionary *)o request:(id)r qos:(unsigned)q error:(NSError **)e;
 + (unsigned)numANECores;
 + (id)modelWithMILText:(NSData *)text weights:(NSDictionary *)weights optionsPlist:(id)options;
 + (id)inMemoryModelWithDescriptor:(id)descriptor;
@@ -40,7 +45,7 @@
 @end
 
 namespace {
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
 // Limit the research app to four distinct MIL programs. Apple's separate
 // compiler cache is opaque. Reserve a persistent attempt before compiling,
 // including failures and interrupted runs.
@@ -103,6 +108,9 @@ struct surface {
 
 // Share a compiled MIL program per shape. Each plan binds its own weights.
 struct program {
+#if FREEANE_IR
+    id<FreeANEPrivate> client = nil;
+#endif
     id<FreeANEPrivate> model = nil;
     NSString * directory = nil;
     bool loaded = false;
@@ -113,7 +121,13 @@ struct program {
     std::vector<__fp16> input, output;
     ~program() {
         @autoreleasepool {
-            @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
+            @try {
+#if FREEANE_IR
+                if (loaded) [client unloadModel:model options:@{} qos:25 error:nullptr];
+#else
+                if (loaded) [model unloadWithQoS:21 error:nullptr];
+#endif
+            }
             @catch (NSException * ex) { NSLog(@"FreeANE unload: %@", ex); }
             if (directory) [[NSFileManager defaultManager] removeItemAtPath:directory error:nullptr];
         }
@@ -122,6 +136,27 @@ struct program {
         cap = rows;
         input.resize(cap*k);
         output.resize(cap*n);
+#if FREEANE_IR
+        NSString *name = [NSString stringWithFormat:@"ir-%d-%d-%d", cap, n, k];
+        NSURL *url = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:name isDirectory:YES];
+        client = [api(@"_ANEClient") sharedConnection];
+        model = [api(@"_ANEModel") modelAtURL:url key:@"net"];
+        if (!client || !model || cap != IR_ROWS) return false;
+#if TARGET_OS_IOS
+        if (!reserve_compile()) return false;
+#endif
+        // Legacy bundle keys documented by freedomtan/ane_pmu_profiler.
+        NSDictionary *options = @{@"kANEFModelType":@"kANEFModelANECIR",
+            @"kANEFCompilerOptionsFilenameKey":@"compiler_options_net.plist",
+            @"kANEFNetPlistFilenameKey":@"net.plist",
+            @"kANEFTargetArchitectureKey":TARGET_OS_IOS ? @"h12" : @"h13"};
+        NSError *error = nil;
+        if (![client loadModel:model options:options qos:25 error:&error]) {
+            NSLog(@"ANECIR load failed: %@", error);
+            return false;
+        }
+        fprintf(stderr, "ANECIR loaded %dx%d\n", n,k);
+#else
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
@@ -150,6 +185,7 @@ struct program {
             NSLog(@"FreeANE compile/load: %@", error);
             return false;
         }
+#endif
         loaded = true;
         NSDictionary * attrs = [model modelAttributes];
         NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
@@ -186,7 +222,11 @@ struct binding {
 struct freeane_device {
     std::mutex mutex;
     uint64_t submissions = 0;
+#if FREEANE_IR
+    std::map<std::tuple<int,int,int>, std::shared_ptr<program>> resident;
+#else
     std::map<std::tuple<int,int,int>, std::weak_ptr<program>> programs;
+#endif
 };
 
 struct freeane_weight {
@@ -198,8 +238,11 @@ struct freeane_weight {
     mutable std::shared_ptr<binding> wide, wider, widest;
 };
 
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
 extern "C" const char * freeane_ios_incompatibility() {
+#if FREEANE_IR
+    return nullptr;
+#endif
     struct utsname info{};
     if (uname(&info) == 0 && std::strcmp(info.machine, "iPhone12,8") == 0) {
         return "iPhone SE 2 (A13): Apple's ANE compiler requires H13+ for MIL. "
@@ -219,12 +262,23 @@ freeane_device * freeane_open() {
             if (!framework || ![api(@"_ANEDeviceInfo") numANECores] ||
                 ![NSClassFromString(@"_ANERequest") respondsToSelector:@selector(requestWithInputs:inputIndices:outputs:outputIndices:procedureIndex:)] ||
                 ![NSClassFromString(@"_ANEInMemoryModel") instancesRespondToSelector:@selector(evaluateWithQoS:options:request:error:)]) return nullptr;
+#if FREEANE_IR
+            static freeane_device shared;
+            return &shared;
+#else
             return new (std::nothrow) freeane_device;
+#endif
         } @catch (NSException * ex) { NSLog(@"FreeANE probe: %@", ex); return nullptr; }
     }
 }
 
-void freeane_close(freeane_device * d) { delete d; }
+void freeane_close(freeane_device * d) {
+#if FREEANE_IR
+    (void)d;
+#else
+    delete d;
+#endif
+}
 
 uint64_t freeane_submissions(freeane_device * d) {
     if (!d) return 0;
@@ -233,7 +287,7 @@ uint64_t freeane_submissions(freeane_device * d) {
 }
 
 int freeane_supported(int n, int k) {
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
     return ios_enabled && ((k == 576 && (n == 192 || n == 576 || n == 1536)) || (n == 576 && k == 1536));
 #else
     // One IOSurface holds each operand; 256 MiB is the transfer limit.
@@ -241,22 +295,30 @@ int freeane_supported(int n, int k) {
 #endif
 }
 
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
 extern "C" uint64_t freeane_ios_calls() { return ios_calls.load(); }
 extern "C" void freeane_ios_enable(bool enabled) { ios_enabled = enabled; }
 #endif
 
 // Build or reuse the compiled program for a shape and bind one plan to it.
 static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * weights, int n, int k, int cap) {
+#if FREEANE_IR
+    // Keep the four programs alive across model reloads on this device.
+    // The caller holds d->mutex, which also serializes shared I/O.
+    auto & model = d->resident[{n,k,cap}];
+#else
     auto & slot = d->programs[{n,k,cap}];
     auto model = slot.lock();
+#endif
     if (!model) {
         model = std::make_shared<program>();
         @autoreleasepool {
             @try { if (!model->build(n,k,cap)) model = nullptr; }
             @catch (NSException * ex) { NSLog(@"FreeANE build %d rows: %@", cap, ex); model = nullptr; }
         }
+#if !FREEANE_IR
         if (model) slot = model;
+#endif
     }
     if (!model) return nullptr;
     auto op = std::make_shared<binding>();
@@ -283,7 +345,11 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
         bound = std::max(bound, sum);
     }
     std::lock_guard<std::mutex> lock(d->mutex);
+#if FREEANE_IR
+    auto op = bind_plan(d, w, n, k, IR_ROWS);
+#else
     auto op = bind_plan(d, w, n, k, narrow_batch);
+#endif
     if (!op) return nullptr;
     return new freeane_weight{d, n, k, 32736.f/bound, {w, w+n*k}, op};
 } catch (const std::exception & e) {
@@ -337,7 +403,7 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     std::lock_guard<std::mutex> lock(p->device->mutex);
     constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
     int tier = 0;
-#if !TARGET_OS_IOS
+#if !TARGET_OS_IOS && !FREEANE_IR
     while (tier < 3 && caps[tier] < m) ++tier;
     if (p->n > 16384) tier = std::min(tier, 1); // very wide matrices gain less from large row tiers
 #endif
@@ -360,14 +426,18 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
         @autoreleasepool {
             NSError * error = nil;
             @try {
+#if FREEANE_IR
+                if (![shape.client evaluateWithModel:shape.model options:@{} request:op.request qos:25 error:&error]) {
+#else
                 if (![shape.model evaluateWithQoS:21 options:@{} request:op.request error:&error]) {
+#endif
                     NSLog(@"FreeANE evaluate: %@", error);
                     return 0;
                 }
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
-#if TARGET_OS_IOS
+#if TARGET_OS_IOS || FREEANE_IR
         ++ios_calls;
 #endif
         if (!shape.result.transfer(shape.output.data(), true, size_t(rows))) return 0;

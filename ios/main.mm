@@ -158,7 +158,14 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     }
     fprintf(stderr, "%s pass %d rows %d prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", pass, rows, prefill, 7/decodeTime);
 #ifdef FREEANE_COREML_PROBE
+#if FREEANE_IR
+    fprintf(stderr, "IR requests %llu\n", freeane_ios_calls()-before);
+    const int tiles = (rows+IR_ROWS-1)/IR_ROWS;
+    const int expected = decode ? 210*(tiles+7) : 207*tiles;
+    if (freeane_ios_calls()-before != (ane ? expected : 0)) return false;
+#else
     if (freeane_ios_calls() != before+(ane ? (freeane_probe_ffn() ? 10 : 7)*(decode ? 8 : 1) : 0)) return false;
+#endif
 #else
     // The final layer can prune to one row, which stays on CPU.
     return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
@@ -198,6 +205,7 @@ int main(int argc, char **argv) {
         NSString *path = @(argv[1]);
         if (!verify(path)) return 2;
         llama_backend_init();
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--fp16"]) return !smoke(false);
         std::vector<llama_token> cpu, hybrid;
         if (!generate(path, false, cpu) || !generate(path, true, hybrid)) return 1;
         fprintf(stderr, "%zu tokens, match=%d\n", cpu.size(), cpu == hybrid);
@@ -225,7 +233,11 @@ int main(int argc, char **argv) {
         [_stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20]]];
     NSArray *titles = @[@"1. FP16 matmul", @"2. GGML MUL_MAT", @"3. SmolLM2 CPU vs ANE"];
 #ifdef FREEANE_COREML_PROBE
+#if FREEANE_IR
+    titles = @[@"1. Dynamic FP16 matmul", @"2. GGML dynamic MUL_MAT", @"3. SmolLM2 (30 blocks)"];
+#else
     titles = @[@"1. Fixed FP16 matmul", @"2. GGML fixed MUL_MAT", @"3. SmolLM2 CPU vs hybrid (block 0)"];
+#endif
     titles = [titles arrayByAddingObject:@"Core ML baseline (public API)"];
     titles = [titles arrayByAddingObject:@"Core ML fixed projection"];
 #endif
@@ -251,6 +263,9 @@ int main(int argc, char **argv) {
         [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"] ?
         @"Block 0 including decode" : @"Block 0 prefill only. CPU decode.";
     NSArray *flags = @[@"--fp16", @"--ggml", @"--coreml-smollm", @"--coreml-matmul", @"--coreml-fixed"];
+#if FREEANE_IR
+    _status.text = @"ANECIR • dynamic weights, 30 blocks";
+#endif
     if (freeane_probe_ffn() || [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"])
         [self run:(UIButton *)_stack.arrangedSubviews[2]];
     else for (NSUInteger i = 0; i < flags.count; ++i) {
@@ -270,7 +285,7 @@ int main(int argc, char **argv) {
             uint64_t before = freeane_ios_calls();
             NSString *result = test(index);
 #ifdef FREEANE_COREML_PROBE
-            NSString *text = index >= 3 ? result : [NSString stringWithFormat:@"%@\nCore ML predictions: %llu", result, freeane_ios_calls()-before];
+            NSString *text = index >= 3 ? result : [NSString stringWithFormat:@"%@\nProjection calls: %llu", result, freeane_ios_calls()-before];
 #else
             NSString *text = [NSString stringWithFormat:@"%@\nANE submissions: %llu", result, freeane_ios_calls()-before];
 #endif

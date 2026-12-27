@@ -10,6 +10,7 @@ cmake --build .ci/ios --config Release --target install
 project=.ci/phone
 if [[ -n ${PROBE_DIR:-} ]]; then project=.ci/phone-probe; fi
 cmake -S ios -B "$project" "${flags[@]}" -DLLAMA="$llama" -DPROBE_DIR:PATH="${PROBE_DIR:-}" \
+    -DANECIR:BOOL="${ANECIR:-OFF}" -DIR_ROWS="${IR_ROWS:-32}" \
     -DBUNDLE_ID="${BUNDLE_ID:-org.freeane.research}" -Dfreeane_DIR="$PWD/.ci/prefix/lib/cmake/freeane"
 xcodebuild -project "$project/FreeANEPhone.xcodeproj" -target FreeANEPhone \
     -configuration Release -sdk iphoneos -jobs 4 CODE_SIGNING_ALLOWED=NO build

@@ -1,5 +1,53 @@
 # FreeANE iPhone research app
 
+## Dynamic weights on SE 2 and M1 (experimental private API)
+
+The ANECIR build uses the system compiler and four legacy Espresso graphs
+with two runtime FP16 inputs each. It bypasses Core ML placement decisions.
+It does not load standalone HWX. Credit: Koan-Sin Tan's
+[ANECIR loading example](https://github.com/freedomtan/ane_pmu_profiler)
+and [Espresso conversion workflow](https://github.com/freedomtan/coreml_to_ane_hwx).
+Requires the matching llama.cpp checkout specified below.
+
+Run the offline check below with `--h12` and export its printed `PROBE_DIR`.
+
+```sh
+ANECIR=ON IR_ROWS=128 bash ios/build.sh
+# Mac host comparison on M1
+cmake -G Ninja -S ios -B .ci/ir-host -DPROBE_DIR="$PROBE_DIR" \
+  -DLLAMA="$HOME/llama-freeane-ios" -DCMAKE_BUILD_TYPE=Release \
+  -DANECIR=ON -DIR_ROWS=128
+cmake --build .ci/ir-host --target FreeANEPhone
+.ci/ir-host/FreeANEPhone "$GGUF" --coreml-smollm --h12-timing
+```
+
+Use `IR_ROWS=32` for the narrow build. The Xcode project uses `h12` and
+the Mac harness `h13`. Sign the probe app and use the GGUF transfer steps
+below. Launch `--coreml-smollm` for prefill, `--h12-decode` to force all
+210 projections even for single tokens. With normal CPU decode, final
+layer pruning leaves 207 multi-row projections. `--h12-timing` repeats
+the prompts. Despite the historical flag name this mode uses `_ANEClient`.
+Each process retains its four programs and serializes IOSurface reuse.
+Include row count in bundle names to avoid stale programs across rebuilds.
+Each new phone process may consume four private ledger entries even when
+the system has cached a compilation. The 24-attempt limit still applies.
+
+On SE 2 the 32-row smoke test matched 18,432 values exactly. Forced decode
+used 1,680 successful evaluations (210 × 8), with 1,325 direct completions
+captured by syslog for that PID. All eight greedy IDs matched CPU. Decode
+fell to 6.05 tok/s vs 51.69 on CPU, so it remains opt-in. At 32 rows per
+request, median warm pp128 was 181.70 vs 397.15 CPU on SE 2 and 679.11
+vs 292.27 on M1. Both matched 72 positions. These are short local trials.
+
+With 128 rows per request, median warm pp128 (four passes) rose to
+542.51 vs 232.17 CPU on SE 2 and 1578.71 vs 306.22 CPU on M1. Both matched
+72 token positions. The SE 2 reported 1,863 evaluations over nine prompts;
+syslog captured 1,723 direct completions from the same PID. CPU performance
+varied between runs. The standalone M1 H13 HWX test using `net`, QoS 25 and
+`probe/precompiled.json` (performance stats mask 15) failed at stage 4,
+code 57, underlying status 23. The working runtime still requires Apple
+to compile the graphs.
+
 Tested: iPhone SE 2 (A13), iOS 18.0, public Core ML fixed-weight path.
 The private path on iPhone 15 (A16) still needs device validation.
 On iPhone SE 2 (`iPhone12,8`, A13), iOS 18.0's `ANECompilerService`
