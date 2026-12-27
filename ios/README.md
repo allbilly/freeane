@@ -32,6 +32,21 @@ The single-tier path keeps weights in their bound surfaces and reuses
 evaluation options. CPU decode is unchanged. This measurement does not
 cover A13.
 
+On the physical iPhone SE 2 (A13, iOS 18.0), the same `--throughput`
+workload with `--coreml-smollm` and two threads per phase produced:
+
+| Backend | Cold pp128 | Warm pp128 | Warm decode | Combined warm compute |
+|---|---:|---:|---:|---:|
+| CPU | 243.21 | 229.59 | 52.22 | 1743.89 ms |
+| ANECIR prefill + CPU decode | 156.49 | 585.56 | 67.07 | 1166.88 ms |
+
+Rates are tok/s. Warm columns are separate medians of three passes.
+CPU ran first. Both paths decode on CPU, so the decode difference cannot
+be attributed to ANE acceleration. All 260 token positions matched, and
+the app PID logged 828 successful direct ANE completions (207 per pass).
+The approved one-run build allowed four additional private loads, bringing
+the persistent ledger to 28. The source default remains 24.
+
 The ANECIR build uses the system compiler and four legacy Espresso graphs
 with two runtime FP16 inputs each. It bypasses Core ML placement decisions.
 It does not load standalone HWX. Credit: Koan-Sin Tan's
