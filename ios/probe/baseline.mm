@@ -9,7 +9,8 @@ NSString *baseline(NSURL *url, bool fixed) {
     config.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
     MLModel *model = [MLModel modelWithContentsOfURL:url configuration:config error:&error];
     if (!model) return error.localizedDescription;
-    MLMultiArray *lhs = [[MLMultiArray alloc] initWithShape:fixed ? @[@1,@576,@1,@128] : @[@1,@1,@32,@576]
+    NSNumber *rows = [NSProcessInfo.processInfo.arguments containsObject:@"--wide"] ? @128 : @32;
+    MLMultiArray *lhs = [[MLMultiArray alloc] initWithShape:fixed ? @[@1,@576,@1,@128] : @[@1,@1,rows,@576]
         dataType:MLMultiArrayDataTypeFloat32 error:&error];
     MLMultiArray *rhs = [[MLMultiArray alloc] initWithShape:@[@1,@1,@576,@576]
         dataType:MLMultiArrayDataTypeFloat32 error:&error];

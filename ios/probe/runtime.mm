@@ -48,13 +48,22 @@ static MLModel *load(int n, int k, const uint16_t *w) {
     if (models.count >= 11) return nil;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *cache = [fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+#if !TARGET_OS_IOS
+    cache = NSBundle.mainBundle.bundleURL;
+#endif
     NSURL *dest = [cache URLByAppendingPathComponent:[key stringByAppendingString:@".mlmodelc"]];
     NSError *error = nil;
     if (![fm fileExistsAtPath:dest.path]) {
+#if TARGET_OS_IOS
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--h12-timing"]) return nil;
+#endif
         struct statvfs fs{};
         if (statvfs(cache.fileSystemRepresentation, &fs) || uint64_t(fs.f_bavail)*fs.f_frsize < (4ull<<30))
             return nil;
         NSString *budget = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/coreml-attempts"];
+#if !TARGET_OS_IOS
+        budget = [cache.path stringByAppendingPathComponent:@"coreml-attempts"];
+#endif
         NSData *old = [NSData dataWithContentsOfFile:budget];
         if ((!old && [fm fileExistsAtPath:budget]) || old.length >= 12 ||
             ![[NSMutableData dataWithLength:old.length+1] writeToFile:budget atomically:YES]) return nil;
@@ -77,7 +86,9 @@ static MLModel *load(int n, int k, const uint16_t *w) {
     }
     MLModelConfiguration *config = [MLModelConfiguration new];
     config.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+    double start = NSProcessInfo.processInfo.systemUptime;
     MLModel *model = [MLModel modelWithContentsOfURL:dest configuration:config error:&error];
+    double loaded = NSProcessInfo.processInfo.systemUptime;
     if (!model) { NSLog(@"Core ML load: %@", error); return nil; }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block BOOL ane = NO;
@@ -90,6 +101,7 @@ static MLModel *load(int n, int k, const uint16_t *w) {
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20*NSEC_PER_SEC)) || !ane) return nil;
     models[key] = model;
+    fprintf(stderr, "Setup load %.3f plan %.3f ms\n", (loaded-start)*1000, (NSProcessInfo.processInfo.systemUptime-loaded)*1000);
     return model;
 }
 

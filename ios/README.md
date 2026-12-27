@@ -98,6 +98,51 @@ establish a general row multiple. Dynamic 128 also compiled offline.
 See [coreml_to_ane_hwx](https://github.com/freedomtan/coreml_to_ane_hwx/tree/7e888f0103e551697e0cf03335f513e41be6bace/hwx_dump)
 for parser references; its published register maps start at H13.
 
+### Warm inference comparison
+
+On iOS, first populate the compiled cache with `--h12-ffn`. Launch with
+`--h12-ffn --h12-timing` for a cache-only run. Add `--prefill-only` to
+leave decode on CPU. The first pass loads models and verifies placement
+once per weight digest per process. Only compiled files survive relaunch.
+Each pass clears KV memory, reusing the llama context and loaded models.
+The app compares 72 greedy token positions, including four 128-token
+prompts made by repeating the short prompt's IDs.
+
+Run the same probe on Apple silicon macOS from the FreeANE root:
+
+```sh
+cmake -G Ninja -S ios -B .ci/m1 -DPROBE_DIR="$PROBE_DIR" \
+  -DLLAMA="$HOME/llama-freeane-ios" -DCMAKE_BUILD_TYPE=Release
+cmake --build .ci/m1 --target FreeANEPhone
+.ci/m1/FreeANEPhone "$GGUF" --h12-ffn --h12-timing
+```
+
+Set `PROBE_DIR` to the absolute offline output directory and `GGUF` to the
+verified F16 file. The Mac uses the build directory for its own cache.
+Two CPU threads, CPU first, ten fixed projections, four warm passes per
+length. Medians in tok/s, decode measured after the 128-token prompt:
+
+| Device | Path | pp14 | pp128 | decode |
+|---|---|---:|---:|---:|
+| SE 2 | CPU | 204.22 | 240.60 | 53.69 |
+| SE 2 | Hybrid | 172.77 | 280.28 | 29.68 |
+| M1 | CPU | 265.12 | 279.44 | 132.28 |
+| M1 | Hybrid | 225.62 | 281.62 | 49.64 |
+
+All tokens matched. SE 2 first hybrid pp14 was 10.73 tok/s including
+981 ms load and 191 ms plan inspection. Logs for this PID captured 719
+successful direct requests for 720 predictions. In a separate prefill-only
+run, 90/90 were captured; SE 2 pp128 was 359.99 hybrid vs 362.82 CPU.
+Absolute rates varied widely across runs. These short samples include CPU
+work in all 30 blocks and cannot isolate ANE peak speed.
+
+With the `--h12` offline sweep, launch `--coreml-matmul --wide` to check
+128-row dynamic weights. SE 2 preferred CPU again. A separate M1 load
+test of the H13 dynamic HWX with key `net` and QoS 25 failed at stage 4
+(error 57, underlying status 23). Neither result establishes a usable
+dynamic path. `h12.projection576` in the ANE research branch generates
+only the fixed projection task section; it omits the container and weights.
+
 References: [Apple's model format comparison](https://apple.github.io/coremltools/docs-guides/source/comparing-ml-programs-and-neural-networks.html),
 [Koan-Sin Tan's Espresso compiler workflow](https://github.com/freedomtan/coreml_to_ane_hwx),
 [allbilly/ane offline MIL compiler](https://github.com/allbilly/ane/blob/main/gpt2/training/dump_hwx.m)

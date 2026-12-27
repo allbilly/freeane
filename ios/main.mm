@@ -1,4 +1,7 @@
+#import <Foundation/Foundation.h>
+#if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
+#endif
 #include <CommonCrypto/CommonDigest.h>
 #include "freeane.h"
 #include "ggml-backend.h"
@@ -95,7 +98,8 @@ static bool verify(NSString *path) {
 static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens) {
 #ifdef FREEANE_COREML_PROBE
     bool decode = freeane_probe_ffn() || [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"];
-    if (decode) setenv("FREEANE_FORCE_MATMUL", "1", 1);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--prefill-only"]) decode = false;
+    setenv("FREEANE_FORCE_MATMUL", decode ? "1" : "0", 1);
 #endif
     freeane_ios_enable(ane);
     auto before = freeane_ios_calls();
@@ -112,10 +116,22 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         llama_init_from_model(model.get(), cp), llama_free);
     if (!ctx) return false;
     auto vocab = llama_model_get_vocab(model.get());
+    int passes = 1;
+#ifdef FREEANE_COREML_PROBE
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--h12-timing"]) passes = 9;
+#endif
+    for (int pass = 0; pass < passes; ++pass) {
+    if (pass) llama_memory_clear(llama_get_memory(ctx.get()), true);
+    before = freeane_ios_calls();
     const char prompt[] = "The history of the printing press begins with movable type in East Asia.";
     llama_token ids[128];
     int count = llama_tokenize(vocab, prompt, sizeof(prompt)-1, ids, 128, true, true);
     if (count < 2 || count > 128) return false;
+    if (pass >= 5) {
+        for (int j = count; j < 128; ++j) ids[j] = ids[j%count];
+        count = 128;
+    }
+    int rows = count;
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
     if (!batch) return false;
@@ -140,18 +156,23 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         tokens.push_back(ids[0]);
         count = 1;
     }
-    fprintf(stderr, "%s prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", prefill, 7/decodeTime);
+    fprintf(stderr, "%s pass %d rows %d prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", pass, rows, prefill, 7/decodeTime);
 #ifdef FREEANE_COREML_PROBE
-    return freeane_ios_calls() == before+(ane ? (freeane_probe_ffn() ? 80 : decode ? 56 : 7) : 0);
+    if (freeane_ios_calls() != before+(ane ? (freeane_probe_ffn() ? 10 : 7)*(decode ? 8 : 1) : 0)) return false;
 #else
     // The final layer can prune to one row, which stays on CPU.
     return ane ? freeane_ios_calls() >= before+29*7 : freeane_ios_calls() == before;
 #endif
+    }
+    return true;
 }
 
 static NSString *test(NSInteger index) {
 #ifdef FREEANE_COREML_PROBE
-    if (index == 3) return baseline([NSBundle.mainBundle URLForResource:@"projection" withExtension:@"mlmodelc"], false);
+    if (index == 3) {
+        NSString *name = [NSProcessInfo.processInfo.arguments containsObject:@"--wide"] ? @"wide" : @"projection";
+        return baseline([NSBundle.mainBundle URLForResource:name withExtension:@"mlmodelc"], false);
+    }
     if (index == 4) return baseline([NSBundle.mainBundle URLForResource:@"fixed" withExtension:@"mlmodelc"], true);
 #endif
     freeane_ios_enable(true);
@@ -162,6 +183,7 @@ static NSString *test(NSInteger index) {
     if (!generate(path, false, cpu)) return @"FAIL: CPU reference";
     if (!generate(path, true, ane)) return @"FAIL: inference or unexpected projection count";
     NSMutableString *text = [NSMutableString stringWithString:cpu == ane ? @"PASS" : @"FAIL: token mismatch"];
+    if (cpu.size() > 8) return [text stringByAppendingFormat:@": %zu token positions checked", cpu.size()];
     [text appendString:@"\nCPU:"];
     for (auto id : cpu) [text appendFormat:@" %d", id];
     [text appendString:@"\nHybrid:"];
@@ -169,6 +191,20 @@ static NSString *test(NSInteger index) {
     return text;
 }
 
+#if !TARGET_OS_IOS
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc < 2) return 2;
+        NSString *path = @(argv[1]);
+        if (!verify(path)) return 2;
+        llama_backend_init();
+        std::vector<llama_token> cpu, hybrid;
+        if (!generate(path, false, cpu) || !generate(path, true, hybrid)) return 1;
+        fprintf(stderr, "%zu tokens, match=%d\n", cpu.size(), cpu == hybrid);
+        return cpu != hybrid;
+    }
+}
+#else
 @interface Phone : UIViewController
 @end
 @implementation Phone {
@@ -211,7 +247,7 @@ static NSString *test(NSInteger index) {
         fprintf(stderr, "FreeANE: %s Skipping private MIL requests.\n", reason);
     }
 #ifdef FREEANE_COREML_PROBE
-    _status.text = freeane_probe_ffn() ? @"Block 0 + block 1 FFN, including decode" :
+    _status.text = freeane_probe_ffn() ? @"Block 0 + block 1 FFN" :
         [NSProcessInfo.processInfo.arguments containsObject:@"--h12-decode"] ?
         @"Block 0 including decode" : @"Block 0 prefill only. CPU decode.";
     NSArray *flags = @[@"--fp16", @"--ggml", @"--coreml-smollm", @"--coreml-matmul", @"--coreml-fixed"];
@@ -270,3 +306,4 @@ static NSString *test(NSInteger index) {
 int main(int argc, char **argv) {
     @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class)); }
 }
+#endif
