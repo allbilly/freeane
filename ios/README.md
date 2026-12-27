@@ -2,6 +2,16 @@
 
 ## Dynamic weights on SE 2 and M1 (experimental private API)
 
+For sustained throughput use the 128-row M1 build below with
+`.ci/ir-host/FreeANEPhone "$GGUF" --throughput`. It runs CPU and hybrid
+inference with 128 prompt tokens, 64 decode steps, one cold and three
+warm passes per backend, comparing all 260 token positions. The M1
+ANECIR harness defaults to six batch threads and four decode threads.
+Override with `FREEANE_THREADS` (both) and `FREEANE_BATCH_THREADS`
+(batch only) in throughput mode. iOS retains two threads. Earlier M1
+measurements below used two threads; reproduce that setting with
+`FREEANE_THREADS=2` in throughput mode for the longer decode test.
+
 The ANECIR build uses the system compiler and four legacy Espresso graphs
 with two runtime FP16 inputs each. It bypasses Core ML placement decisions.
 It does not load standalone HWX. Credit: Koan-Sin Tan's

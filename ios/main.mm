@@ -112,6 +112,22 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     cp.n_ctx = 256;
     cp.n_batch = cp.n_ubatch = 128;
     cp.n_threads = cp.n_threads_batch = 2;
+    int generated = 8;
+#if FREEANE_IR
+#if !TARGET_OS_IOS
+    cp.n_threads = 4;
+    cp.n_threads_batch = 6;
+#endif
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--throughput"]) {
+        generated = 65;
+        int threads = [NSProcessInfo.processInfo.environment[@"FREEANE_THREADS"] intValue];
+        if (threads >= 1 && threads <= 8) cp.n_threads = cp.n_threads_batch = threads;
+        int batchThreads = [NSProcessInfo.processInfo.environment[@"FREEANE_BATCH_THREADS"] intValue];
+        if (batchThreads >= 1 && batchThreads <= 8) cp.n_threads_batch = batchThreads;
+        fprintf(stderr, "Throughput: %d batch threads, %d decode threads, %d decode steps\n",
+                cp.n_threads_batch, cp.n_threads, generated-1);
+    }
+#endif
     std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
         llama_init_from_model(model.get(), cp), llama_free);
     if (!ctx) return false;
@@ -119,6 +135,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     int passes = 1;
 #ifdef FREEANE_COREML_PROBE
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--h12-timing"]) passes = 9;
+    if (generated > 8) passes = 4;
 #endif
     for (int pass = 0; pass < passes; ++pass) {
     if (pass) llama_memory_clear(llama_get_memory(ctx.get()), true);
@@ -127,7 +144,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     llama_token ids[128];
     int count = llama_tokenize(vocab, prompt, sizeof(prompt)-1, ids, 128, true, true);
     if (count < 2 || count > 128) return false;
-    if (pass >= 5) {
+    if (pass >= 5 || generated > 8) {
         for (int j = count; j < 128; ++j) ids[j] = ids[j%count];
         count = 128;
     }
@@ -137,7 +154,7 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
     if (!batch) return false;
     llama_pos pos = 0;
     double prefill = 0, decodeTime = 0;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < generated; ++i) {
         llama_batch_ext_clear(batch.get());
         for (int j = 0; j < count; ++j, ++pos) {
             int idx = llama_batch_ext_add_token(batch.get(), 0, ids[j]);
@@ -156,12 +173,12 @@ static bool generate(NSString *path, bool ane, std::vector<llama_token> &tokens)
         tokens.push_back(ids[0]);
         count = 1;
     }
-    fprintf(stderr, "%s pass %d rows %d prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", pass, rows, prefill, 7/decodeTime);
+    fprintf(stderr, "%s pass %d rows %d prefill %.2f decode %.2f tok/s\n", ane ? "Hybrid" : "CPU", pass, rows, prefill, (generated-1)/decodeTime);
 #ifdef FREEANE_COREML_PROBE
 #if FREEANE_IR
     fprintf(stderr, "IR requests %llu\n", freeane_ios_calls()-before);
     const int tiles = (rows+IR_ROWS-1)/IR_ROWS;
-    const int expected = decode ? 210*(tiles+7) : 207*tiles;
+    const int expected = decode ? 210*(tiles+generated-1) : 207*tiles;
     if (freeane_ios_calls()-before != (ane ? expected : 0)) return false;
 #else
     if (freeane_ios_calls() != before+(ane ? (freeane_probe_ffn() ? 10 : 7)*(decode ? 8 : 1) : 0)) return false;
