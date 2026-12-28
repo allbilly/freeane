@@ -49,14 +49,15 @@ struct surface {
         const bool ok = base && fn(base, stride/sizeof(__fp16));
         return !IOSurfaceUnlock(ref, flags, nullptr) && ok;
     }
-    id bind(NSDictionary * desc, size_t rows, size_t cols) {
+    id bind(NSDictionary * desc, size_t rows, size_t cols, size_t channels = 1) {
         height = rows;
         width = cols*2;
         stride = [desc[@"RowStride"] unsignedLongLongValue];
         size_t bytes = [desc[@"BatchStride"] unsignedLongLongValue];
-        if (![desc[@"Type"] isEqual:@"Float16"] || [desc[@"Channels"] intValue] != 1 ||
+        if (![desc[@"Type"] isEqual:@"Float16"] || [desc[@"Channels"] unsignedLongLongValue] != channels ||
             [desc[@"Height"] unsignedLongLongValue] != rows || [desc[@"Width"] unsignedLongLongValue] != cols ||
-            stride < width || bytes > (256u<<20) || stride > bytes/rows) return nil;
+            stride < width || bytes > (256u<<20) || stride > bytes/rows/channels ||
+            (channels > 1 && [desc[@"PlaneStride"] unsignedLongLongValue] != stride*rows)) return nil;
         ref = IOSurfaceCreate((__bridge CFDictionaryRef)@{
             (__bridge id)kIOSurfaceWidth:@(bytes), (__bridge id)kIOSurfaceHeight:@1,
             (__bridge id)kIOSurfaceBytesPerElement:@1, (__bridge id)kIOSurfaceBytesPerRow:@(bytes),
@@ -117,7 +118,12 @@ struct program {
              " tensor<fp16,[1,1,%d,%d]> product = matmul(x=lhs,y=rhs,transpose_x=tx,transpose_y=ty)"
              "[name=string(\"product\")];\n } -> (product);\n}\n", cap,k,packed?k:n,packed?n:k,packed?@"false":@"true",cap,n];
         NSData * text = [mil dataUsingEncoding:NSUTF8StringEncoding];
-        id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:@{} optionsPlist:nil];
+        if (!compile(text, nil)) return false;
+        return bind_linear(n, k);
+    }
+    bool compile(NSData * text, NSData * blob) {
+        NSDictionary * files = blob ? @{@"@model_path/weights.bin":@{@"offset":@0,@"data":blob}} : @{};
+        id desc = [api(@"_ANEInMemoryModelDescriptor") modelWithMILText:text weights:files optionsPlist:nil];
         if (!desc) return false;
         model = [api(@"_ANEInMemoryModel") inMemoryModelWithDescriptor:desc];
         NSString * key = [model hexStringIdentifier];
@@ -127,12 +133,16 @@ struct program {
         if (mkdir(path.fileSystemRepresentation, 0700)) { std::perror("FreeANE staging"); return false; }
         directory = path;
         NSError * error = nil;
-        if (![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
+        if ((blob && ![blob writeToFile:[path stringByAppendingPathComponent:@"weights.bin"] atomically:YES]) ||
+            ![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
             ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {
             NSLog(@"FreeANE compile/load: %@", error);
             return false;
         }
         loaded = true;
+        return true;
+    }
+    bool bind_linear(int n, int k) {
         NSDictionary * attrs = [model modelAttributes];
         NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
         NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
@@ -193,6 +203,9 @@ freeane_device * freeane_open() {
 }
 
 void freeane_close(freeane_device * d) { delete d; }
+#ifdef FREEANE_WHISPER
+#include "whisper_macos.inc"
+#endif
 
 uint64_t freeane_submissions(freeane_device * d) {
     if (!d) return 0;

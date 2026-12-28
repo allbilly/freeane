@@ -18,6 +18,10 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      fused_whisper:
+        description: Run experimental fused encoder gate with runner-provided base bundle
+        type: boolean
+        default: false
       llama_commit:
         description: Full llama.cpp commit SHA (defaults to the freeane-pr1 branch tip)
         type: string
@@ -179,6 +183,33 @@ jobs:
         run: |
           test "$(git -C .ci/baseline rev-parse HEAD)" = "$BASELINE_COMMIT"
           bash scripts/ci_llamacpp.sh .ci/baseline --ops-only 2>&1 | tee .ci/results/baseline.log
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_dispatch' && inputs.fused_whisper
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: c331e9ca30b539cb5104150cabd654b6d6cd011c
+          path: .ci/whisper-fused
+          persist-credentials: false
+      - name: Fused Whisper benchmark and numerical gate
+        if: github.event_name == 'workflow_dispatch' && inputs.fused_whisper
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          git -C .ci/whisper-fused apply "$PWD/scripts/whisper-fused.patch"
+          bash scripts/build_fused.sh .ci/whisper-fused
+          bundle="$HOME/.local/share/freeane"
+          if [[ $(uname) == Darwin ]]; then
+            model=$(python3 -c 'from scripts.ci_whisper import model;print(model())')
+            bundle="$bundle/base.en"
+          else
+            model="$HOME/ane/whisper/models/ggml-base.bin"
+            bundle="$bundle/base"
+          fi
+          read -ra plugins <<< "$(cat .ci/fused-backends)"
+          python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+            --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
+            --encoder "$bundle" --strict --matmul .ci/dl/bin/libggml-freeane.so \
+            "${plugins[@]}" 2>&1 | tee .ci/results/fused.log
       - name: Collect diagnostics
         if: always() && steps.revision.outcome == 'success'
         run: |

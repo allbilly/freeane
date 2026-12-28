@@ -1,0 +1,99 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index c5f6977..5a76dbe 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -258,3 +258,9 @@ if (BUILD_SHARED_LIBS)
+     set_target_properties(parakeet PROPERTIES POSITION_INDEPENDENT_CODE ON)
+     target_compile_definitions(parakeet PRIVATE PARAKEET_SHARED PARAKEET_BUILD)
+ endif()
++option(WHISPER_FREEANE "Experimental fused FreeANE encoder" OFF)
++if(WHISPER_FREEANE)
++    find_package(freeane CONFIG REQUIRED)
++    target_link_libraries(whisper PRIVATE freeane::freeane)
++    target_compile_definitions(whisper PRIVATE WHISPER_USE_FREEANE)
++endif()
+diff --git a/src/whisper.cpp b/src/whisper.cpp
+index 5979ba0..549218e 100644
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -12,6 +12,9 @@
+ #endif
+
+ #include "aneforge/whisper-aneforge.h"
++#ifdef WHISPER_USE_FREEANE
++#include <freeane_whisper.h>
++#endif
+
+ #ifdef WHISPER_USE_OPENVINO
+ #include "openvino/whisper-openvino-encoder.h"
+@@ -882,6 +885,10 @@ struct whisper_state {
+ #endif
+
+     whisper_aneforge_context * ctx_aneforge = nullptr;
++#ifdef WHISPER_USE_FREEANE
++    freeane_encoder * fused = nullptr;
++    int fused_runs = 0;
++#endif
+
+ #ifdef WHISPER_USE_OPENVINO
+     whisper_openvino_context * ctx_openvino = nullptr;
+@@ -2004,6 +2011,9 @@ static bool whisper_encode_external(const whisper_state & wstate) {
+ #endif
+
+     const bool use_aneforge = wstate.ctx_aneforge != nullptr;
++#ifdef WHISPER_USE_FREEANE
++    if (wstate.fused) return true;
++#endif
+
+     return use_coreml || use_openvino || use_vitisai || use_aneforge;
+ }
+@@ -2456,6 +2466,17 @@ static bool whisper_encode_internal(
+         } else {
+             ggml_backend_sched_reset(sched);
+
++#ifdef WHISPER_USE_FREEANE
++            if (wstate.fused) {
++                if (mel->ne[0] != 3000 || mel->ne[1] != 80 ||
++                    !freeane_encoder_run(wstate.fused, wstate.inp_mel.data(), wstate.inp_mel.size(),
++                                         (float *) wstate.embd_enc->data, ggml_nelements(wstate.embd_enc))) {
++                    WHISPER_LOG_ERROR("FreeANE encoder failed; requires full audio context\n");
++                    return false;
++                }
++                ++wstate.fused_runs;
++            } else
++#endif
+             if (wstate.ctx_aneforge != nullptr) {
+                 whisper_aneforge_encode(wstate.ctx_aneforge, mel->ne[0], mel->ne[1], (float *) mel->data, (float *) wstate.embd_enc->data);
+             } else {
+@@ -3558,6 +3579,18 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+     }
+ #endif
+
++#ifdef WHISPER_USE_FREEANE
++    if (const char * dir = getenv("FREEANE_ENCODER")) {
++        const auto & hp = ctx->model.hparams;
++        if (ctx->params.use_gpu || getenv("ANEFORGE_ENCODER") || whisper_encode_external(*state) ||
++            hp.n_mels != 80 || hp.n_audio_ctx != 1500 ||
++            !(state->fused = freeane_encoder_open(dir, hp.n_audio_state, hp.n_audio_layer))) {
++            WHISPER_LOG_ERROR("FreeANE encoder unavailable: check bundle and disable GPU/other encoders\n");
++            whisper_free_state(state);
++            return nullptr;
++        }
++    }
++#endif
+     if (const char * aneforge_dir = getenv("ANEFORGE_ENCODER")) {
+         WHISPER_LOG_INFO("%s: loading ANEForge encoder from '%s'\n", __func__, aneforge_dir);
+         WHISPER_LOG_INFO("%s: compiling for the ANE (one time) ...\n", __func__);
+@@ -3945,6 +3978,12 @@ void whisper_free_state(struct whisper_state * state) {
+         }
+ #endif
+
++#ifdef WHISPER_USE_FREEANE
++        if (state->fused) {
++            WHISPER_LOG_INFO("FreeANE fused encoder: %d completed submissions\n", state->fused_runs);
++            freeane_encoder_close(state->fused);
++        }
++#endif
+         if (state->ctx_aneforge != nullptr) {
+             whisper_aneforge_free(state->ctx_aneforge);
+             state->ctx_aneforge = nullptr;
