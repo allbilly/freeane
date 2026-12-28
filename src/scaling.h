@@ -44,12 +44,14 @@ inline bool row_peak(const float * x, int k, float & peak) {
     int j = 0;
 #if defined(__aarch64__)
     const uint32x4_t mask = vdupq_n_u32(0x7fffffffu);
-    uint32x4_t m0 = vdupq_n_u32(0), m1 = vdupq_n_u32(0);
-    for (; j + 8 <= k; j += 8) {
+    uint32x4_t m0 = vdupq_n_u32(0), m1 = vdupq_n_u32(0), m2 = vdupq_n_u32(0), m3 = vdupq_n_u32(0);
+    for (; j + 16 <= k; j += 16) {
         m0 = vmaxq_u32(m0, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j)), mask));
         m1 = vmaxq_u32(m1, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 4)), mask));
+        m2 = vmaxq_u32(m2, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 8)), mask));
+        m3 = vmaxq_u32(m3, vandq_u32(vreinterpretq_u32_f32(vld1q_f32(x + j + 12)), mask));
     }
-    max_u = vmaxvq_u32(vmaxq_u32(m0, m1));
+    max_u = vmaxvq_u32(vmaxq_u32(vmaxq_u32(m0, m1), vmaxq_u32(m2, m3)));
 #endif
     for (; j < k; ++j) {
         uint32_t bits;
@@ -79,8 +81,16 @@ bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
     if (!row_peak(x, k, peak)) return false;
     int shift = 0;
     if (peak) {
-        shift = std::ilogb(limit) - std::ilogb(peak);
-        if (std::ldexp(peak, shift) > limit) --shift;
+        uint32_t peak_u, lim_u;
+        std::memcpy(&peak_u, &peak, 4);
+        std::memcpy(&lim_u, &limit, 4);
+        if (peak_u >= 0x00800000u && lim_u >= 0x00800000u) {
+            shift = int(lim_u >> 23) - int(peak_u >> 23);
+            if ((peak_u & 0x7fffffu) > (lim_u & 0x7fffffu)) --shift;
+        } else {
+            shift = std::ilogb(limit) - std::ilogb(peak);
+            if (std::ldexp(peak, shift) > limit) --shift;
+        }
     }
     scale.shift = shift;
     scale.inv = (shift >= -126 && shift <= 126) ? pow2f(-shift) : 0.f;
@@ -98,19 +108,46 @@ inline void scale_copy(const float * x, int k, float factor, __fp16 * out) {
     int j = 0;
     const float32x4_t vf = vdupq_n_f32(factor);
     auto * dst = reinterpret_cast<float16_t *>(out);
-    for (; j + 8 <= k; j += 8) {
-        vst1_f16(dst + j, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j), vf)));
-        vst1_f16(dst + j + 4, vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j + 4), vf)));
+    for (; j + 16 <= k; j += 16) {
+        const float16x8_t h0 = vcvt_high_f16_f32(vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j), vf)),
+                                                 vmulq_f32(vld1q_f32(x + j + 4), vf));
+        const float16x8_t h1 = vcvt_high_f16_f32(vcvt_f16_f32(vmulq_f32(vld1q_f32(x + j + 8), vf)),
+                                                 vmulq_f32(vld1q_f32(x + j + 12), vf));
+        vst1q_f16(dst + j, h0);
+        vst1q_f16(dst + j + 8, h1);
     }
     for (; j < k; ++j) out[j] = static_cast<__fp16>(x[j]*factor);
 }
 #endif
 
 #ifdef __APPLE__
-// Reverse the row scale and reject non-finite results. The common path (a
-// representable inverse) runs eight lanes at a time.
+// Half magnitudes suffice when multiplying 65504 by the inverse cannot
+// overflow float. Check the converted results for larger inverses.
 static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s) {
 #if defined(__aarch64__)
+    if (s.inv && s.shift >= -110) {
+        const float32x4_t inv = vdupq_n_f32(s.inv);
+        const uint16x8_t mask = vdupq_n_u16(0x7fffu);
+        uint16x8_t m0 = vdupq_n_u16(0), m1 = vdupq_n_u16(0);
+        int j = 0;
+        const auto * p = reinterpret_cast<const float16_t *>(src);
+        for (; j + 16 <= n; j += 16) {
+            const float16x8_t h0 = vld1q_f16(p + j);
+            const float16x8_t h1 = vld1q_f16(p + j + 8);
+            m0 = vmaxq_u16(m0, vandq_u16(vreinterpretq_u16_f16(h0), mask));
+            m1 = vmaxq_u16(m1, vandq_u16(vreinterpretq_u16_f16(h1), mask));
+            vst1q_f32(dst + j,      vmulq_f32(vcvt_f32_f16(vget_low_f16(h0)), inv));
+            vst1q_f32(dst + j + 4,  vmulq_f32(vcvt_high_f32_f16(h0), inv));
+            vst1q_f32(dst + j + 8,  vmulq_f32(vcvt_f32_f16(vget_low_f16(h1)), inv));
+            vst1q_f32(dst + j + 12, vmulq_f32(vcvt_high_f32_f16(h1), inv));
+        }
+        if (vmaxvq_u16(vmaxq_u16(m0, m1)) >= 0x7c00u) return false;
+        for (; j < n; ++j) {
+            dst[j] = float(src[j]) * s.inv;
+            if (!std::isfinite(dst[j])) return false;
+        }
+        return true;
+    }
     if (s.inv) {
         const float32x4_t inv = vdupq_n_f32(s.inv);
         const uint32x4_t magnitude = vdupq_n_u32(0x7fffffffu), infinity = vdupq_n_u32(0x7f800000u);
@@ -124,9 +161,7 @@ static bool undo_row(const __fp16 * src, float * dst, int n, const row_scale & s
             bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v0), magnitude), infinity));
             bad = vorrq_u32(bad, vcgeq_u32(vandq_u32(vreinterpretq_u32_f32(v1), magnitude), infinity));
         }
-        uint32_t lanes[4];
-        vst1q_u32(lanes, bad);
-        if (lanes[0] | lanes[1] | lanes[2] | lanes[3]) return false;
+        if (vmaxvq_u32(bad)) return false;
         for (; j < n; ++j) {
             dst[j] = float(src[j]) * s.inv;
             if (!std::isfinite(dst[j])) return false;

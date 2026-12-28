@@ -42,6 +42,13 @@ struct surface {
     IOSurfaceRef ref = nullptr;
     size_t stride = 0, width = 0, height = 0;
     ~surface() { if (ref) CFRelease(ref); }
+    template<class Fn>
+    bool mapped(IOSurfaceLockOptions flags, Fn fn) {
+        if (stride % sizeof(__fp16) || IOSurfaceLock(ref, flags, nullptr)) return false;
+        auto base = static_cast<__fp16 *>(IOSurfaceGetBaseAddress(ref));
+        const bool ok = base && fn(base, stride/sizeof(__fp16));
+        return !IOSurfaceUnlock(ref, flags, nullptr) && ok;
+    }
     id bind(NSDictionary * desc, size_t rows, size_t cols) {
         height = rows;
         width = cols*2;
@@ -92,7 +99,6 @@ struct program {
     surface lhs, result;
     id x = nil, y = nil, weights = nil;
     NSUInteger ix = 0, iw = 0;
-    std::vector<__fp16> input, output;
     ~program() {
         @autoreleasepool {
             @try { if (loaded) [model unloadWithQoS:21 error:nullptr]; }
@@ -102,11 +108,8 @@ struct program {
     }
     bool build(int n, int k, int rows) {
         cap = rows;
-        // Move RHS transposition out of repeated small projections.
-        packed = rows == narrow_batch && ((k == 576 && (n == 192 || n == 576 || n == 1536)) ||
-                                          (k == 1536 && n == 576));
-        input.resize(cap*k);
-        output.resize(cap*n);
+        // Prepack the four measured SmolLM2 shapes across all row tiers.
+        packed = (k == 576 && (n == 192 || n == 576 || n == 1536)) || (k == 1536 && n == 576);
         NSString * mil = [NSString stringWithFormat:
             @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,%d,%d]> lhs, tensor<fp16,[1,1,%d,%d]> rhs) {\n"
              " bool tx = const()[name=string(\"tx\"), val=bool(false)];\n"
@@ -274,10 +277,11 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     while (m) {
         int rows = std::min(m, shape.cap);
         row_scale scale[widest_batch];
-        for (int i = 0; i < rows; ++i) {
-            if (!scale_row(x+i*p->k, p->k, p->limit, shape.input.data()+i*p->k, scale[i])) return 0;
-        }
-        if (!shape.lhs.transfer(shape.input.data(), false, size_t(rows))) return 0;
+        if (!shape.lhs.mapped((IOSurfaceLockOptions)0, [&](__fp16 *base, size_t stride) {
+            for (int i = 0; i < rows; ++i)
+                if (!scale_row(x+i*p->k, p->k, p->limit, base+i*stride, scale[i])) return false;
+            return true;
+        })) return 0;
         @autoreleasepool {
             NSError * error = nil;
             @try {
@@ -288,10 +292,11 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
-        if (!shape.result.transfer(shape.output.data(), true, size_t(rows))) return 0;
-        for (int i = 0; i < rows; ++i) {
-            if (!undo_row(shape.output.data() + i*p->n, y + i*p->n, p->n, scale[i])) return 0;
-        }
+        if (!shape.result.mapped(kIOSurfaceLockReadOnly, [&](const __fp16 *base, size_t stride) {
+            for (int i = 0; i < rows; ++i)
+                if (!undo_row(base+i*stride, y+i*p->n, p->n, scale[i])) return false;
+            return true;
+        })) return 0;
         m -= rows;
         x += rows*p->k;
         y += rows*p->n;
