@@ -19,6 +19,13 @@ def parse(path):
     row = Counter()
     for line in text.splitlines():
         tag = line.partition(" ")[0]
+        if tag == "WhisperRegister":
+            fields = dict(re.findall(r"(\w+)=([\d.]+)", line))
+            kind = re.search(r"kind=(\w+)", line).group(1)
+            row[f"reg_{kind}_blocks"] += 1
+            for k, v in fields.items():
+                if k not in ("layer", "d", "kind", "tiles"):
+                    row[f"reg_{kind}_{k}"] += float(v)
         if tag in ("WhisperLinear", "WhisperNorm", "WhisperTiles", "Whisper", "KDM"):
             fields = dict(re.findall(r"(\w+)=([\d.]+)", line))
             if tag == "WhisperLinear":
@@ -50,12 +57,55 @@ def parse(path):
     return rows
 
 
+def parse_register(path):
+    """Parse one register/hybrid ci_fused turn into per-window rows.
+
+    Unlike parse(), this does not require host attention, softmax or GELU
+    stages: register blocks report WhisperRegister lines instead.
+    """
+    text = path.read_text()
+    wall = [float(x) for x in re.findall(r"^run ([\d.]+) ", text, re.M)]
+    submissions = re.search(r"FreeANE native: (\d+) device submissions", text)
+    if len(wall) != 7 or not submissions or "FreeANE dispatch: 7 completed submissions" not in text:
+        raise ValueError(f"{path}: expected seven completed register runs")
+    rows = []
+    row = Counter()
+    for line in text.splitlines():
+        tag = line.partition(" ")[0]
+        if tag == "WhisperRegister":
+            fields = dict(re.findall(r"(\w+)=([\d.]+)", line))
+            kind = re.search(r"kind=(\w+)", line).group(1)
+            row[f"reg_{kind}_blocks"] += 1
+            for k, v in fields.items():
+                if k not in ("layer", "d", "kind", "tiles"):
+                    row[f"reg_{kind}_{k}"] += float(v)
+        elif tag == "Whisper":
+            for k, v in dict(re.findall(r"(\w+)=([\d.]+)", line)).items():
+                row[k] += float(v)
+        match = re.search(r"whisper_print_timings:\s+(\w+) time\s*=\s*([\d.]+) ms", line)
+        if match and match[1] != "total":
+            row[match[1]] = float(match[2])
+        if match and match[1] == "total":
+            if not row.get("body_ms") or not (row.get("reg_attention_blocks") or row.get("reg_ffn_blocks")):
+                raise ValueError(f"{path}: missing register stage times")
+            row["wall"] = wall[len(rows)]
+            row["outside_body"] = row["encode"] - row["body_ms"]
+            row["outside_encode"] = row["wall"] - row["encode"]
+            rows.append(dict(row))
+            row = Counter()
+    if len(rows) != 7 or any(r.keys() != rows[0].keys() for r in rows):
+        raise ValueError(f"{path}: incomplete register timings")
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs=2, type=Path)
     parser.add_argument("--csv", required=True, type=Path)
+    parser.add_argument("--register", action="store_true",
+                        help="parse register/hybrid logs instead of host-attention logs")
     args = parser.parse_args()
-    runs = [parse(p) for p in args.logs]
+    runs = [parse_register(p) if args.register else parse(p) for p in args.logs]
     keys = sorted(runs[0][0])
     if keys != sorted(runs[1][0]) or args.logs[0].samefile(args.logs[1]):
         parser.error("expected distinct rounds with matching fields")

@@ -322,9 +322,14 @@ For the strict CPU comparison use `--registers --register-component hybrid
 This checks completion counts as well as decoder histories and logits.
 
 For detailed Asahi diagnostics, build with `FREEANE_PROFILE=1` and set
-`FREEANE_H13G_DUMP_DIR=/path/to/dumps` before running. The profile build
-logs `WhisperRegister layer=...` lines for QKV, head tiles, output
+`FREEANE_H13G_DUMP_DIR=/path/to/dumps` before running. `FREEANE_PROFILE`
+enables both `FREEANE_WHISPER_PROFILE` and `FREEANE_KDM_PROFILE`, so host
+and register stages are logged together. The profile build logs
+`WhisperRegister layer=...` lines for QKV, head tiles, output
 projection and FFN, plus register totals in the final `Whisper` line.
+Convert the two per-turn `ci_fused` logs with
+`python3 scripts/whisper_profile.py log-1.log log--1.log --register --csv register.csv`
+to reproduce the per-window register breakdown.
 The dump writes, once per program at startup, the exact BAR 0 payload
 (commands padded to 16 bytes followed by coefficients), the 504-byte
 bootstrap, and a text manifest with `td_count`, `tsk_size`, coefficient

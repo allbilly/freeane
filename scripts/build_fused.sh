@@ -21,7 +21,7 @@ case "$mode" in
             runtime=.ci/native-runtime
         fi
         if [[ "${FREEANE_PROFILE:-}" == 1 ]]; then
-            options+=(-DFREEANE_WHISPER_PROFILE=ON)
+            options+=(-DFREEANE_WHISPER_PROFILE=ON -DFREEANE_KDM_PROFILE=ON)
         fi
         if [[ "${FREEANE_KDM_PROFILE:-}" == 1 ]]; then
             options+=(-DFREEANE_KDM_PROFILE=ON)
