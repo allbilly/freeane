@@ -69,15 +69,27 @@ changing models. No additional copy of the checkpoint is made.
 
 ## Experimental T8103 register segments (Asahi)
 
-The Linux native library can build the additional programs directly from
-geometry with Python 3 and NumPy. Use a fresh build directory:
+The Linux native library builds the additional programs directly from
+geometry with Python 3 and NumPy. For the first hardware check, use the
+patched whisper.cpp checkout above and local F16 checkpoints:
+
+```sh
+bash scripts/check_asahi_registers.sh .ci/whisper "$TINY_MODEL" "$BASE_MODEL"
+```
+
+This builds without replay, tests the host path, FFN, attention and combined
+path separately with zero mel input, then runs strict native and register
+benchmarks. It stops at the first failure and leaves per-stage logs under
+`.ci/register-check.*`. To build only the runtime, use a fresh directory:
 
 ```sh
 cmake -S . -B build-registers -DCMAKE_BUILD_TYPE=Release \
   -DFREEANE_WHISPER_NATIVE=ON -DFREEANE_H13G_SEGMENTS=ON \
   -DBUILD_SHARED_LIBS=ON
 cmake --build build-registers -j4
-python3 scripts/prepare_native.py "$model" .ci/native-bundle
+python3 scripts/prepare_native.py "$MODEL" .ci/native-bundle
+export ANEFORGE_ENCODER="$PWD/.ci/native-bundle"
+export ANEFORGE_DYLIB="$PWD/build-registers/libfreeane-whisper-native.so"
 ```
 
 Use the native dispatch instructions above with the new library and

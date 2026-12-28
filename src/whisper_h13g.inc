@@ -28,7 +28,13 @@ struct RegisterProgram {
         request.btsp_handle = bootstrap.bo.handle;
     }
     __fp16 * port(int bank) const { return static_cast<__fp16 *>(bars[bank].data); }
-    void run() const { check(h13g_segment_submit(device,request)); }
+    void run() const {
+        if (!h13g_segment_submit(device,request)) {
+            const char * stage = request.td_count==4 ? "QKV" : request.td_count==23 ? "attention tile" : "FFN";
+            std::fprintf(stderr,"FreeANE: %s failed (%u tasks)\n",stage,request.td_count);
+            check(false);
+        }
+    }
 };
 
 // Channels are distributed across sixteen engines in groups of up to

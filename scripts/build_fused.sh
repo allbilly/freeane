@@ -2,19 +2,31 @@
 set -euo pipefail
 src=${1:?path to whisper.cpp}
 mode=${2:-experimental}
+runtime=.ci/fused-runtime
+options=(-DFREEANE_WHISPER=ON "-DFREEANE_ASAHI_SOURCE=${FREEANE_ASAHI_SOURCE:-$HOME/ane/whisper}")
 case "$mode" in
     experimental) use_api=ON ;;
     dispatch) use_api=OFF ;;
-    *) echo "expected experimental or dispatch" >&2; exit 2 ;;
+    registers)
+        [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || {
+            echo "registers requires ARM64 Linux" >&2; exit 2;
+        }
+        grep -q '__linux__' "$src/src/aneforge/whisper-aneforge.cpp" || {
+            echo "apply scripts/whisper-linux.patch to the whisper.cpp checkout first" >&2; exit 2;
+        }
+        use_api=OFF
+        runtime=.ci/register-runtime
+        options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=ON -DBUILD_SHARED_LIBS=ON)
+        ;;
+    *) echo "expected experimental, dispatch or registers" >&2; exit 2 ;;
 esac
 prefix="$PWD/.ci/fused-install"
 build=.ci/fused-w
-cmake -S . -B .ci/fused-runtime -DFREEANE_WHISPER=ON \
+cmake -S . -B "$runtime" "${options[@]}" \
     -DFREEANE_WHISPER_NATIVE=ON \
-    -DFREEANE_ASAHI_SOURCE="${FREEANE_ASAHI_SOURCE:-$HOME/ane/whisper}" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
-cmake --build .ci/fused-runtime --target install -j4
-ctest --test-dir .ci/fused-runtime -R 'encoder-contract|whisper.*-abi' --output-on-failure
+cmake --build "$runtime" --target install -j4
+ctest --test-dir "$runtime" -R 'encoder-contract|whisper.*-abi|h13g-segments|whisper-qualification' --output-on-failure
 cmake -S "$src" -B "$build" -DCMAKE_PREFIX_PATH="$prefix" -DWHISPER_FREEANE="$use_api" \
     -DCMAKE_BUILD_TYPE=Release -DGGML_BACKEND_DL=ON -DBUILD_SHARED_LIBS=ON \
     -DGGML_METAL=OFF -DGGML_BLAS=OFF -DWHISPER_BUILD_SERVER=OFF

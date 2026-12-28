@@ -180,6 +180,7 @@ bool h13g_segment_submit(freeane_device * d, h13g::submit request) {
     if (d->retired) return false;
     if (ioctl(d->driver.fd, _IOWR('d', 0x43, h13g::submit), static_cast<void *>(&request))) {
         d->retired = true;
+        std::perror("FreeANE register submit");
         return false;
     }
     ++d->submissions;
