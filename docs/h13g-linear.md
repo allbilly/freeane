@@ -65,7 +65,7 @@ The two fixtures above exercise the following 21 addresses:
 | 0004, 0018 | 1 | Common pad0/1. Constant 1 in all 477 Apple-compiler tasks and both FreeANE fixtures; no geometry dependence. Opaque constant. Zeroing failed in the reported convolution-path experiment. |
 | 0008 | 8 | ChCfg bit 3. Identified: set exactly when PE `second_src` is nonzero (66/477 tasks). Input/output format fields are always 2. |
 | 0020 | 2041 | Common pad2. Constant `0x2041` in all 477 tasks and both fixtures. Opaque constant. Zero tolerated in one experiment. |
-| 002c, 0030 | 9, 20 respectively | Undocumented words 11/12. FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. Across 6,511 Apple-compiler tasks, `0x002c` appears as a packed (high, low) nibble pair whose low nibble tracks the larger input dimension (width 1/8 → 4, 32 → 5, 64 → 6, 128 → 7, 768/1024/3072 → 9) and `0x0030` is a bitmask of powers of two (0, 1, 16, 32, 128, 160, 512, 1024), emitted only on the L2-alias/PreScale path. Partially identified as tile/buffer codes for that path; exact encoding unresolved. |
+| 002c, 0030 | 9, 20 respectively | Undocumented words 11/12. FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. Auditing all 795 oracle templates in `mil-hwx-compiler/plugins/H13/*.inc` shows `0x002c` is a packed (height-code, width-code) nibble pair on the L2-alias/PreScale path: high nibble tracks `log2(height)` (height 4 → 2, 8 → 3, 16 → 4) and low nibble is a width code (1/8/16 → 4, 32 → 5, 64 → 6, 128 → 7, 768/1024/3072 → 9). `0x0030` is a channel-count flag there: `0x400` when Cin ≥ 8, `0x80` when Cin = 1 (Norm templates only). Exact width-code formula still unresolved. |
 | 0034 | 1, 21, 31 | Common configuration bits 0, 4 and 5. Bits 4–5 are the PreScale/second-source mode: 0 exactly when the `0x8808` upper half is 0 (4,541 tasks); 1 is PE-enabled single-source (212); 2 is PE-disabled with upper present (374); 3 always has a second source (1,384, PE `second_src` 2 or 3). Bit 0 is set in 476/477 tasks. |
 | 8808 | 3c000000 | PE PreScale upper half. Identified as a second FP16 coefficient: `0x3c00` (1.0), `0x3000` (0.125), `0x29b9` (0.044708), `0x304b` (0.134155) and `0x3800` (0.5) match the MIL constants for softmax, GELU and GELU derivative. The lower half is 0 in all Apple tasks. |
 | c800, c804 | 10000, 100000 respectively | KernelCfg bit 16 and MACCfg bit 20. Bit 16 is set exactly when KBindings `kernel0=3` with `enabled0=1` (228 tasks; 7 exceptions use coefficient banks 1/6/7). Bit 20 is set in 475/477 tasks and absent only when the MAC word is entirely 0. |
@@ -82,8 +82,10 @@ words. Identifications above are correlations, not hardware mutation results.
 Hardware mutation was attempted with `chain_probe 2 --submit` on 2026-12-28 but
 the unmodified baseline itself failed (`Numerical result out of range`, then
 `allocate: No such device`) on kernel `7.3.8+`, and a driver reload needs sudo,
-which is unavailable here. `0x002c`/`0x0030` exact encodings therefore remain
-unresolved pending a working baseline submission; do not mutate those words on
+which is unavailable here. The H13 compiler source (`mil-hwx-compiler`) is
+template-replay, not a geometry encoder, so `0x002c`/`0x0030` values are baked
+into oracle templates; the width-code formula still needs either more varied
+templates or a working baseline submission. Do not mutate those words on
 hardware without a fresh driver-reload plan.
 
 Online cross-checks:
