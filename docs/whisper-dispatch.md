@@ -280,6 +280,35 @@ and the strict test summary alongside the CSV. SHA-256 of the Asahi inputs:
 model `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`,
 JFK WAV `59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`.
 
+### M1 macOS host-attention profile
+
+The [capture](results/whisper-macos-tiny-host.csv) at `5a20728` uses
+host attention forced with `--host-attention`, the shared ARM64 NEON
+GELU and softmax max reduction, and an unpinned M1. Medians/p90 over
+ten warm windows:
+
+| Stage (ms) | Median | p90 |
+|---|---:|---:|
+| `whisper_full` wall | 129.14 | 132.61 |
+| whisper.cpp encode | 70.31 | 76.41 |
+| FreeANE encoder body | 65.01 | 69.96 |
+| Host attention | 35.13 | 37.88 |
+| QK | 8.44 | 9.00 |
+| Softmax | 10.95 | 11.69 |
+| AV | 5.80 | 6.27 |
+| 18 projection calls | 17.58 | 19.48 |
+| GELU including bias | 6.89 | 7.64 |
+| LayerNorm | 1.37 | 1.43 |
+| Decode | 41.45 | 45.73 |
+| Wall outside encode | 56.45 | 60.82 |
+
+Strict accuracy passed with maximum NRMSE 0.1375% on JFK and 0.2023%
+across the extra clips, better than the previous `vDSP` GELU path
+(0.2824%/0.3092%). GELU and softmax medians were neutral versus the
+previous capture. macOS has no `kdm_*` fields: projections use
+`whisper_window_run`, not KernelDMA. Keep profiled timings separate
+from uninstrumented comparisons.
+
 ## T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
