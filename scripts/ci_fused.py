@@ -72,6 +72,8 @@ def graph_env(args, mode, env):
             env["FREEANE_NATIVE_GRAPH"] = mode
         elif mode == "reference":
             env["FREEANE_NATIVE_GRAPH"] = "1"
+        elif mode == "native" and getattr(args, "host_attention", False):
+            env["FREEANE_NATIVE_GRAPH"] = "0"
 
 
 def within_budget(candidate, reference):
@@ -161,7 +163,10 @@ def main():
     for key in ("binary", "model", "audio", "encoder", "blas", "metal", "matmul"):
         parser.add_argument("--" + key, type=Path, required=key in ("binary", "model", "audio"))
     parser.add_argument("--strict", action="store_true", help="require all selected FreeANE fusion modes to pass")
+    parser.add_argument("--host-attention", action="store_true", help="force host attention with --native, including on M1 macOS")
     args = parser.parse_args()
+    if args.host_attention and not args.native:
+        parser.error("--host-attention requires --native")
     native_mode = next((m for m in ("native", "selective", "attention", "blocks", "registers") if getattr(args, m)), None)
     if args.registers and args.parity:
         parser.error("--parity requires the macOS graph reference")

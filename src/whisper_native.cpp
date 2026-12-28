@@ -16,7 +16,7 @@
 #endif
 #endif
 #include <algorithm>
-#ifdef FREEANE_KDM_PROFILE
+#ifdef FREEANE_WHISPER_PROFILE
 #include <chrono>
 #endif
 #include <cmath>
@@ -36,6 +36,19 @@ bool h13g_segment_submit(freeane_device *, h13g::submit);
 #endif
 
 namespace {
+#ifdef FREEANE_WHISPER_PROFILE
+using Clock = std::chrono::steady_clock;
+using Ms = std::chrono::duration<double,std::milli>;
+struct StageTimer {
+    Clock::time_point last = Clock::now();
+    double lap() {
+        const auto now = Clock::now();
+        const double elapsed = Ms(now-last).count();
+        last = now;
+        return elapsed;
+    }
+};
+#endif
 constexpr int S = 1500, H = 64;
 using Vec = std::vector<float>;
 using Half = std::vector<uint16_t>;
@@ -132,10 +145,20 @@ struct Linear {
     void run(const Vec & x, Vec & y, bool gelu=false, Vec * residual=nullptr) const {
         const int m = int(x.size()/k);
         y.resize(m*n);
+#ifdef FREEANE_WHISPER_PROFILE
+        StageTimer timer;
+#endif
 #ifdef __APPLE__
         check(x.size() == size_t(m*k) && whisper_window_run(w.get(),m,x.data(),y.data()));
 #else
         check(x.size() == size_t(m*k) && freeane_run(w.get(),m,x.data(),y.data()));
+#endif
+#ifdef FREEANE_WHISPER_PROFILE
+        const double projection = timer.lap();
+        auto report = [&] {
+            std::fprintf(stderr,"WhisperLinear m=%d k=%d n=%d projection=%.5f %s=%.5f\n",
+                         m,k,n,projection,gelu ? "gelu" : "bias_residual",timer.lap());
+        };
 #endif
 #ifdef __APPLE__
         if (gelu) {
@@ -153,6 +176,9 @@ struct Linear {
                     for (int j=0;j<n;++j) row[j] *= 1+tmp[j];
                 }
             });
+#ifdef FREEANE_WHISPER_PROFILE
+            report();
+#endif
             return;
         }
 #endif
@@ -175,6 +201,9 @@ struct Linear {
                 }
             }
         });
+#ifdef FREEANE_WHISPER_PROFILE
+        report();
+#endif
     }
 };
 struct Norm {
@@ -182,6 +211,9 @@ struct Norm {
     Norm(Model & m, const std::string & key, int d)
         : scale(m.values(key+".weight",d)), bias(m.values(key+".bias",d)) {}
     void run(const Vec & x, Vec & y) const {
+#ifdef FREEANE_WHISPER_PROFILE
+        StageTimer timer;
+#endif
         y.resize(x.size());
         const int d = int(scale.size());
         workers([&](int id) {
@@ -205,6 +237,9 @@ struct Norm {
             for (int j=0;j<d;++j) y[i*d+j] = (a[j]-mean)*inv*scale[j]+bias[j];
           }
         });
+#ifdef FREEANE_WHISPER_PROFILE
+        std::fprintf(stderr,"WhisperNorm norm=%.5f\n",timer.lap());
+#endif
     }
 };
 void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
@@ -212,6 +247,9 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
     constexpr int tile = 100;
     y.resize(S*d);
     scratch.resize(4*tile*S);
+#ifdef FREEANE_WHISPER_PROFILE
+    struct alignas(64) Times { double qk=0, softmax=0, av=0; } times[4];
+#endif
     workers([&](int id) {
         float * scores = scratch.data()+id*tile*S;
         constexpr int tiles = S/tile;
@@ -219,8 +257,14 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
         for (int task=id*count/4;task<(id+1)*count/4;++task) {
             const int h = task/tiles*H, t = task%tiles*tile;
             const float * q = qkv.data()+h;
+#ifdef FREEANE_WHISPER_PROFILE
+            StageTimer timer;
+#endif
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,tile,S,H,0.125f,
                         q+t*3*d,3*d,q+d,3*d,0,scores,S);
+#ifdef FREEANE_WHISPER_PROFILE
+            times[id].qk += timer.lap();
+#endif
             for (int i=0;i<tile;++i) {
                 float * row = scores+i*S;
                 float sum=0;
@@ -229,9 +273,14 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
                 float peak;
                 vDSP_maxv(row,1,&peak,S);
 #else
-                auto mx = vld1q_f32(row);
-                for (int j=4;j<S;j+=4) mx = vmaxq_f32(mx,vld1q_f32(row+j));
-                const float peak = vmaxvq_f32(mx);
+                // Three independent reductions shorten the dependency chain.
+                auto x0 = vld1q_f32(row), x1 = vld1q_f32(row+4), x2 = vld1q_f32(row+8);
+                for (int j=12;j<S;j+=12) {
+                    x0 = vmaxq_f32(x0,vld1q_f32(row+j));
+                    x1 = vmaxq_f32(x1,vld1q_f32(row+j+4));
+                    x2 = vmaxq_f32(x2,vld1q_f32(row+j+8));
+                }
+                const float peak = vmaxvq_f32(vmaxq_f32(x0,vmaxq_f32(x1,x2)));
 #endif
                 static_assert(S%12 == 0);
                 auto a = vdupq_n_f32(0), b = a, c = a;
@@ -250,10 +299,26 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
                 const float inv = 1/sum;
                 for (int j=0;j<S;++j) row[j] *= inv;
             }
+#ifdef FREEANE_WHISPER_PROFILE
+            times[id].softmax += timer.lap();
+#endif
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,tile,H,S,1,
                         scores,S,q+2*d,3*d,0,y.data()+t*d+h,d);
+#ifdef FREEANE_WHISPER_PROFILE
+            times[id].av += timer.lap();
+#endif
         }
     });
+#ifdef FREEANE_WHISPER_PROFILE
+    Times avg;
+    for (auto t:times) {
+        avg.qk += t.qk/4;
+        avg.softmax += t.softmax/4;
+        avg.av += t.av/4;
+    }
+    std::fprintf(stderr,"WhisperTiles qk_avg=%.5f softmax_avg=%.5f av_avg=%.5f\n",
+                 avg.qk,avg.softmax,avg.av);
+#endif
 }
 }
 
@@ -395,8 +460,7 @@ freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try 
 }
 int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) try {
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
-#ifdef FREEANE_KDM_PROFILE
-    using Clock = std::chrono::steady_clock;
+#ifdef FREEANE_WHISPER_PROFILE
     const auto begin = Clock::now();
     Clock::duration host_attention{};
 #endif
@@ -411,11 +475,11 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         b.self.run(x,norm);
         if (b.host) {
             b.host->qkv.run(norm,qkv);
-#ifdef FREEANE_KDM_PROFILE
+#ifdef FREEANE_WHISPER_PROFILE
             const auto start = Clock::now();
 #endif
             attention(qkv,e->d,norm,scores);
-#ifdef FREEANE_KDM_PROFILE
+#ifdef FREEANE_WHISPER_PROFILE
             host_attention += Clock::now()-start;
 #endif
             b.host->out.run(norm,r,false,&x);
@@ -450,8 +514,7 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     }
     e->final_norm.run(x,norm);
     std::copy(norm.begin(),norm.end(),y);
-#ifdef FREEANE_KDM_PROFILE
-    using Ms = std::chrono::duration<double,std::milli>;
+#ifdef FREEANE_WHISPER_PROFILE
     std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f\n",
                  Ms(Clock::now()-begin).count(),Ms(host_attention).count());
 #endif

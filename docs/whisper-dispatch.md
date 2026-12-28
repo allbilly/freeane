@@ -130,6 +130,72 @@ One separate profiled CLI run recorded 31.58 ms across 18 projections,
 including 23.03 ms in 120 synchronous ioctls. These are host-attention
 results only; register segments remain experimental.
 
+### Matched host-attention profiles
+
+The [Asahi profile](results/whisper-asahi-tiny-host-neon.csv) includes all
+14 windows, including two warmups per round. Same Tiny.en protocol as above,
+OpenMP passive waiting, CPU 4–7. The [earlier capture](results/whisper-asahi-tiny-host.csv)
+uses a single NEON max accumulator; the updated code uses three. A first
+attempt with high background load (156.17 ms median encode) was repeated.
+CPU scheduling varied between captures. Use the per-window data to diagnose
+costs; the difference between the two captures cannot isolate the change.
+
+| Updated Asahi stage (ms) | Median | p90 |
+|---|---:|---:|
+| `whisper_full` | 211.32 | 214.23 |
+| whisper.cpp encode | 126.73 | 129.99 |
+| FreeANE encoder body | 112.03 | 114.33 |
+| Host attention | 71.98 | 74.19 |
+| QKᵀ / softmax / AV (worker means) | 28.08 / 9.50 / 28.13 | 28.85 / 9.56 / 28.60 |
+| 18 projection calls | 28.79 | 28.93 |
+| ↳ 120 synchronous ioctls | 23.13 | 23.24 |
+| ↳ packing / exposed unpack wait | 4.85 / 0.55 | 4.95 / 0.57 |
+| GELU including bias | 4.75 | 5.34 |
+| Other bias and residuals | 1.30 | 1.41 |
+| LayerNorm | 2.23 | 2.31 |
+| Other encoder body work | 2.41 | 2.48 |
+| Encode outside FreeANE body | 14.64 | 15.01 |
+| Wall outside encode | 84.09 | 84.80 |
+
+All durations are elapsed ms. `linear_MxKxN` sums calls for the same logical
+shape. `*_avg` sums the mean of four workers per block; it excludes barriers
+and cannot be added to the enclosing attention time. `outside_body` includes
+the ABI, CPU cross-K/V and other whisper.cpp encode work. `outside_encode`
+includes mel, decoding and sampling. Residuals are computed per window,
+then summarized independently. p90 uses nearest rank on ten warm windows.
+The uninstrumented control measured 119.48 ms encode, 203.55 ms wall, with
+all 80 logit checks passing (maximum NRMSE 0.3308%). Keep timings with
+profiling enabled separate from the uninstrumented comparison.
+
+For macOS, use the pinned stock whisper.cpp source and the same F16 model.
+Build the native library separately from the benchmark. The `dispatch`
+build below supplies `fused-bench` and the Accelerate plugin. Force host
+attention because M1 macOS otherwise selects segments. For Linux use the
+patched checkout, `native` build above, `.so`, and add `-DFREEANE_KDM_PROFILE=ON`
+to the profile build. Keep each platform's logs before repeating the run.
+
+```sh
+# M1 macOS, from the FreeANE root
+bash scripts/build_fused.sh .ci/whisper dispatch
+cmake -S . -B .ci/host-profile -DCMAKE_BUILD_TYPE=Release \
+    -DFREEANE_WHISPER_NATIVE=ON -DFREEANE_WHISPER_PROFILE=ON
+cmake --build .ci/host-profile --target freeane-whisper-native -j4
+python3 scripts/prepare_native.py "$MODEL" .ci/profile-index
+python3 scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+    --audio .ci/whisper/samples/jfk.wav --model "$MODEL" \
+    --encoder .ci/profile-index --native --host-attention --strict \
+    --dispatch .ci/host-profile/libfreeane-whisper-native.dylib \
+    --blas .ci/fused-plugins/bin/libggml-blas.so
+stem=$(basename "$MODEL" .bin)
+python3 scripts/whisper_profile.py ".ci/results/$stem-native-native-1.log" \
+    ".ci/results/$stem-native-native--1.log" --csv .ci/macos-tiny-host.csv
+```
+
+Record OS, chip, compiler, git revision, initialization, completion counts
+and the strict test summary alongside the CSV. SHA-256 of the Asahi inputs:
+model `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`,
+JFK WAV `59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`.
+
 ## Experimental T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
