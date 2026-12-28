@@ -311,11 +311,13 @@ Future optimizations to close the remaining gap:
 
 ### M1 macOS follow-up
 
-On `fea/apple-api`, the private 32-row program packs SmolLM2's FP16 projections
+The private macOS programs pack SmolLM2's FP16 projections
 (the three shapes below plus the 192-output key/value projection)
 into `[K,N]` once at bind time and uses `transpose_y=false`. This moves
-work out of repeated calls, at the cost of a more expensive prepare. Larger
-tiers keep the original `[N,K]` weights. On an M1 running macOS 27.3.1,
+work out of repeated calls, at the cost of a more expensive prepare. Each
+row tier packs its own weights. Other shapes keep `[N,K]` weights. Inputs
+and outputs are converted directly in the locked IOSurfaces.
+On an M1 running macOS 27.3.1,
 three-trial prepared medians in µs/call were:
 
 | M×N×K | Original private | Packed private | Core ML (CPU plan) |
