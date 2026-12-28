@@ -65,8 +65,8 @@ The two fixtures above exercise the following 21 addresses:
 | 0004, 0018 | 1 | Common pad0/1. Constant 1 in all 477 Apple-compiler tasks and both FreeANE fixtures; no geometry dependence. Opaque constant. Zeroing failed in the reported convolution-path experiment. |
 | 0008 | 8 | ChCfg bit 3. Identified: set exactly when PE `second_src` is nonzero (66/477 tasks). Input/output format fields are always 2. |
 | 0020 | 2041 | Common pad2. Constant `0x2041` in all 477 tasks and both fixtures. Opaque constant. Zero tolerated in one experiment. |
-| 002c, 0030 | 9, 20 respectively | Undocumented words 11/12. FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. Apple values vary by task role and L2 source alias bits, not geometry alone. Partially identified as tile/buffer codes for the alias path; exact encoding unresolved. |
-| 0034 | 1, 21, 31 | Common configuration bits 0, 4 and 5. Bits 4–5 are the PreScale-upper mode: 0 exactly when the `0x8808` upper half is 0 (279 tasks), nonzero (1/2/3) exactly when it is nonzero (198 tasks). Bit 0 is set in 476/477 tasks. |
+| 002c, 0030 | 9, 20 respectively | Undocumented words 11/12. FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. Across 6,511 Apple-compiler tasks, `0x002c` appears as a packed (high, low) nibble pair whose low nibble tracks the larger input dimension (width 1/8 → 4, 32 → 5, 64 → 6, 128 → 7, 768/1024/3072 → 9) and `0x0030` is a bitmask of powers of two (0, 1, 16, 32, 128, 160, 512, 1024), emitted only on the L2-alias/PreScale path. Partially identified as tile/buffer codes for that path; exact encoding unresolved. |
+| 0034 | 1, 21, 31 | Common configuration bits 0, 4 and 5. Bits 4–5 are the PreScale/second-source mode: 0 exactly when the `0x8808` upper half is 0 (4,541 tasks); 1 is PE-enabled single-source (212); 2 is PE-disabled with upper present (374); 3 always has a second source (1,384, PE `second_src` 2 or 3). Bit 0 is set in 476/477 tasks. |
 | 8808 | 3c000000 | PE PreScale upper half. Identified as a second FP16 coefficient: `0x3c00` (1.0), `0x3000` (0.125), `0x29b9` (0.044708), `0x304b` (0.134155) and `0x3800` (0.5) match the MIL constants for softmax, GELU and GELU derivative. The lower half is 0 in all Apple tasks. |
 | c800, c804 | 10000, 100000 respectively | KernelCfg bit 16 and MACCfg bit 20. Bit 16 is set exactly when KBindings `kernel0=3` with `enabled0=1` (228 tasks; 7 exceptions use coefficient banks 1/6/7). Bit 20 is set in 475/477 tasks and absent only when the MAC word is entirely 0. |
 | 13840 | 100 | SrcPadStream in examples, descriptor offset 1ac in the long layout. Identified as a source-format-present flag: set in 475/477 tasks, absent only when SrcDMA Format is 0. |
@@ -74,14 +74,17 @@ The two fixtures above exercise the following 21 addresses:
 | 1f800 | 40 | KDMA pad0. Identified: bit 6 set exactly when KDMA lane 0 is enabled (235/477 tasks). |
 | 1f8c8–1f8d4, 1f8e8–1f8f4 | 80, 40 respectively | Four words each, beyond the documented 16-lane KDMA size array. Constant `0x80` (475 tasks) and `0x40` (469 tasks); words 54–57 are always 0. Behave as per-group minimum-buffer codes (128 and 64) for the second KDMA packet group, as in FreeANE's chain fixture. Units unproven. |
 
-**Offline experiment (2026-12-28).** The decoder was run over 57 unique Apple-compiler HWX
-`__TEXT` streams (477 task descriptors) from `~/ane`, plus FreeANE's `kernel` and
-`chain 2` fixtures, and each unknown address was correlated with header bindings,
-InDim/OutDim, Cin/Cout, Conv, PE/NE and DMA words. Identifications above are
-correlations over all 477 tasks, not hardware mutation results. `0x002c`/`0x0030`
-and the exact `0x0034` mode codes 1/2/3 and KDMA tail units still need either
-more varied captures or a controlled, isolated hardware experiment; do not
-mutate those words on hardware without a fresh driver-reload plan.
+**Offline experiment (2026-12-28).** The decoder was run over 62 unique Apple-compiler HWX
+`__TEXT` streams (6,511 task descriptors) from `~/ane` and the `mlx-ane-sd`
+Asahi cache, plus FreeANE's `kernel` and `chain 2` fixtures, and each unknown address
+was correlated with header bindings, InDim/OutDim, Cin/Cout, Conv, PE/NE and DMA
+words. Identifications above are correlations, not hardware mutation results.
+Hardware mutation was attempted with `chain_probe 2 --submit` on 2026-12-28 but
+the unmodified baseline itself failed (`Numerical result out of range`, then
+`allocate: No such device`) on kernel `7.3.8+`, and a driver reload needs sudo,
+which is unavailable here. `0x002c`/`0x0030` exact encodings therefore remain
+unresolved pending a working baseline submission; do not mutate those words on
+hardware without a fresh driver-reload plan.
 
 Online cross-checks:
 
