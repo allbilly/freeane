@@ -68,6 +68,21 @@ if(FREEANE_WHISPER_NATIVE)
         find_library(FREEANE_CBLAS NAMES openblas openblaso cblas REQUIRED)
         target_include_directories(freeane-whisper-native PRIVATE ${FREEANE_CBLAS_INCLUDE})
         target_link_libraries(freeane-whisper-native PRIVATE ${FREEANE_CBLAS})
+        option(FREEANE_H13G_SEGMENTS "Experimental native T8103 attention and FFN programs" OFF)
+        if(FREEANE_H13G_SEGMENTS)
+            find_package(Python3 REQUIRED COMPONENTS Interpreter)
+            set(FREEANE_GELU_KNOTS "" CACHE FILEPATH "Optional 33 FP16 GELU knots (.npy)")
+            set(programs "${CMAKE_CURRENT_BINARY_DIR}/h13g_programs.inc")
+            add_custom_command(OUTPUT "${programs}"
+                COMMAND "${Python3_EXECUTABLE}" -m scripts.h13g_segments "${programs}" ${FREEANE_GELU_KNOTS}
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                DEPENDS scripts/h13g_segments.py scripts/h13g_ffn.py scripts/h13g_head.py
+                        CMakeLists.txt ${FREEANE_GELU_KNOTS} VERBATIM)
+            target_sources(freeane-whisper-native PRIVATE "${programs}")
+            target_include_directories(freeane-whisper-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+            target_compile_definitions(freeane-whisper-native PRIVATE FREEANE_H13G_SEGMENTS)
+            target_compile_definitions(freeane PRIVATE FREEANE_H13G_SEGMENTS)
+        endif()
         find_package(OpenMP QUIET)
         if(OpenMP_CXX_FOUND)
             target_link_libraries(freeane-whisper-native PRIVATE OpenMP::OpenMP_CXX)
@@ -165,6 +180,8 @@ if(BUILD_TESTING)
             if(numpy_status EQUAL 0)
                 add_test(NAME whisper-qualification COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_fused_test.py)
+                add_test(NAME h13g-segments COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/h13g_segments_test.py)
             endif()
         endif()
         add_test(NAME h13g-decode COMMAND ${Python3_EXECUTABLE}

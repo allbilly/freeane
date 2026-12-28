@@ -65,10 +65,10 @@ def graph_env(args, mode, env):
         env["FREEANE_NATIVE_GRAPH"] = "1"
         env["ANEFORGE_ENCODER"] = str(args.graph_index.resolve(strict=True))
         env["ANEFORGE_DYLIB"] = str(args.graph_dispatch.resolve(strict=True))
-    elif mode in ("native", "selective", "attention", "blocks", "reference"):
+    elif mode in ("native", "selective", "attention", "blocks", "registers", "reference"):
         env["ANEFORGE_ENCODER"] = str(args.encoder.resolve(strict=True))
         env["ANEFORGE_DYLIB"] = str(args.dispatch.resolve(strict=True))
-        if mode in ("selective", "attention", "blocks"):
+        if mode in ("selective", "attention", "blocks", "registers"):
             env["FREEANE_NATIVE_GRAPH"] = mode
         elif mode == "reference":
             env["FREEANE_NATIVE_GRAPH"] = "1"
@@ -123,11 +123,12 @@ def check_variants(args, audio, out, candidate):
                     ref, expected, context = a, text, history
                     counts.append(len(a))
                 else:
-                    if mode in ("attention", "blocks"):
-                        check_attention(log, args.layers, 1, mode == "blocks")
+                    if mode in ("attention", "blocks", "registers"):
+                        check_attention(log, args.layers, 1, mode != "attention")
                     evidence = {"ffn": r"FreeANE FFN: (1|3) completed submissions",
                                 "attention": r"FreeANE native: [1-9]\d* device submissions",
                                 "blocks": r"FreeANE native: [1-9]\d* device submissions",
+                                "registers": r"FreeANE native: [1-9]\d* device submissions",
                                 "native": r"FreeANE native: [1-9]\d* device submissions"}.get(
                                     mode, "FreeANE native graph: 1 device submissions")
                     if (not re.search(evidence, log)
@@ -151,6 +152,7 @@ def main():
     native.add_argument("--selective", action="store_true", help="test the experimental macOS selective native graph")
     native.add_argument("--attention", action="store_true", help="test per-block macOS device attention")
     native.add_argument("--blocks", action="store_true", help="test macOS device attention and late FFN segments")
+    native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
     parser.add_argument("--clip", action="append", type=Path, default=[], help="extra untimed validation WAV")
     parser.add_argument("--graph-index", type=Path, help="compare the generated macOS graph against --encoder")
@@ -160,7 +162,9 @@ def main():
         parser.add_argument("--" + key, type=Path, required=key in ("binary", "model", "audio"))
     parser.add_argument("--strict", action="store_true", help="require all selected FreeANE fusion modes to pass")
     args = parser.parse_args()
-    native_mode = next((m for m in ("native", "selective", "attention", "blocks") if getattr(args, m)), None)
+    native_mode = next((m for m in ("native", "selective", "attention", "blocks", "registers") if getattr(args, m)), None)
+    if args.registers and args.parity:
+        parser.error("--parity requires the macOS graph reference")
     args.native = native_mode is not None
     if args.parity and not args.native:
         parser.error("--parity requires --selective, --attention, --blocks or --native")
@@ -178,7 +182,7 @@ def main():
         parser.error("--dispatch requires --encoder")
     if args.dispatch or args.aneforge:
         validate_ports(args.model, args.encoder)
-    if args.attention or args.blocks:
+    if args.attention or args.blocks or args.registers:
         with args.model.open("rb") as f:
             args.layers = struct.unpack("<12i", f.read(48))[5]
     with wave.open(str(args.audio)) as wav:
@@ -239,9 +243,9 @@ def main():
                 if args.dispatch:
                     evidence["fused"] = "FreeANE dispatch: 7 completed submissions"
                 evidence["native"] = rf"FreeANE dispatch: {count} completed submissions\s+FreeANE native: [1-9]\d* device submissions"
-                evidence["blocks"] = evidence["attention"] = evidence["native"]
-                if mode in ("attention", "blocks"):
-                    check_attention(log, args.layers, count, mode == "blocks")
+                evidence["registers"] = evidence["blocks"] = evidence["attention"] = evidence["native"]
+                if mode in ("attention", "blocks", "registers"):
+                    check_attention(log, args.layers, count, mode != "attention")
                 evidence["reference"] = evidence["selective"] = evidence["graph"]
                 if mode in ("graph", "selective", "reference") and (f"FreeANE dispatch: {count} completed submissions" not in log or
                         (mode == "selective" and "FreeANE selective graph loaded" not in log)):
@@ -279,10 +283,10 @@ def main():
         print(f"{prefix} {k}: total {median[k]:.2f} ms, encode "
               f"{statistics.median(e for _, e in times[k]):.2f} ms, "
               f"{median['cpu']/median[k]:.2f}x CPU, max NRMSE {max(errors[k]):.4%}")
-    for candidate in ("ffn", "native", "graph", "selective", "attention", "blocks"):
+    for candidate in ("ffn", "native", "graph", "selective", "attention", "blocks", "registers"):
         if candidate in errors:
             errors[candidate].append(check_variants(args, audio, out, candidate))
-    failed = [m for m in ("fused", "graph", "ffn", "native", "selective", "attention", "blocks")
+    failed = [m for m in ("fused", "graph", "ffn", "native", "selective", "attention", "blocks", "registers")
               if m in errors and max(errors[m]) >= LIMIT]
     if failed:
         print("FAILED numerical qualification:", ", ".join(failed))

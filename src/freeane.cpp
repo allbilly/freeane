@@ -173,6 +173,20 @@ struct freeane_device {
     bool retired = false;
 };
 
+#ifdef FREEANE_H13G_SEGMENTS
+int h13g_segment_fd(freeane_device * d) { return d->driver.fd; }
+bool h13g_segment_submit(freeane_device * d, h13g::submit request) {
+    std::lock_guard<std::mutex> lock(d->mutex);
+    if (d->retired) return false;
+    if (ioctl(d->driver.fd, _IOWR('d', 0x43, h13g::submit), static_cast<void *>(&request))) {
+        d->retired = true;
+        return false;
+    }
+    ++d->submissions;
+    return true;
+}
+#endif
+
 struct linear_tile {
     h13g::Program command;
     buffer weights;

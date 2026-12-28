@@ -23,6 +23,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef FREEANE_H13G_SEGMENTS
+#include "ane_linux.h"
+int h13g_segment_fd(freeane_device *);
+bool h13g_segment_submit(freeane_device *, h13g::submit);
+#endif
 
 namespace {
 constexpr int S = 1500, H = 64;
@@ -87,11 +92,20 @@ struct Model {
         return v;
     }
 };
+void scale_matrix(Half & data, float gain) {
+    for (auto & bits : data) {
+        __fp16 x;
+        std::memcpy(&x,&bits,2);
+        x = float(x)*gain;
+        check(std::isfinite(float(x)));
+        std::memcpy(&bits,&x,2);
+    }
+}
 struct Linear {
     Weight w{nullptr, freeane_weight_free};
     Vec bias;
     int n, k;
-    Linear(freeane_device * dev, Model & model, std::string key, int rows, int cols, bool qkv=false)
+    Linear(freeane_device * dev, Model & model, std::string key, int rows, int cols, bool qkv=false, float gain=1)
         : n(rows), k(cols) {
         Half data;
         if (qkv) {
@@ -105,6 +119,7 @@ struct Linear {
             data = model.matrix(key+".weight",n*k);
             bias = model.values(key+".bias",n);
         }
+        if (gain != 1) scale_matrix(data,gain);
         w.reset(freeane_prepare(dev,n,k,data.data()));
         check(bool(w));
     }
@@ -266,12 +281,18 @@ struct Segment {
     }
 };
 #endif
+#ifdef FREEANE_H13G_SEGMENTS
+#include "whisper_h13g.inc"
+#endif
 struct Block {
     Norm self, ff;
     std::unique_ptr<HostAttention> host;
     std::unique_ptr<HostFFN> mlp;
 #ifdef __APPLE__
     Segment attn_graph, mlp_graph;
+#elif defined(FREEANE_H13G_SEGMENTS)
+    std::unique_ptr<RegisterAttention> registers;
+    std::unique_ptr<RegisterFFN> ffn;
 #endif
     Block(freeane_device * dev, Model & m, const std::string & key, int d, bool fuse_attention, bool fuse_ffn)
         : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d) {
@@ -280,6 +301,9 @@ struct Block {
 #ifdef __APPLE__
         if (fuse_attention) attn_graph.build(m,d,key,false);
         if (fuse_ffn) mlp_graph.build(m,d,key,true);
+#elif defined(FREEANE_H13G_SEGMENTS)
+        if (fuse_attention) registers = std::make_unique<RegisterAttention>(dev,m,key,d);
+        if (fuse_ffn) ffn = std::make_unique<RegisterFFN>(dev,m,key,d);
 #endif
     }
 };
@@ -324,6 +348,18 @@ struct freeane_encoder {
                 std::fprintf(stderr,"FreeANE: %s; using host attention\n",ex.what());
             }
         }
+#else
+        const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
+        if (mode && (!std::strcmp(mode,"registers") || !std::strcmp(mode,"register-ffn") ||
+                     !std::strcmp(mode,"register-attention"))) {
+#ifdef FREEANE_H13G_SEGMENTS
+            check(d==384 || d==512);
+            build(std::strcmp(mode,"register-ffn")!=0,std::strcmp(mode,"register-attention")!=0);
+            return;
+#else
+            throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
+#endif
+        }
 #endif
         build(false,false);
     }
@@ -357,6 +393,11 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
             b.attn_graph.run(e->dev.get(),norm,x);
             ++e->attention_runs;
         }
+#elif defined(FREEANE_H13G_SEGMENTS)
+        else {
+            b.registers->run(norm,x,qkv,r);
+            ++e->attention_runs;
+        }
 #endif
         b.ff.run(x,norm);
         if (b.mlp) {
@@ -366,6 +407,11 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
 #ifdef __APPLE__
         else {
             b.mlp_graph.run(e->dev.get(),norm,x);
+            ++e->ffn_runs;
+        }
+#elif defined(FREEANE_H13G_SEGMENTS)
+        else {
+            b.ffn->run(norm,x);
             ++e->ffn_runs;
         }
 #endif

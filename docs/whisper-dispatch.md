@@ -67,6 +67,31 @@ export ANEFORGE_DYLIB="$PWD/.ci/runtime/libfreeane-whisper-native.$ext"
 index references its bytes through a symlink. Recreate the directory after
 changing models. No additional copy of the checkpoint is made.
 
+## Experimental T8103 register segments (Asahi)
+
+The Linux native library can build the additional programs directly from
+geometry with Python 3 and NumPy. Use a fresh build directory:
+
+```sh
+cmake -S . -B build-registers -DCMAKE_BUILD_TYPE=Release \
+  -DFREEANE_WHISPER_NATIVE=ON -DFREEANE_H13G_SEGMENTS=ON \
+  -DBUILD_SHARED_LIBS=ON
+cmake --build build-registers -j4
+python3 scripts/prepare_native.py "$model" .ci/native-bundle
+```
+
+Use the native dispatch instructions above with the new library and
+`FREEANE_NATIVE_GRAPH=registers`. `register-attention` and `register-ffn`
+isolate each change. For the strict CPU comparison use `--registers --strict`
+in place of `--native --strict` in `scripts/ci_fused.py`. This checks
+completion counts as well as decoder histories and logits. The existing
+Linux default is unchanged. No HWX, Apple compiler, replay plan, external
+`ane` source tree or macOS build products are needed.
+
+**Hardware validation pending.** Only use on a test T8103 system. The
+new command streams have been compared offline; a driver failure or
+incorrect output is possible. See [register layout and validation](h13g-linear.md#whisper-register-segments).
+
 ## Generated macOS graph
 
 With the native library and index above, prefix the CLI command with

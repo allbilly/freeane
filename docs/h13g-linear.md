@@ -135,6 +135,66 @@ value weights and biases and its inverse into output projection weights
 gave 1.1806% at 17.40 ms. These experiments miss the 0.5% gate and
 are excluded from runtime defaults.
 
+## Whisper register segments
+
+`scripts/h13g_segments.py` generates the fixed-shape commands at build
+time. `src/whisper_h13g.inc` packs each layer's GGML tensors at startup.
+`scripts/h13g_ffn.py` also provides an independent NumPy packer. Neither
+the build nor inference reads Apple command bytes. The reference for
+register definitions is `allbilly/ane` (`experimental/m1_register_map.md`
+and the H13G examples). The schedule, event masks, DMA format combinations,
+L2 mode words, unknown bits and cycle hints are specific to observed H13G
+probes. Matching a probe does not resolve their individual bit meanings.
+
+| Program | Tasks | Command bytes | Coefficient bytes |
+|---|---:|---:|---:|
+| tiny QKV | 4 | 2676 | 886784 |
+| base QKV | 4 | 2676 | 1574912 |
+| 500-query attention tile | 23 | 15736 | 2176 |
+| tiny FFN | 5 | 3444 | 2367488 |
+| base FFN | 6 | 4212 | 4205568 |
+
+BAR 0 contains commands followed immediately by coefficients. The Asahi
+driver synthesizes BAR 1. The first 504 bytes are also supplied as the
+bootstrap with network ID 0x40. QKV and FFN use scratch 3, input 4 and
+output 5. Each starts with a transpose of 1500 dense host rows. QKV
+writes separate channel planes of 1504 halves, ordered Q, K, V. FFN
+expands in descending slices of 256/1280 or 512/768/768 channels and
+contracts in ascending slices of 256 and the remainder. Each engine
+receives a 128-byte nonlinear prefix per expansion slice, then groups of
+bias and input-major weights. The contraction omits the output bias;
+the host adds it after the residual.
+
+`scripts/h13g_head.py` uses BAR 2 for four zero keys, 3 for workspace,
+4/5/6 for V/K/Q and 7 for output. The first four tasks prepare dynamic
+K and V coefficients. Thirteen score products cover 1504 channels in
+reverse order, scaling by 1/8. Five tasks implement max, subtraction
+with base conversion, exp2, reciprocal sum and multiplication over 1500
+keys. The final dynamic product uses V. The static exp2 and reciprocal
+knots are generated mathematically. Each head needs three submissions;
+this version copies tiles through the host. The output projection uses
+the existing native linear path. V is scaled by 64 and its output
+projection weights by 1/64. LayerNorm, residuals, the first two FFN
+activations and convolution activations remain on the host.
+
+The default experimental GELU knots sample the tanh approximation on
+[-4,4] at intervals of 0.25. Configure a fresh build with
+`-DFREEANE_GELU_KNOTS=/absolute/path/to/fitted.npy` for a 33-value
+`scripts/gelu_lut.py --export` result. Only the 66 knot bytes starting at
+offset 8 change in each prefix. This differs from the macOS `blocks`
+activation; its accuracy results do not transfer.
+
+Offline checks compared all five programs against isolated compiler
+probes after BAR relocation. With unscaled layer-zero weights and the
+control GELU knots, both QKV and FFN coefficient banks matched exactly
+on tiny.en and base.en. The tile tables also matched. With V scaling
+and tanh knots enabled, a local mock transport compared the six C++
+command/weight buffers against NumPy under ASan/UBSan. Run
+`python3 tests/h13g_segments_test.py` for the portable command digests,
+DMA range, lane and knot tests. These checks do not simulate ANE math,
+validate the Linux driver or measure speed. Full-encoder single-submission
+generation and resolution of the unknown register fields remain open.
+
 ## Source comparison
 
 All three compiler checkouts carry the MIT license, copyright 2026 maderix.
