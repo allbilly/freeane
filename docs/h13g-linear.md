@@ -211,6 +211,13 @@ DMA range, lane and knot tests. These checks do not simulate ANE math,
 validate the Linux driver or measure speed. Full-encoder single-submission
 generation and resolution of the unknown register fields remain open.
 
+Diagnostics are opt-in. Build with `FREEANE_PROFILE=1` (see
+`scripts/build_fused.sh`) to log `WhisperRegister` stage times for QKV,
+head tiles, output projection and FFN. Set `FREEANE_H13G_DUMP_DIR` to
+dump the exact BAR 0 payload, bootstrap and a manifest once per program
+at startup. These files are for offline decoding and debugging only; the
+normal path does not read or write them.
+
 ## Source comparison
 
 All three compiler checkouts carry the MIT license, copyright 2026 maderix.

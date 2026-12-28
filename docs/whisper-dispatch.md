@@ -320,6 +320,19 @@ Use `FREEANE_NATIVE_GRAPH=register-hybrid` for the tested Tiny path.
 For the strict CPU comparison use `--registers --register-component hybrid
 --strict` in place of `--native --strict` in `scripts/ci_fused.py`.
 This checks completion counts as well as decoder histories and logits.
+
+For detailed Asahi diagnostics, build with `FREEANE_PROFILE=1` and set
+`FREEANE_H13G_DUMP_DIR=/path/to/dumps` before running. The profile build
+logs `WhisperRegister layer=...` lines for QKV, head tiles, output
+projection and FFN, plus register totals in the final `Whisper` line.
+The dump writes, once per program at startup, the exact BAR 0 payload
+(commands padded to 16 bytes followed by coefficients), the 504-byte
+bootstrap, and a text manifest with `td_count`, `tsk_size`, coefficient
+offset and coefficient bytes. Decode a dump with
+`python3 scripts/h13g_decode.py <dump>.bar0.bin` using only the first
+`tsk_size` bytes. This is diagnostic only; normal inference needs neither
+the profile build nor the dump directory. `scripts/check_asahi_registers.sh`
+enables the dump when `FREEANE_PROFILE=1` or `FREEANE_DUMP=1`.
 `register-attention` and `register-ffn` isolate individual components
 (`--register-component attention` or `ffn`). The experimental `registers`
 mode moves all four attention blocks and the two late FFNs to the ANE.

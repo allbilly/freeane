@@ -18,6 +18,9 @@ for model in "$@"; do
     export ANEFORGE_ENCODER="$run/index"
     echo "Testing $model in $run"
     python3 scripts/prepare_native.py "$model" "$ANEFORGE_ENCODER"
+    if [[ "${FREEANE_PROFILE:-}" == 1 || "${FREEANE_DUMP:-}" == 1 ]]; then
+        export FREEANE_H13G_DUMP_DIR="$run/dumps"
+    fi
     modes=(0 register-ffn register-attention registers)
     candidate=(--registers)
     if grep -q '^FREEANE_V1 384 4 ' "$run/index/encoder.idx"; then

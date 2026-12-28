@@ -1,6 +1,51 @@
 // T8103 only. Command bytes are generated at build time from geometry.
+#include <cerrno>
+#include <sys/stat.h>
 namespace programs {
 #include "h13g_programs.inc"
+}
+
+int layer_index(const std::string & key) {
+    const auto dot = key.find('.', 7);
+    if (dot == std::string::npos) return -1;
+    return std::stoi(key.substr(7, dot - 7));
+}
+
+// Diagnostic only: write the exact BAR 0 payload and bootstrap used by a
+// program. Normal inference does not need these files.
+void dump_program(const std::string & label, const unsigned char * bar0, size_t bar_bytes,
+                  const unsigned char * bootstrap, size_t bootstrap_bytes,
+                  unsigned td_count, unsigned tsk_size, unsigned td_size,
+                  size_t coeff_offset, size_t coeff_bytes) {
+    const char * dir = std::getenv("FREEANE_H13G_DUMP_DIR");
+    if (!dir || !*dir) return;
+    if (mkdir(dir, 0777) && errno != EEXIST) {
+        std::fprintf(stderr, "FreeANE: cannot create dump directory %s\n", dir);
+        check(false);
+    }
+    auto write = [&](const char * suffix, const void * data, size_t bytes) {
+        const std::string path = std::string(dir) + "/" + label + suffix;
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out.write(reinterpret_cast<const char *>(data), bytes)) {
+            std::fprintf(stderr, "FreeANE: cannot write %s\n", path.c_str());
+            check(false);
+        }
+    };
+    write(".bar0.bin", bar0, bar_bytes);
+    write(".bootstrap.bin", bootstrap, bootstrap_bytes);
+    const std::string manifest = std::string(dir) + "/" + label + ".txt";
+    std::ofstream txt(manifest, std::ios::trunc);
+    if (!txt) {
+        std::fprintf(stderr, "FreeANE: cannot write %s\n", manifest.c_str());
+        check(false);
+    }
+    txt << "label " << label << "\n"
+        << "td_count " << td_count << "\n"
+        << "td_size " << td_size << "\n"
+        << "tsk_size " << tsk_size << "\n"
+        << "coeff_offset " << coeff_offset << "\n"
+        << "coeff_bytes " << coeff_bytes << "\n";
+    if (!txt) check(false);
 }
 
 struct RegisterProgram {
@@ -14,7 +59,7 @@ struct RegisterProgram {
         request.handles[bank] = bars[bank].bo.handle;
     }
     template<size_t N>
-    void build(const unsigned char (&cmd)[N], const void * data, size_t bytes, int count) {
+    void build(const unsigned char (&cmd)[N], const void * data, size_t bytes, int count, const std::string & label) {
         // The Linux UAPI derives BAR 1 from BAR 0 + round_up(tsk_size,16).
         constexpr size_t offset = (N+15)&~size_t(15);
         static_assert(N >= 504);
@@ -29,6 +74,8 @@ struct RegisterProgram {
         std::memcpy(bootstrap.data,cmd,request.td_size);
         static_cast<unsigned char *>(bootstrap.data)[2] = 0x40;
         request.btsp_handle = bootstrap.bo.handle;
+        dump_program(label, p, offset + bytes, static_cast<unsigned char *>(bootstrap.data),
+                     request.td_size, count, offset, request.td_size, offset, bytes);
     }
     __fp16 * port(int bank) const { return static_cast<__fp16 *>(bars[bank].data); }
     void run() const {
@@ -70,9 +117,9 @@ void pack_slice(Half & packed, const Half & matrix, const Vec & bias, int k,
 struct RegisterAttention {
     RegisterProgram qkv, head;
     Linear out;
-    int d;
+    int d, layer;
     RegisterAttention(freeane_device * dev, Model & m, const std::string & key, int width)
-        : qkv(dev), head(dev), out(dev,m,key+"attn.out",width,width,false,1.f/64), d(width) {
+        : qkv(dev), head(dev), out(dev,m,key+"attn.out",width,width,false,1.f/64), d(width), layer(layer_index(key)) {
         Half packed;
         for (std::string name : {"value","key","query"}) {
             const auto prefix = key+"attn."+name;
@@ -85,29 +132,52 @@ struct RegisterAttention {
             pack_slice(packed,w,b,d,0,d,false);
         }
         check(packed.size()*2 == (d==384 ? programs::qkv384_bytes : programs::qkv512_bytes));
-        if (d==384) qkv.build(programs::qkv384,packed.data(),packed.size()*2,4);
-        else qkv.build(programs::qkv512,packed.data(),packed.size()*2,4);
+        if (d==384) qkv.build(programs::qkv384,packed.data(),packed.size()*2,4, "blocks."+std::to_string(layer)+".qkv");
+        else qkv.build(programs::qkv512,packed.data(),packed.size()*2,4, "blocks."+std::to_string(layer)+".qkv");
         qkv.allocate(3,d*3008);
         qkv.allocate(4,d*S*2);
         qkv.allocate(5,3*d*3008);
-        head.build(programs::head,programs::softmax,programs::head_bytes,23);
+        head.build(programs::head,programs::softmax,programs::head_bytes,23, "blocks."+std::to_string(layer)+".head");
         head.allocate(2,512);
         head.allocate(3,192000+1504000);
         for (int bank : {4,5}) head.allocate(bank,H*3008);
         for (int bank : {6,7}) head.allocate(bank,H*1024);
     }
     void run(const Vec & x, Vec & residual, Vec & merged, Vec & tmp) const {
+#ifdef FREEANE_WHISPER_PROFILE
+        double qkv_copy = 0, qkv_submit = 0, head_copy = 0, head_submit = 0, merge = 0, out_proj = 0, residual_ms = 0;
+        auto stage_begin = Clock::now();
+#endif
         for (int i=0;i<S*d;++i) qkv.port(4)[i] = x[i];
+#ifdef FREEANE_WHISPER_PROFILE
+        qkv_copy = Ms(Clock::now()-stage_begin).count();
+        stage_begin = Clock::now();
+#endif
         qkv.run();
+#ifdef FREEANE_WHISPER_PROFILE
+        qkv_submit = Ms(Clock::now()-stage_begin).count();
+        stage_begin = Clock::now();
+#endif
         merged.resize(S*d);
         for (int h=0;h<d;h+=H) {
             auto * q = qkv.port(5)+h*1504;
             std::memcpy(head.port(4),q+2*d*1504,H*3008);
             std::memcpy(head.port(5),q+d*1504,H*3008);
             for (int t=0;t<S;t+=500) {
+#ifdef FREEANE_WHISPER_PROFILE
+                stage_begin = Clock::now();
+#endif
                 for (int j=0;j<H;++j)
                     std::memcpy(head.port(6)+512*j,q+1504*j+t,1000);
+#ifdef FREEANE_WHISPER_PROFILE
+                head_copy += Ms(Clock::now()-stage_begin).count();
+                stage_begin = Clock::now();
+#endif
                 head.run();
+#ifdef FREEANE_WHISPER_PROFILE
+                head_submit += Ms(Clock::now()-stage_begin).count();
+                stage_begin = Clock::now();
+#endif
                 // Interleave four channels while widening the tile to FP32.
                 for (int j=0;j<H;j+=4) for (int i=0;i<500;i+=4) {
                     const auto * p = head.port(7)+512*j+i;
@@ -121,20 +191,36 @@ struct RegisterAttention {
                         vst1q_f32(dst+(k+2)*d,vcvt_f32_f16(vreinterpret_f16_u32(vzip2_u32(x0,x1))));
                     }
                 }
+#ifdef FREEANE_WHISPER_PROFILE
+                merge += Ms(Clock::now()-stage_begin).count();
+#endif
             }
         }
         tmp.resize(S*d);
+#ifdef FREEANE_WHISPER_PROFILE
+        stage_begin = Clock::now();
+#endif
         check(freeane_run(out.w.get(),S,merged.data(),tmp.data()));
+#ifdef FREEANE_WHISPER_PROFILE
+        out_proj = Ms(Clock::now()-stage_begin).count();
+        stage_begin = Clock::now();
+#endif
         for (int i=0;i<S*d;i+=d) for (int j=0;j<d;++j)
             residual[i+j] = (residual[i+j]+tmp[i+j])+out.bias[j];
+#ifdef FREEANE_WHISPER_PROFILE
+        residual_ms = Ms(Clock::now()-stage_begin).count();
+        std::fprintf(stderr,"WhisperRegister layer=%d d=%d kind=attention qkv_copy=%.5f qkv=%.5f head_copy=%.5f head=%.5f merge=%.5f out=%.5f residual=%.5f tiles=%d\n",
+                     layer,d,qkv_copy,qkv_submit,head_copy,head_submit,merge,out_proj,residual_ms,(d/H)*3);
+#endif
     }
 };
 
 struct RegisterFFN {
     RegisterProgram program;
     Vec bias;
+    int layer;
     RegisterFFN(freeane_device * dev, Model & m, const std::string & key, int d)
-        : program(dev), bias(m.values(key+"mlp.2.bias",d)) {
+        : program(dev), bias(m.values(key+"mlp.2.bias",d)), layer(layer_index(key)) {
         auto up = m.matrix(key+"mlp.0.weight",4*d*d);
         auto add = m.values(key+"mlp.0.bias",4*d);
         auto down = m.matrix(key+"mlp.2.weight",4*d*d);
@@ -148,17 +234,32 @@ struct RegisterFFN {
         pack_slice(packed,down,{},4*d,0,256,false);
         pack_slice(packed,down,{},4*d,256,d-256,false);
         check(packed.size()*2 == (d==384 ? programs::ffn384_bytes : programs::ffn512_bytes));
-        if (d==384) program.build(programs::ffn384,packed.data(),packed.size()*2,5);
-        else program.build(programs::ffn512,packed.data(),packed.size()*2,6);
+        if (d==384) program.build(programs::ffn384,packed.data(),packed.size()*2,5, "blocks."+std::to_string(layer)+".ffn");
+        else program.build(programs::ffn512,packed.data(),packed.size()*2,6, "blocks."+std::to_string(layer)+".ffn");
         program.allocate(3,d*(S*8+3008));
         for (int bank : {4,5}) program.allocate(bank,d*S*2);
     }
     void run(const Vec & x, Vec & residual) const {
+#ifdef FREEANE_WHISPER_PROFILE
+        auto stage_begin = Clock::now();
+#endif
         for (size_t i=0;i<x.size();++i) program.port(4)[i] = x[i];
+#ifdef FREEANE_WHISPER_PROFILE
+        const double copy_ms = Ms(Clock::now()-stage_begin).count();
+        stage_begin = Clock::now();
+#endif
         program.run();
+#ifdef FREEANE_WHISPER_PROFILE
+        const double submit_ms = Ms(Clock::now()-stage_begin).count();
+        stage_begin = Clock::now();
+#endif
         const auto * y = program.port(5);
         const size_t d = bias.size();
         for (size_t i=0;i<x.size();i+=d) for (size_t j=0;j<d;++j)
             residual[i+j] = (residual[i+j]+float(y[i+j]))+bias[j];
+#ifdef FREEANE_WHISPER_PROFILE
+        std::fprintf(stderr,"WhisperRegister layer=%d d=%d kind=ffn copy=%.5f submit=%.5f residual=%.5f\n",
+                     layer,int(d),copy_ms,submit_ms,Ms(Clock::now()-stage_begin).count());
+#endif
     }
 };

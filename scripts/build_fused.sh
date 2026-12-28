@@ -20,6 +20,12 @@ case "$mode" in
         if [[ "$mode" == native ]]; then
             runtime=.ci/native-runtime
         fi
+        if [[ "${FREEANE_PROFILE:-}" == 1 ]]; then
+            options+=(-DFREEANE_WHISPER_PROFILE=ON)
+        fi
+        if [[ "${FREEANE_KDM_PROFILE:-}" == 1 ]]; then
+            options+=(-DFREEANE_KDM_PROFILE=ON)
+        fi
         ;;
     *) echo "expected experimental, dispatch, native or registers" >&2; exit 2 ;;
 esac

@@ -522,7 +522,7 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
 #ifdef FREEANE_WHISPER_PROFILE
     const auto begin = Clock::now();
-    Clock::duration host_attention{};
+    Clock::duration host_attention{}, register_attention{}, register_ffn{};
 #endif
     Vec x, r, norm, qkv, scores, hidden;
     {
@@ -551,7 +551,13 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
         else {
+#ifdef FREEANE_WHISPER_PROFILE
+            const auto start = Clock::now();
+#endif
             b.registers->run(norm,x,qkv,r);
+#ifdef FREEANE_WHISPER_PROFILE
+            register_attention += Clock::now()-start;
+#endif
             ++e->attention_runs;
         }
 #endif
@@ -567,7 +573,13 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
         else {
+#ifdef FREEANE_WHISPER_PROFILE
+            const auto start = Clock::now();
+#endif
             b.ffn->run(norm,x);
+#ifdef FREEANE_WHISPER_PROFILE
+            register_ffn += Clock::now()-start;
+#endif
             ++e->ffn_runs;
         }
 #endif
@@ -575,8 +587,9 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     e->final_norm.run(x,norm);
     std::copy(norm.begin(),norm.end(),y);
 #ifdef FREEANE_WHISPER_PROFILE
-    std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f\n",
-                 Ms(Clock::now()-begin).count(),Ms(host_attention).count());
+    std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f register_attention_ms=%.3f register_ffn_ms=%.3f\n",
+                 Ms(Clock::now()-begin).count(),Ms(host_attention).count(),
+                  Ms(register_attention).count(),Ms(register_ffn).count());
 #endif
     return 1;
 } catch (...) { return 0; }
