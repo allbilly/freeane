@@ -69,11 +69,22 @@ changing models. No additional copy of the checkpoint is made.
 
 ## Experimental T8103 register segments (Asahi)
 
-The Linux native library builds the additional programs directly from
-geometry with Python 3 and NumPy. For the first hardware check, use the
-patched whisper.cpp checkout above and local F16 checkpoints:
+Start in the FreeANE repository on `perf/whisper-native` with the T8103
+ANE driver, Git, CMake, a C++17 compiler, OpenBLAS development files,
+Python 3 and NumPy installed. The Linux native library generates register
+programs locally at build time.
+
+For a fresh whisper.cpp checkout, run the first three commands once.
+Skip them if you already patched the pinned checkout above. Set the two
+paths to your local F16 GGML checkpoints:
 
 ```sh
+git clone https://github.com/ggml-org/whisper.cpp .ci/whisper
+git -C .ci/whisper checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
+git -C .ci/whisper apply "$PWD/scripts/whisper-linux.patch"
+
+TINY_MODEL=/path/to/ggml-tiny.en.bin
+BASE_MODEL=/path/to/ggml-base.en.bin
 bash scripts/check_asahi_registers.sh .ci/whisper "$TINY_MODEL" "$BASE_MODEL"
 ```
 
