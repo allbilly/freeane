@@ -159,6 +159,7 @@ def decode(data):
         raise ValueError("unaligned command")
     words = struct.unpack(f"<{len(data)//4}I", data)
     start, size = 0, None
+    state = {}
     while True:
         if start+10 > len(words):
             raise ValueError("truncated header")
@@ -189,8 +190,12 @@ def decode(data):
             pos += length
         if not regs or any(words[pos:limit]):
             raise ValueError("missing registers or nonzero padding")
+        # Only carry observed writes, never assume reset values. An inherited
+        # address is not evidence that the current task enables that engine.
+        inherited = {a: v for a, v in state.items() if a not in regs}
+        state.update(regs)
         yield dict(offset=4*start, header=[unpack(HEADER[i], words[start+i]) for i in range(count)],
-                   registers=registers(regs))
+                   registers=registers(regs), inherited=registers(inherited))
         if not nxt:
             break
         start, size = nxt//4, ((h[1] >> 16) & 511)+1

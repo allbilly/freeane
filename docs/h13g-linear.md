@@ -22,6 +22,9 @@ addresses written by `h13g_linear.cpp` across Common, KDMA, SrcDMA, L2,
 PE, NE and DstDMA. Each result includes the raw word, decoded fields and
 the remaining set bits (`unknown`). For offline comparisons, pass an
 integer address/value mapping to `registers()` after parsing the container.
+`decode()` separates explicit writes (`registers`) from previously written
+words omitted by the current descriptor (`inherited`). Their union is the
+last observed state. Check enable bits and BAR bindings before using it.
 The script is diagnostic only and does not submit commands.
 
 Field references: `allbilly/ane`'s `experimental/m1_register_map.md`,
@@ -51,6 +54,39 @@ operand from `[1,1,1,65]` to `[1,64,1,1]` changes L2 words 8–9 from
 16,16. These observations support a second input layout. The exact
 meaning of each outer span, secondary control bit and format field
 remains provisional. The decoder marks these entries `inferred`.
+
+### H13 source audit: remaining nonzero unknown masks
+
+These are masks after subtracting known fields, not whole register values.
+The two fixtures above exercise the following 21 addresses:
+
+| Address (hex) | Observed unknown masks (hex) | Evidence and limits |
+|---|---|---|
+| 0004, 0018 | 1 | Common pad0/1. Zeroing failed in the reported convolution-path experiment. Meaning unresolved. |
+| 0008 | 8 | ChCfg bit 3 is outside InFmt and OutFmt. |
+| 0020 | 2041 | Common pad2. Zero tolerated in one experiment. |
+| 002c, 0030 | 9, 20 respectively | Common pad3/4. Path-dependent; pad3=4 was unsafe in the reported convolution test. |
+| 0034 | 1, 21, 31 | Common configuration bits 0, 4 and 5. |
+| 8808 | 3c000000 | Upper half resembles FP16 one; H13 PreScale is documented in the lower half only. |
+| c800, c804 | 10000, 100000 respectively | KernelCfg bit 16 and MACCfg bit 20. The latter occurs even in some PE-only compiler outputs. |
+| 13840 | 100 | SrcPadStream in examples, descriptor offset 1ac in the long layout. |
+| 17800 | 4000000, 4000300 | Destination bits 26, 8 and 9. Documented BypassEOW is bit 25. |
+| 1f800 | 40 | KDMA pad0. |
+| 1f8c8–1f8d4, 1f8e8–1f8f4 | 80, 40 respectively | Four words each, beyond the documented 16-lane KDMA size array. |
+
+Online cross-checks:
+
+- [allbilly M1 map](https://github.com/allbilly/ane/blob/388a6e689c/experimental/m1_register_map.md),
+  [experiments](https://github.com/allbilly/ane/blob/388a6e689c/experimental/expt.md)
+  and [compiler differences](https://github.com/allbilly/ane/blob/edefdada/problem.md).
+  A tolerated change for one operation does not imply a universal reset value.
+- [H13 map](https://github.com/freedomtan/coreml_to_ane_hwx/blob/7e888f0103/hwx_dump/h13_register_map.md)
+  and [HWX state carryover guide](https://github.com/freedomtan/coreml_to_ane_hwx/blob/7e888f0103/docs/GUIDE_ANE_HWX_FORMAT.md).
+- [H13 descriptor probes](https://github.com/joshuaswarren/mil-hwx-compiler/blob/c19afa3bec/research/h13-td-fields.md)
+  corroborate the 16 coefficient base and size ranges through 1f8c4.
+- [ANE Guide appendix C.6](https://github.com/sbryngelson/ane-guide/blob/d32b80f4fb/appendices/c-decoded-tables.md)
+  lists 4900/4d00/5500 apertures. These differ from c800/13800/1f800
+  in the actual T8103 packets; do not transplant offsets between layouts.
 
 ## Whisper activation check (offline H13G and M1 macOS)
 

@@ -44,8 +44,14 @@ for kind, fn in (("exp2", lambda i: 2**(i/32)), ("reciprocal", lambda i: 64/(32+
         raise AssertionError("accepted truncated coefficient segment")
 tasks = list(decode(chain))
 assert len(tasks) == 8
+assert not task["inherited"] and not tasks[0]["inherited"]
+# Bias omits the previous matrix task's KDMA sizes but disables the lanes.
+assert tasks[2]["inherited"]["0x1f888"] == tasks[1]["registers"]["0x1f888"]
+assert not tasks[2]["registers"]["0x1f808"]["fields"]["enable"]
+assert not tasks[5]["inherited"]
 for i, t in enumerate(tasks):
     assert t["header"][0]["fields"]["tid"] == i
+    assert t["registers"].keys().isdisjoint(t["inherited"])
     assert all(v["name"] != "Unmapped" for v in t["registers"].values())
     if i % 4 == 1:
         assert t["header"][10]["fields"]["tid"] == i-1
