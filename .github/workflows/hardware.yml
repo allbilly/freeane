@@ -223,6 +223,12 @@ jobs:
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
             --native --strict --encoder .ci/native-bundle --dispatch ".ci/fused-install/lib/libfreeane-whisper-native.$ext" \
             "${plugins[@]}" 2>&1 | tee .ci/results/native.log || status=1
+          if [[ $(uname) == Darwin ]]; then
+            python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+              --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
+              --blocks --strict --encoder .ci/native-bundle --dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib \
+              --blas .ci/fused-plugins/bin/libggml-blas.so 2>&1 | tee .ci/results/blocks.log || status=1
+          fi
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
             --dispatch ".ci/fused-install/lib/libfreeane-whisper.$ext" \

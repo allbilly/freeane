@@ -7,7 +7,7 @@
 
 // Single English, greedy, no-timestamps sequence. Check the raw row against
 // every unmasked value before recording it. Multilingual adds language and task.
-static void capture(whisper_context * ctx, whisper_state * state, const whisper_token_data *,
+static void capture(whisper_context * ctx, whisper_state * state, const whisper_token_data * tokens,
                     int n, float * masked, void * file) {
     int v = whisper_n_vocab(ctx);
     float * raw = whisper_get_logits_from_state(state) + (n ? 0 : v*(whisper_is_multilingual(ctx) ? 3 : 1));
@@ -15,6 +15,11 @@ static void capture(whisper_context * ctx, whisper_state * state, const whisper_
         if (!std::isfinite(raw[i]) || (std::isfinite(masked[i]) && masked[i] != raw[i])) std::abort();
     }
     if (std::fwrite(raw, sizeof(float), v, static_cast<FILE *>(file)) != size_t(v)) std::abort();
+    // Only the first warmup installs this callback. Keep the binary trace
+    // compatible and record the exact context of each row separately.
+    std::printf("history %d", n);
+    for (int i = 0; i < n; ++i) std::printf(" %d", int(tokens[i].id));
+    std::puts("");
 }
 
 int main(int argc, char ** argv) {

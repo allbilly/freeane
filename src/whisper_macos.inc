@@ -126,6 +126,62 @@ int whisper_graph_run(whisper_graph * g, uint16_t * x, uint16_t * y) {
     return g && freeane_encoder_half(g->get(),x,y);
 }
 void whisper_graph_free(whisper_graph * g) { delete g; }
+
+struct whisper_segment {
+    program net;
+    id request = nil;
+    int width;
+};
+
+whisper_segment * whisper_segment_bind(int d, const char * text, size_t n, const void * blob, size_t bytes) {
+    @autoreleasepool {
+        @try {
+            auto a = std::make_unique<whisper_segment>();
+            auto & p = a->net;
+            a->width = d;
+            if (!p.compile([NSData dataWithBytes:text length:n], [NSData dataWithBytes:blob length:bytes])) return nullptr;
+            NSDictionary * net = [[p.model modelAttributes][@"NetworkStatusList"] firstObject];
+            NSArray * inputs = net[@"LiveInputList"], * outputs = net[@"LiveOutputList"];
+            if (inputs.count != 1 || outputs.count != 1) return nullptr;
+            p.x = p.lhs.bind(inputs[0],1500,d);
+            p.y = p.result.bind(outputs[0],1500,d);
+            if (!p.x || !p.y) return nullptr;
+            a->request = [api(@"_ANERequest") requestWithInputs:@[p.x] inputIndices:@[@0]
+                        outputs:@[p.y] outputIndices:@[@0] procedureIndex:@0];
+            return a->request ? a.release() : nullptr;
+        } @catch (NSException * ex) { NSLog(@"FreeANE segment bind: %@",ex); return nullptr; }
+    }
+}
+
+bool whisper_segment_run(whisper_segment * a, freeane_device * dev, const float * input,
+                           float * residual, const float * bias) {
+    std::lock_guard<std::mutex> lock(dev->mutex);
+    auto & p = a->net;
+    const int d = a->width;
+    @autoreleasepool {
+        @try {
+            if (!p.lhs.mapped(0,[&](__fp16 * dst,size_t stride) {
+                for (int i=0;i<1500;++i) for (int j=0;j<d;++j) dst[i*stride+j] = input[i*d+j];
+                return true;
+            })) return false;
+            NSError * error = nil;
+            if (![p.model evaluateWithQoS:21 options:@{} request:a->request error:&error]) {
+                NSLog(@"FreeANE segment: %@",error);
+                return false;
+            }
+            ++dev->submissions;
+            return p.result.mapped(kIOSurfaceLockReadOnly,[&](const __fp16 * src,size_t stride) {
+                // Preserve the measured FP32 order; rounding the biased
+                // projection to half before the residual loses precision.
+                for (int i=0;i<1500;++i) for (int j=0;j<d;++j)
+                    residual[i*d+j] = (residual[i*d+j] + float(src[i*stride+j])) + bias[j];
+                return true;
+            });
+        } @catch (NSException * ex) { NSLog(@"FreeANE segment: %@",ex); return false; }
+    }
+}
+
+void whisper_segment_free(whisper_segment * a) { delete a; }
 #endif
 
 #ifdef FREEANE_WHISPER

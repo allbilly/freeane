@@ -63,10 +63,12 @@ ane_e5rt_program * ane_e5rt_program_compile(const char * path, const char *, uin
     if (!pos.read(reinterpret_cast<char *>(p->positions.data()), 2*b) || pos.peek() != EOF) return nullptr;
 #ifdef FREEANE_GRAPH_OPTION
     const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
-    if (mode && !std::strcmp(mode,"1")) {
+    const bool selective = mode && !std::strcmp(mode,"selective");
+    if (selective || (mode && !std::strcmp(mode,"1"))) {
         p->graph_input.resize(a);
         p->graph_output.resize(c);
-        p->graph.reset(whisper_graph_build(dir.c_str(),d,d==384 ? 4 : d==512 ? 6 : 12,p->positions.data()));
+        p->graph.reset(whisper_graph_build(dir.c_str(),d,d==384 ? 4 : d==512 ? 6 : 12,p->positions.data(),selective));
+        if (p->graph && selective) std::fprintf(stderr,"FreeANE selective graph loaded\n");
         if (!p->graph) std::fprintf(stderr,"FreeANE: native graph build failed\n");
         return p->graph ? p.release() : nullptr;
     }

@@ -159,6 +159,14 @@ if(BUILD_TESTING)
     add_test(NAME h13g-linear-bytes COMMAND test-h13g-linear)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        if(FREEANE_WHISPER OR FREEANE_WHISPER_NATIVE)
+            execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
+                            RESULT_VARIABLE numpy_status OUTPUT_QUIET ERROR_QUIET)
+            if(numpy_status EQUAL 0)
+                add_test(NAME whisper-qualification COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_fused_test.py)
+            endif()
+        endif()
         add_test(NAME h13g-decode COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/h13g_decode_test.py $<TARGET_FILE:test-h13g-linear>)
     endif()

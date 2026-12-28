@@ -75,6 +75,56 @@ to the full encoder benchmark below. `--strict` fails for both full graphs
 on the tested English models. The generated graph matched the external
 graph's logits exactly on JFK.
 
+### Opt-in macOS segments
+
+`FREEANE_NATIVE_GRAPH=attention` keeps LayerNorm, activation and residual
+math on the CPU. A single program per transformer block runs Q/K/V
+projections, tiled attention, and the output projection. The output bias
+is added after the residual on the host. `FREEANE_NATIVE_GRAPH=blocks`
+also fuses both FFN projections and the activation starting at block 2
+(zero-based), leaving the down-projection bias on the host. Its activation
+uses the exponential and reciprocal form of tanh GELU. Both modes scale
+the V projection by 64 as described below. They require successful segment
+compilation, with no silent fallback to the host attention loop.
+
+With full window programs, attention alone takes `2 + 3L` submissions
+and blocks takes `4 + 2L` for `L` layers. Segments use the native library
+and index. These modes are experimental. Leave the variable unset to use
+the original host attention path.
+
+```sh
+python3 scripts/ci_fused.py --blocks --strict \
+  --binary .ci/fused-w/bin/fused-bench --audio .ci/whisper/samples/jfk.wav \
+  --blas .ci/fused-plugins/bin/libggml-blas.so --model "$MODEL" \
+  --dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib \
+  --encoder .ci/native-bundle
+```
+
+### Experimental full graph and validation
+
+`FREEANE_NATIVE_GRAPH=selective` builds a second experimental full graph on
+macOS. It evaluates the tanh GELU formula in both convolutions and the
+first three FFNs. Each block scales V (including the bias) by 64 and
+divides the attention output matrix by 64 when packing the MIL constants.
+The checkpoint is untouched. Small half weights can lose precision in
+this transformation. **This graph also fails strict qualification.**
+
+For a standalone candidate gate use `--selective`, `--attention` or `--blocks` in place of `--native`
+with the same native library and index. Rebuild `fused-bench` after
+updating: its first warmup records the token IDs preceding each logit row.
+The Python gate checks histories, raw argmaxes, transcripts and per-row
+relative error on JFK, its first five seconds and a repeat separated by
+one second of silence. Repeat `--clip path.wav` for additional untimed
+comparisons (mono 16 kHz PCM16, at most 30 seconds). Use `--strict` to
+fail if **any** relative error reaches 0.5%. On macOS `--parity` adds
+the unmodified generated graph as a speed control, requires the same
+numerical gate for the candidate, and requires both encode and wall
+medians to be within 5% of the control or faster (two rounds of eight
+measured runs each). It does not compare against external ANEForge.
+The benchmark prints total
+wall time inside `whisper_full`, excluding initialization and warmups.
+See [the parity review](whisper-parity-plan.md) for experiment details.
+
 ## Full encoder and benchmarks
 
 `bash scripts/build_fused.sh .ci/whisper dispatch` builds both libraries

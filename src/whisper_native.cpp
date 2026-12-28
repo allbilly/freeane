@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -217,13 +218,53 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
         }
     });
 }
+}
+
+#ifdef __APPLE__
+#include "whisper_mil.inc"
+#endif
+
+namespace {
+struct HostAttention {
+    Linear qkv, out;
+    HostAttention(freeane_device * dev, Model & m, const std::string & key, int d)
+        : qkv(dev,m,key+"attn.",3*d,d,true), out(dev,m,key+"attn.out",d,d) {}
+};
+struct HostFFN {
+    Linear up, down;
+    HostFFN(freeane_device * dev, Model & m, const std::string & key, int d)
+        : up(dev,m,key+"mlp.0",4*d,d), down(dev,m,key+"mlp.2",d,4*d) {}
+};
+#ifdef __APPLE__
+struct Segment {
+    std::unique_ptr<whisper_segment,decltype(&whisper_segment_free)> graph{nullptr,whisper_segment_free};
+    Vec bias;
+    void build(Model & m, int d, const std::string & key, bool ffn) {
+        graph.reset(EncoderMIL(m,d,true).segment(key,ffn));
+        check(bool(graph));
+        bias = m.values(key+(ffn ? "mlp.2.bias" : "attn.out.bias"),d);
+    }
+    void run(freeane_device * dev, const Vec & input, Vec & residual) const {
+        check(whisper_segment_run(graph.get(),dev,input.data(),residual.data(),bias.data()));
+    }
+};
+#endif
 struct Block {
     Norm self, ff;
-    Linear qkv, out, up, down;
-    Block(freeane_device * dev, Model & m, const std::string & key, int d)
-        : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d),
-          qkv(dev,m,key+"attn.",3*d,d,true), out(dev,m,key+"attn.out",d,d),
-          up(dev,m,key+"mlp.0",4*d,d), down(dev,m,key+"mlp.2",d,4*d) {}
+    std::unique_ptr<HostAttention> host;
+    std::unique_ptr<HostFFN> mlp;
+#ifdef __APPLE__
+    Segment attn_graph, mlp_graph;
+#endif
+    Block(freeane_device * dev, Model & m, const std::string & key, int d, bool fuse_attention, bool fuse_ffn)
+        : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d) {
+        if (!fuse_attention) host = std::make_unique<HostAttention>(dev,m,key,d);
+        if (!fuse_ffn) mlp = std::make_unique<HostFFN>(dev,m,key,d);
+#ifdef __APPLE__
+        if (fuse_attention) attn_graph.build(m,d,key,false);
+        if (fuse_ffn) mlp_graph.build(m,d,key,true);
+#endif
+    }
 };
 Vec windows(const float * x, int rows, int d, int stride, bool channel_major) {
     Vec y(rows/stride*3*d);
@@ -242,10 +283,18 @@ struct freeane_encoder {
     Vec positions;
     Norm final_norm;
     std::vector<Block> blocks;
+    size_t attention_runs = 0, ffn_runs = 0;
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
           positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
-        for (int i=0;i<layers;++i) blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d);
+        bool fused = false, late_ffn = false;
+#ifdef __APPLE__
+        const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
+        late_ffn = mode && !std::strcmp(mode,"blocks");
+        fused = late_ffn || (mode && !std::strcmp(mode,"attention"));
+#endif
+        for (int i=0;i<layers;++i)
+            blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused,late_ffn && i>=2);
     }
 };
 freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try {
@@ -267,12 +316,28 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     for (size_t i=0;i<ny;++i) x[i] += e->positions[i];
     for (const auto & b : e->blocks) {
         b.self.run(x,norm);
-        b.qkv.run(norm,qkv);
-        attention(qkv,e->d,norm,scores);
-        b.out.run(norm,r,false,&x);
+        if (b.host) {
+            b.host->qkv.run(norm,qkv);
+            attention(qkv,e->d,norm,scores);
+            b.host->out.run(norm,r,false,&x);
+        }
+#ifdef __APPLE__
+        else {
+            b.attn_graph.run(e->dev.get(),norm,x);
+            ++e->attention_runs;
+        }
+#endif
         b.ff.run(x,norm);
-        b.up.run(norm,hidden,true);
-        b.down.run(hidden,r,false,&x);
+        if (b.mlp) {
+            b.mlp->up.run(norm,hidden,true);
+            b.mlp->down.run(hidden,r,false,&x);
+        }
+#ifdef __APPLE__
+        else {
+            b.mlp_graph.run(e->dev.get(),norm,x);
+            ++e->ffn_runs;
+        }
+#endif
     }
     e->final_norm.run(x,norm);
     std::copy(norm.begin(),norm.end(),y);
@@ -281,9 +346,9 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
 void freeane_encoder_close(freeane_encoder * e) {
     if (e) std::fprintf(stderr,"FreeANE native: %llu device submissions\n",
                         (unsigned long long)freeane_submissions(e->dev.get()));
+    if (e && e->attention_runs)
+        std::fprintf(stderr,"FreeANE attention: %zu completed blocks\n",e->attention_runs);
+    if (e && e->ffn_runs)
+        std::fprintf(stderr,"FreeANE segment FFN: %zu completed blocks\n",e->ffn_runs);
     delete e;
 }
-
-#ifdef __APPLE__
-#include "whisper_mil.inc"
-#endif
