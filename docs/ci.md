@@ -32,6 +32,31 @@ this comparison independently with `python3 scripts/ci_hardware.py --ppl`.
 On Linux, the hardware workflow also runs sanitized
 (`ASan`/`UBSan`) hardware CTest cases and collects system diagnostics.
 
+## Whisper transcription
+
+Following FreeRKNPU `ci/improve` (`2242500`), the candidate job resolves
+`ggml-org/whisper.cpp` master once before approval. macOS and Asahi build
+that exact revision with its own GGML and CPU backend. The second run loads
+the selected llama.cpp adapter from `.ci/dl/bin` via `GGML_BACKEND_PATH`.
+No source changes to Whisper or extra GPU plugins are required.
+
+After `bash scripts/ci_llamacpp.sh ~/llama.cpp --build-only`, run:
+
+```sh
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp .ci/whisper.cpp
+python3 scripts/ci_whisper.py
+```
+
+The test uses the upstream `samples/jfk.wav` and SHA-256-verified `ggml-base.en.bin`
+from `ggerganov/whisper.cpp` revision `5359861c739e955e79d9a303bcbc70fb988958b1`
+in the Hugging Face cache. Install `hf` for the first download. Each run has
+a 120-second timeout and must match the reference words after ignoring case
+and punctuation. CPU must run without FreeANE; the hybrid run must load the
+expected plugin and report positive device submissions. Logs and transcripts
+are saved under `.ci/results/whisper*`. The summary reports encode, batched
+decode (when available) and total time for one four-thread run per backend.
+There is no speed threshold.
+
 ## GPU reference
 
 Hardware runs require Metal on macOS or Mesa Honeykrisp on Asahi Linux.

@@ -42,6 +42,7 @@ jobs:
     outputs:
       llama_commit: ${{ steps.adapter.outputs.sha }}
       baseline_commit: ${{ steps.adapter.outputs.baseline }}
+      whisper_commit: ${{ steps.adapter.outputs.whisper }}
     permissions:
       actions: read
       contents: read
@@ -72,6 +73,11 @@ jobs:
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid llama.cpp SHA"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "baseline=$BASELINE_SHA" >> "$GITHUB_OUTPUT"
+          ref=$(git ls-remote --exit-code https://github.com/ggml-org/whisper.cpp.git refs/heads/master)
+          whisper=${ref%%$'\t'*}
+          [[ $whisper =~ ^[0-9a-f]{40}$ ]]
+          echo "whisper=$whisper" >> "$GITHUB_OUTPUT"
+          echo "Review [whisper.cpp master $whisper](https://github.com/ggml-org/whisper.cpp/commit/$whisper) for the transcription check with the selected llama.cpp plugin." >> "$GITHUB_STEP_SUMMARY"
           echo "Review [FreeANE $TEST_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$TEST_SHA) and [llama.cpp $sha]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$sha) before approving the selected runners." >> "$GITHUB_STEP_SUMMARY"
           if [[ $BASELINE_SHA != "$sha" ]]; then
             echo "Also review [baseline adapter $BASELINE_SHA]($GITHUB_SERVER_URL/allbilly/llama.cpp/commit/$BASELINE_SHA) for the ops smoke test on the selected runners." >> "$GITHUB_STEP_SUMMARY"
@@ -92,6 +98,7 @@ jobs:
     env:
       LLAMA_COMMIT: ${{ needs.candidate.outputs.llama_commit }}
       BASELINE_COMMIT: ${{ needs.candidate.outputs.baseline_commit }}
+      WHISPER_COMMIT: ${{ needs.candidate.outputs.whisper_commit }}
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +119,12 @@ jobs:
           ref: ${{ env.LLAMA_COMMIT }}
           path: .ci/llama.cpp
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_COMMIT }}
+          path: .ci/whisper.cpp
+          persist-credentials: false
       - name: Verify revisions and platform
         id: revision
         env:
@@ -119,9 +132,10 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$TEST_SHA"
           test "$(git -C .ci/llama.cpp rev-parse HEAD)" = "$LLAMA_COMMIT"
+          test "$(git -C .ci/whisper.cpp rev-parse HEAD)" = "$WHISPER_COMMIT"
           [[ "$PLATFORM:$(uname -s)" =~ ^(asahi:Linux|macos:Darwin)$ ]]
           mkdir -p .ci/results
-          echo "FreeANE $TEST_SHA llama.cpp $LLAMA_COMMIT" > .ci/results/revisions.log
+          echo "FreeANE $TEST_SHA llama.cpp $LLAMA_COMMIT whisper.cpp $WHISPER_COMMIT" > .ci/results/revisions.log
       - name: Set up board-local compiler cache
         if: runner.os == 'Linux'
         run: bash scripts/ci_ccache.sh
@@ -135,6 +149,12 @@ jobs:
       - name: Report missing WikiText-2 results
         if: failure() && steps.ppl.outcome == 'failure'
         run: echo 'WikiText-2 check failed. See the perplexity step and release logs.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify stock whisper.cpp transcription with the llama.cpp FreeANE plugin
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -u scripts/ci_whisper.py 2>&1 | tee .ci/results/whisper.log
       - name: ggml integration and CPU / FreeANE / GPU benchmarks
         shell: bash
         env:
