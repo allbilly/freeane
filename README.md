@@ -9,6 +9,9 @@ for repeated calls. The library requires no Python or third-party ANE SDK.
 | Asahi Linux | Base Apple M1 (T8103), `ane` kernel driver and read/write access to the ANE device |
 | macOS | Apple silicon and Command Line Tools. The experimental backend uses Apple's private `AppleNeuralEngine.framework` and is unsuitable for the Mac App Store. |
 
+The optional [Whisper dispatch libraries](docs/whisper-dispatch.md) work with
+the existing whisper.cpp encoder interface. Both remain experimental.
+
 ## Build and run
 
 On Asahi Linux, load the installed driver and check device permissions.

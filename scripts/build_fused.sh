@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
-src=${1:?path to patched whisper.cpp}
+src=${1:?path to whisper.cpp}
+mode=${2:-experimental}
+case "$mode" in
+    experimental) use_api=ON ;;
+    dispatch) use_api=OFF ;;
+    *) echo "expected experimental or dispatch" >&2; exit 2 ;;
+esac
 prefix="$PWD/.ci/fused-install"
 build=.ci/fused-w
 cmake -S . -B .ci/fused-runtime -DFREEANE_WHISPER=ON \
+    -DFREEANE_WHISPER_NATIVE=ON \
     -DFREEANE_ASAHI_SOURCE="${FREEANE_ASAHI_SOURCE:-$HOME/ane/whisper}" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
 cmake --build .ci/fused-runtime --target install -j4
-ctest --test-dir .ci/fused-runtime -R encoder-contract --output-on-failure
-cmake -S "$src" -B "$build" -DCMAKE_PREFIX_PATH="$prefix" -DWHISPER_FREEANE=ON \
+ctest --test-dir .ci/fused-runtime -R 'encoder-contract|whisper.*-abi' --output-on-failure
+cmake -S "$src" -B "$build" -DCMAKE_PREFIX_PATH="$prefix" -DWHISPER_FREEANE="$use_api" \
     -DCMAKE_BUILD_TYPE=Release -DGGML_BACKEND_DL=ON -DBUILD_SHARED_LIBS=ON \
     -DGGML_METAL=OFF -DGGML_BLAS=OFF -DWHISPER_BUILD_SERVER=OFF
 cmake --build "$build" --target whisper-cli ggml-cpu -j4

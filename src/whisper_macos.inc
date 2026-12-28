@@ -83,6 +83,19 @@ int freeane_encoder_run(freeane_encoder * e, const float * x, size_t nx, float *
 }
 void freeane_encoder_close(freeane_encoder * e) { delete e; }
 
+// Upstream whisper.cpp has already converted the mel to FP16.
+extern "C" int freeane_encoder_half(freeane_encoder * e, uint16_t * x, uint16_t * y) {
+    if (!e || !x || !y) return 0;
+    auto & p = e->net;
+    @autoreleasepool {
+        @try {
+            return p.lhs.transfer(x,false,80) &&
+                   [p.model evaluateWithQoS:21 options:@{} request:e->request error:nullptr] &&
+                   p.result.transfer(y,true,1500);
+        } @catch (NSException * ex) { NSLog(@"FreeANE encoder: %@",ex); return 0; }
+    }
+}
+
 struct freeane_ffn {
     program net;
     id request = nil;

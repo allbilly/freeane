@@ -1,0 +1,34 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index c5f6977..9b41f01 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -235,4 +235,7 @@ endif()
+ find_package(Threads REQUIRED)
+ target_link_libraries(whisper PUBLIC ggml Threads::Threads)
++if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    target_link_libraries(whisper PRIVATE ${CMAKE_DL_LIBS})
++endif()
+
+ if (WHISPER_COREML)
+diff --git a/src/aneforge/whisper-aneforge.cpp b/src/aneforge/whisper-aneforge.cpp
+index f9f7eb9..a221133 100644
+--- a/src/aneforge/whisper-aneforge.cpp
++++ b/src/aneforge/whisper-aneforge.cpp
+@@ -6,7 +6,7 @@
+ #include "whisper-aneforge.h"
+
+-// ANEForge runs on the Apple Neural Engine (Apple Silicon) only. Build a no-op stub on every
+-// other platform so the whisper library still links; the encoder just stays unavailable there.
+-#if defined(__APPLE__) && defined(__aarch64__)
++// The dispatch library is selected at runtime. ARM64 Linux can provide the
++// same ABI on Apple Silicon without linking any Apple frameworks.
++#if defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__))
+
+ #include <cstdio>
+@@ -154,5 +154,5 @@ void whisper_aneforge_free(struct whisper_aneforge_context * ctx) {
+ }
+
+-#else  // not (Apple && arm64): the ANE is unavailable, so stub the entry points.
++#else  // No ARM64 dispatch library support.
+
+ struct whisper_aneforge_context {};

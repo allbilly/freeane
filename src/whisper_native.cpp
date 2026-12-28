@@ -1,0 +1,215 @@
+// Dump-free encoder: FreeANE linear programs for convolution windows, packed
+// QKV and projections. FP32 host attention, normalization and residuals.
+#include "freeane.h"
+#include "freeane_whisper.h"
+#ifdef __APPLE__
+#define ACCELERATE_NEW_LAPACK
+#include <Accelerate/Accelerate.h>
+#else
+#include <cblas.h>
+#endif
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr int S = 1500, H = 64;
+using Vec = std::vector<float>;
+using Half = std::vector<uint16_t>;
+using Weight = std::unique_ptr<freeane_weight, decltype(&freeane_weight_free)>;
+void check(bool ok) {
+    if (!ok) throw std::runtime_error("invalid encoder data or device failure");
+}
+struct Entry { size_t offset, count; int kind; };
+struct Model {
+    std::ifstream file;
+    std::map<std::string, Entry> entries;
+    Model(const std::string & dir, int d, int layers) : file(dir+"/model.bin", std::ios::binary | std::ios::ate) {
+        std::ifstream index(dir+"/encoder.idx");
+        std::string name;
+        int width, depth;
+        size_t bytes;
+        check(bool(index >> name >> width >> depth >> bytes) && name == "FREEANE_V1" &&
+              width == d && depth == layers && file && size_t(file.tellg()) == bytes);
+        for (int i=0;i<7+15*layers;++i) {
+            Entry e;
+            check(bool(index >> name >> e.offset >> e.count >> e.kind) &&
+                  (e.kind == 0 || e.kind == 1) && e.offset < bytes &&
+                  e.count <= (bytes-e.offset)/(e.kind ? 2 : 4) && entries.emplace(name,e).second);
+        }
+    }
+    Half matrix(const std::string & key, int count) {
+        const auto & e = entries.at(key);
+        check(e.count == size_t(count) && e.kind == 1);
+        Half a(count);
+        check(bool(file.seekg(e.offset).read(reinterpret_cast<char *>(a.data()), 2*count)));
+        return a;
+    }
+    Vec values(const std::string & key, int count) {
+        const auto & e = entries.at(key);
+        check(e.count == size_t(count));
+        Vec v(count);
+        if (e.kind) {
+            auto h = matrix(key,count);
+            for (int i=0;i<count;++i) {
+                __fp16 x;
+                std::memcpy(&x,&h[i],2);
+                v[i] = x;
+            }
+        } else {
+            check(bool(file.seekg(e.offset).read(reinterpret_cast<char *>(v.data()),4*count)));
+        }
+        return v;
+    }
+};
+struct Linear {
+    Weight w{nullptr, freeane_weight_free};
+    Vec bias;
+    int n, k;
+    Linear(freeane_device * dev, Model & model, std::string key, int rows, int cols, bool qkv=false)
+        : n(rows), k(cols) {
+        Half data;
+        if (qkv) {
+            for (auto proj : {"query","key","value"}) {
+                auto a = model.matrix(key+proj+".weight", k*k);
+                data.insert(data.end(),a.begin(),a.end());
+                auto b = std::string(proj) == "key" ? Vec(k) : model.values(key+proj+".bias",k);
+                bias.insert(bias.end(),b.begin(),b.end());
+            }
+        } else {
+            data = model.matrix(key+".weight",n*k);
+            bias = model.values(key+".bias",n);
+        }
+        w.reset(freeane_prepare(dev,n,k,data.data()));
+        check(bool(w));
+    }
+    Vec run(const Vec & x, bool gelu=false) const {
+        const int m = int(x.size()/k);
+        Vec y(m*n);
+        check(x.size() == size_t(m*k) && freeane_run(w.get(),m,x.data(),y.data()));
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(4)
+#endif
+        for (int i=0;i<m;++i) for (int j=0;j<n;++j) {
+            const float a = y[i*n+j]+bias[j];
+            y[i*n+j] = gelu ? 0.5f*a*(1+std::tanh(0.79788456f*a*(1+0.044715f*a*a))) : a;
+        }
+        return y;
+    }
+};
+struct Norm {
+    Vec scale, bias;
+    Norm(Model & m, const std::string & key, int d)
+        : scale(m.values(key+".weight",d)), bias(m.values(key+".bias",d)) {}
+    Vec run(const Vec & x) const {
+        Vec y(x.size());
+        const int d = int(scale.size());
+        for (int i=0;i<S;++i) {
+            const float * a = x.data()+i*d;
+            float mean=0, variance=0;
+            for (int j=0;j<d;++j) mean += a[j];
+            mean /= d;
+            for (int j=0;j<d;++j) variance += (a[j]-mean)*(a[j]-mean);
+            const float inv = 1/std::sqrt(variance/d+1e-5f);
+            for (int j=0;j<d;++j) y[i*d+j] = (a[j]-mean)*inv*scale[j]+bias[j];
+        }
+        return y;
+    }
+};
+Vec attention(const Vec & qkv, int d) {
+    // Tile the queries; never allocate a full head's 1500 x 1500 scores.
+    constexpr int tile = 100;
+    Vec y(S*d), scores(tile*S);
+    for (int h=0;h<d;h+=H) {
+        const float * q = qkv.data()+h;
+        for (int t=0;t<S;t+=tile) {
+            cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,tile,S,H,0.125f,
+                        q+t*3*d,3*d,q+d,3*d,0,scores.data(),S);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(4)
+#endif
+            for (int i=0;i<tile;++i) {
+                float * row = scores.data()+i*S;
+                float peak = *std::max_element(row,row+S), sum=0;
+#ifdef __APPLE__
+                const int length = S;
+                for (int j=0;j<S;++j) row[j] -= peak;
+                vvexpf(row,row,&length);
+                vDSP_sve(row,1,&sum,S);
+#else
+                for (int j=0;j<S;++j) sum += (row[j] = std::exp(row[j]-peak));
+#endif
+                for (int j=0;j<S;++j) row[j] /= sum;
+            }
+            cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,tile,H,S,1,
+                        scores.data(),S,q+2*d,3*d,0,y.data()+t*d+h,d);
+        }
+    }
+    return y;
+}
+struct Block {
+    Norm self, ff;
+    Linear qkv, out, up, down;
+    Block(freeane_device * dev, Model & m, const std::string & key, int d)
+        : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d),
+          qkv(dev,m,key+"attn.",3*d,d,true), out(dev,m,key+"attn.out",d,d),
+          up(dev,m,key+"mlp.0",4*d,d), down(dev,m,key+"mlp.2",d,4*d) {}
+};
+Vec windows(const float * x, int rows, int d, int stride, bool channel_major) {
+    Vec y(rows/stride*3*d);
+    for (int i=0;i<rows/stride;++i) for (int j=0;j<d;++j) for (int k=0;k<3;++k) {
+        int t = stride*i+k-1;
+        if (t>=0 && t<rows) y[(i*d+j)*3+k] = x[channel_major ? j*rows+t : t*d+j];
+    }
+    return y;
+}
+}
+
+struct freeane_encoder {
+    std::unique_ptr<freeane_device,decltype(&freeane_close)> dev{freeane_open(),freeane_close};
+    int d;
+    Linear conv1, conv2;
+    Vec positions;
+    Norm final_norm;
+    std::vector<Block> blocks;
+    freeane_encoder(Model & m, int width, int layers)
+        : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
+          positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
+        for (int i=0;i<layers;++i) blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d);
+    }
+};
+freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try {
+    if (!dir || !((d==384 && layers==4) || (d==512 && layers==6) || (d==768 && layers==12))) return nullptr;
+    Model m(dir,d,layers);
+    return new freeane_encoder(m,d,layers);
+} catch (const std::exception & e) {
+    std::fprintf(stderr,"FreeANE native: %s\n",e.what());
+    return nullptr;
+}
+int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) try {
+    if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
+    auto a = e->conv1.run(windows(mel,3000,80,1,true),true);
+    auto x = e->conv2.run(windows(a.data(),3000,e->d,2,false),true);
+    for (size_t i=0;i<ny;++i) x[i] += e->positions[i];
+    for (const auto & b : e->blocks) {
+        auto r = b.out.run(attention(b.qkv.run(b.self.run(x)),e->d));
+        for (size_t i=0;i<ny;++i) x[i] += r[i];
+        r = b.down.run(b.up.run(b.ff.run(x),true));
+        for (size_t i=0;i<ny;++i) x[i] += r[i];
+    }
+    const auto output = e->final_norm.run(x);
+    std::copy(output.begin(),output.end(),y);
+    return 1;
+} catch (...) { return 0; }
+void freeane_encoder_close(freeane_encoder * e) {
+    if (e) std::fprintf(stderr,"FreeANE native: %llu device submissions\n",
+                        (unsigned long long)freeane_submissions(e->dev.get()));
+    delete e;
+}

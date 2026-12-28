@@ -1,6 +1,5 @@
 #include "freeane_whisper.h"
-// Keep external replay helpers private; bypass the standalone abort-on-error wrapper.
-#pragma GCC visibility push(hidden)
+// Rename external replay entry points and bypass the standalone abort-on-error wrapper.
 #define whisper_aneforge_context asahi_context
 #define whisper_aneforge_init asahi_init
 #define whisper_aneforge_free asahi_free
@@ -10,7 +9,6 @@
 #undef whisper_aneforge_init
 #undef whisper_aneforge_free
 #undef whisper_aneforge_encode
-#pragma GCC visibility pop
 
 struct freeane_encoder { std::unique_ptr<asahi_context> ctx; };
 freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) try {
