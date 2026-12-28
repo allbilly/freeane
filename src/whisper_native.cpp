@@ -168,32 +168,10 @@ struct Linear {
                          m,k,n,projection,gelu ? "gelu" : "bias_residual",timer.lap());
         };
 #endif
-#ifdef __APPLE__
-        if (gelu) {
-            Vec scratch(4*n);
-            workers([&](int id) {
-                float * tmp = scratch.data()+id*n;
-                for (int i=id*m/4;i<(id+1)*m/4;++i) {
-                    float * row = y.data()+i*n;
-                    for (int j=0;j<n;++j) {
-                        const float a = row[j]+bias[j];
-                        row[j] = 0.5f*a;
-                        tmp[j] = 0.79788456f*a*(1+0.044715f*a*a);
-                    }
-                    vvtanhf(tmp,tmp,&n);
-                    for (int j=0;j<n;++j) row[j] *= 1+tmp[j];
-                }
-            });
-#ifdef FREEANE_WHISPER_PROFILE
-            report();
-#endif
-            return;
-        }
-#endif
         workers([&](int id) {
             for (int i=id*m/4;i<(id+1)*m/4;++i) {
                 float * row = y.data()+i*n;
-#if defined(__aarch64__) && !defined(__APPLE__)
+#if defined(__aarch64__)
                 if (gelu && !residual && n%4 == 0) {
                     for (int j=0;j<n;j+=4)
                         vst1q_f32(row+j,whisper_gelu(vaddq_f32(vld1q_f32(row+j),vld1q_f32(bias.data()+j))));
@@ -300,9 +278,16 @@ void attention_tiles(const Vec & qkv, int d, Vec & y, Vec & scratch) {
                 float * row = scores+i*pitch;
                 float sum=0;
 #if defined(__APPLE__) || defined(__aarch64__)
-#ifdef __APPLE__
-                float peak;
-                vDSP_maxv(row,1,&peak,S);
+#if defined(__aarch64__)
+                // Three independent reductions shorten the dependency chain.
+                // (Same on macOS and Asahi; the Asahi packed path uses this too.)
+                auto x0 = vld1q_f32(row), x1 = vld1q_f32(row+4), x2 = vld1q_f32(row+8);
+                for (int j=12;j<S;j+=12) {
+                    x0 = vmaxq_f32(x0,vld1q_f32(row+j));
+                    x1 = vmaxq_f32(x1,vld1q_f32(row+j+4));
+                    x2 = vmaxq_f32(x2,vld1q_f32(row+j+8));
+                }
+                const float peak = vmaxvq_f32(vmaxq_f32(x0,vmaxq_f32(x1,x2)));
 #else
                 // Three independent reductions shorten the dependency chain.
                 auto x0 = vld1q_f32(row), x1 = vld1q_f32(row+4), x2 = vld1q_f32(row+8);
