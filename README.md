@@ -1,5 +1,7 @@
 # FreeANE
 
+> **Experimental iOS branch:** [iPhone 15 and iPhone SE 2 build, storage precautions and source credits](ios/README.md).
+
 FreeANE is a C and C++ library for FP16 matrix multiplication on the Apple
 Neural Engine (ANE). It computes `Y = X Wᵀ` and lets you prepare weights once
 for repeated calls. The library requires no Python or third-party ANE SDK.
