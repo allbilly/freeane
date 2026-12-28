@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the FreeANE root with an existing llama.cpp freeane-pr1 checkout.
+# Run from the FreeANE root with an existing llama.cpp freeane-fea/swiglu checkout.
 set -euo pipefail
 llama=${1:?usage: bash scripts/ci_llamacpp.sh PATH_TO_LLAMA_CPP [--build-only|--ops-only|--prepare-hardware]}
 [[ $# == 1 || ( $# == 2 && ( $2 == --build-only || $2 == --ops-only || $2 == --prepare-hardware ) ) ]] || exit 2
