@@ -197,6 +197,9 @@ struct linear_tile {
 #ifndef FREEANE_SIM
     mutable buffer kdm_weights;
     mutable int kdm_pitch_n = 0, kdm_slice_e = 0;
+#ifdef FREEANE_WHISPER_WINDOWS
+    int window_slice = 0;
+#endif
 #endif
 #ifdef FREEANE_RAW_PROBES
     buffer unscaled;
@@ -351,6 +354,19 @@ freeane_weight * freeane_prepare(freeane_device * d, int n, int k, const uint16_
     return p.release();
 }
 
+#ifdef FREEANE_WHISPER_WINDOWS
+// Private to the Linux native encoder. The two Tiny projections each fit
+// two balanced submissions per row tile, with 27/36 KiB per engine.
+freeane_weight * whisper_prepare_window(freeane_device *d, int n, int k, const uint16_t *w) {
+    auto *p = freeane_prepare(d,n,k,w);
+    if (p && p->count == 1 && k == 384 && (n == 1152 || n == 1536)) {
+        const int slice = n/(2*kdm_engines);
+        if (slice*p->tiles[0].pitch_k*2 <= 40960) p->tiles[0].window_slice = slice;
+    }
+    return p;
+}
+#endif
+
 void freeane_weight_free(freeane_weight * p) {
     if (!p) return;
     std::lock_guard<std::mutex> lock(p->device->mutex);
@@ -474,13 +490,15 @@ static void repack_kdm_range(void * vp, size_t beg, size_t end_e) {
     const auto & a = *static_cast<const kdm_repack_ctx *>(vp);
     for (size_t e = beg; e < end_e; ++e) {
         size_t base = e * size_t(a.K) * a.e_ch, pos = 0;
-        for (int blk = 0; blk < a.e_ch; blk += a.se) {
-            const int len = std::min(a.se, a.e_ch - blk);
+        // Each submission restarts the hardware's 32-channel grouping.
+        for (int blk = 0; blk < a.e_ch;) {
+            const int len = std::min({32, a.se - blk%a.se, a.e_ch - blk});
             const int col0 = blk * kdm_engines + int(e) * len;
             for (int j = 0; j < a.K; ++j) {
                 std::memcpy(a.dst + base + pos, a.src + size_t(j) * a.src_N + col0, size_t(len) * 2);
                 pos += size_t(len);
             }
+            blk += len;
         }
     }
 }
@@ -492,7 +510,10 @@ static bool ensure_kdm(freeane_device * d, const linear_tile * p) {
     if (p->kdm_weights.bo.handle) return true;
     const int K = p->pitch_k, N = (p->n + 15) & ~15, e_ch = N / kdm_engines;
     const int raw_se = std::min(32, 20480 / K);
-    const int se = raw_se >= 4 ? (raw_se & ~3) : std::max(1, raw_se);
+    int se = raw_se >= 4 ? (raw_se & ~3) : std::max(1, raw_se);
+#ifdef FREEANE_WHISPER_WINDOWS
+    if (p->window_slice) se = p->window_slice;
+#endif
     if (!p->kdm_weights.allocate(d->driver.fd, size_t(K) * N * 2)) return false;
     p->kdm_pitch_n = N;
     p->kdm_slice_e = se;

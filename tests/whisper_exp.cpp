@@ -1,9 +1,48 @@
 #include "../src/whisper_exp.h"
+#if defined(__linux__) && defined(__aarch64__)
+#include "../src/whisper_m1.h"
+#endif
 #include <cmath>
 #include <cstdio>
 #include <vector>
 
 int main() {
+#if defined(__linux__) && defined(__aarch64__)
+    {
+        using namespace whisper_m1;
+        constexpr int d = 384, h = d-head, start = rows-tile;
+        std::vector<float> input(rows*3*d), tmp(workspace,NAN), output(tile*d,-1);
+        for (size_t i=0;i<input.size();++i) input[i] = float(int(i*173%251)-125)/256;
+        auto q = input.data()+h;
+        pack_kv(q,d,tmp.data());
+        qk(q+start*3*d,3*d,tmp.data());
+        auto scores = tmp.data()+kv_size;
+        for (int i=0;i<tile;++i) {
+            for (int j=0;j<rows;++j) {
+                double ref = 0;
+                for (int k=0;k<head;++k) ref += q[(start+i)*3*d+k]*q[j*3*d+d+k];
+                if (scores[i*padded+j] != ref/8) return 1;
+            }
+            for (int j=rows;j<padded;++j) {
+                if (scores[i*padded+j] != 0) return 1;
+                scores[i*padded+j] = NAN;
+            }
+        }
+        av(tmp.data(),output.data()+h,d);
+        for (int i=0;i<tile;++i) {
+            for (int j=0;j<h;++j) if (output[i*d+j] != -1) return 1;
+            for (int j=0;j<head;++j) {
+                float ref = 0;
+                for (int k=0;k<rows;++k)
+                    ref = std::fma(scores[i*padded+k],q[k*3*d+2*d+j],ref);
+                if (output[i*d+h+j] != ref) {
+                    std::fprintf(stderr,"AV[%d,%d]: %g vs %g\n",i,j,output[i*d+h+j],ref);
+                    return 1;
+                }
+            }
+        }
+    }
+#endif
     for (int n : {383,384,512,768}) {
         std::vector<float> x(n);
         double mean=0, ss=0;

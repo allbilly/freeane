@@ -205,6 +205,10 @@ per engine above and `16384×576` / 1.125 MiB per engine). However, when
   `slice_e = max(1, min(32, 20480 / K))` (`<= 40 KiB/engine`), with an
   explicit verified whole-tile allowance only for `se == 32` and
   `e_ch * K * 2 <= 42000` (covering `576×576` at `40.5 KiB/engine`).
+  The private Tiny Whisper window path also supports two balanced slices
+  at K=384: N=1152 uses 36 channels/engine per slice (27 KiB), N=1536
+  uses 48 (36 KiB). Each slice restarts the 32-channel packing groups.
+  Both stay below the 40 KiB cap; the public matmul path is unchanged.
 - Keep L2 working set `(K + slice_n) * l2_stride <= 2 MiB` and `Width <= 512`.
 - Keep `M <= 32` on the 4-task TileDMA schedule (`h13g::linear`): KernelDMA's
   64-byte per-channel stride turns contiguous single-row reads into 8× more

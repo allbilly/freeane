@@ -32,7 +32,8 @@ Set `FREEANE_NATIVE_GRAPH=0` to force host attention on macOS.
 
 The host attention path uses the existing linear generator for both convolution
 window projections, packed QKV, attention output and FFN projections. Host
-code runs attention in 100-query tiles, LayerNorm, GELU and residuals. This
+code runs tiled attention, LayerNorm, GELU and residuals. Tiny on Asahi uses
+12-query FP32 NEON tiles; other paths use 100-query BLAS tiles. This
 uses separate programs for each projection. On macOS the native path tries
 3000 rows for the first convolution and 1500 for subsequent projections.
 This yields 18 submissions for tiny and 26 for base when all programs bind.
@@ -132,7 +133,39 @@ results only; register segments remain experimental.
 
 ### Matched host-attention profiles
 
-The [Asahi profile](results/whisper-asahi-tiny-host-neon.csv) includes all
+The [packed Tiny profile](results/whisper-asahi-tiny-packed.csv) uses
+12×8 FP32 products for both attention multiplies. Each worker repacks K and
+V once on entering a head. The last four padded keys are excluded from
+softmax and AV. The 1500-row QKV and FFN expansion projections each use
+three row tiles and two balanced output slices per tile. This reduces
+submissions from 120 to 96 per window with the same single-task KernelDMA
+commands and [safety limits](m1-boundaries.md#dangerous-multi-row-kerneldma-tiling-width--1).
+The decoder and public matmul scheduling are unchanged.
+
+Uninstrumented rerun using the protocol above, rebuilding `c04ef23` as the
+control and using the same ggml OpenMP BLAS plugin for both:
+
+| Tiny.en | Encode ms | Wall ms | Device submissions/window |
+|---|---:|---:|---:|
+| `c04ef23` | 119.41 | 204.14 | 120 |
+| Packed attention and balanced slices | 110.75 | 195.07 | 96 |
+| CPU paired with packed | 198.35 | 276.79 | 0 |
+
+All 80 vectors passed with matching token histories (JFK/prefix/repeat
+maximum NRMSE 0.1134%/0.2603%/0.2790%). Enabling OpenMP additionally
+for ggml BLAS input conversion showed no clear encode benefit in a separate
+trial (110.03 ms versus 109.90 ms), so the plugin build remains unchanged.
+
+In the packed diagnostic run, body time was 102.85 ms, including
+62.84 ms attention and 28.25 ms projections (22.26 ms in ioctls).
+The enclosing encode timer was 117.56 ms. With the new attention
+kernel alone, the profiled projection calls took 28.60 ms, so reducing
+submission count has a small impact on elapsed time here. The optional
+register attention and FFN chains were not enabled in these measurements.
+
+#### Earlier BLAS attention profiles
+
+The [Asahi BLAS profile](results/whisper-asahi-tiny-host-neon.csv) includes all
 14 windows, including two warmups per round. Same Tiny.en protocol as above,
 OpenMP passive waiting, CPU 4–7. The [earlier capture](results/whisper-asahi-tiny-host.csv)
 uses a single NEON max accumulator; the updated code uses three. A first

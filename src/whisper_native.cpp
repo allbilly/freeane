@@ -13,6 +13,7 @@
 #include <cblas.h>
 #if defined(__aarch64__)
 #include "whisper_exp.h"
+#include "whisper_m1.h"
 #endif
 #endif
 #include <algorithm>
@@ -29,6 +30,9 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifndef __APPLE__
+freeane_weight * whisper_prepare_window(freeane_device *,int,int,const uint16_t *);
+#endif
 #ifdef FREEANE_H13G_SEGMENTS
 #include "ane_linux.h"
 int h13g_segment_fd(freeane_device *);
@@ -139,7 +143,11 @@ struct Linear {
             bias = model.values(key+".bias",n);
         }
         if (gain != 1) scale_matrix(data,gain);
+#ifdef __APPLE__
         w.reset(freeane_prepare(dev,n,k,data.data()));
+#else
+        w.reset(whisper_prepare_window(dev,n,k,data.data()));
+#endif
         check(bool(w));
     }
     void run(const Vec & x, Vec & y, bool gelu=false, Vec * residual=nullptr) const {
@@ -242,16 +250,30 @@ struct Norm {
 #endif
     }
 };
-void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
+template<bool packed>
+void attention_tiles(const Vec & qkv, int d, Vec & y, Vec & scratch) {
     // Tile the queries; never allocate a full head's 1500 x 1500 scores.
+#if defined(__aarch64__) && !defined(__APPLE__)
+    static_assert(S == whisper_m1::rows && H == whisper_m1::head);
+    constexpr int tile = packed ? whisper_m1::tile : 100;
+    constexpr int pitch = packed ? whisper_m1::padded : S;
+    constexpr int space = packed ? whisper_m1::workspace : tile*S;
+#else
     constexpr int tile = 100;
+    constexpr int pitch = S, space = tile*S;
+#endif
     y.resize(S*d);
-    scratch.resize(4*tile*S);
+    scratch.resize(4*space);
 #ifdef FREEANE_WHISPER_PROFILE
     struct alignas(64) Times { double qk=0, softmax=0, av=0; } times[4];
 #endif
     workers([&](int id) {
-        float * scores = scratch.data()+id*tile*S;
+        float *buf = scratch.data()+id*space;
+        float *scores = buf;
+#if defined(__aarch64__) && !defined(__APPLE__)
+        int last = -1;
+        if constexpr (packed) scores += whisper_m1::kv_size;
+#endif
         constexpr int tiles = S/tile;
         const int count = d/H*tiles;
         for (int task=id*count/4;task<(id+1)*count/4;++task) {
@@ -260,13 +282,22 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
 #ifdef FREEANE_WHISPER_PROFILE
             StageTimer timer;
 #endif
+#if defined(__aarch64__) && !defined(__APPLE__)
+            if constexpr (packed) {
+                if (last != h) {
+                    whisper_m1::pack_kv(q,d,buf);
+                    last = h;
+                }
+                whisper_m1::qk(q+t*3*d,3*d,buf);
+            } else
+#endif
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,tile,S,H,0.125f,
                         q+t*3*d,3*d,q+d,3*d,0,scores,S);
 #ifdef FREEANE_WHISPER_PROFILE
             times[id].qk += timer.lap();
 #endif
             for (int i=0;i<tile;++i) {
-                float * row = scores+i*S;
+                float * row = scores+i*pitch;
                 float sum=0;
 #if defined(__APPLE__) || defined(__aarch64__)
 #ifdef __APPLE__
@@ -302,6 +333,10 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
 #ifdef FREEANE_WHISPER_PROFILE
             times[id].softmax += timer.lap();
 #endif
+#if defined(__aarch64__) && !defined(__APPLE__)
+            if constexpr (packed) whisper_m1::av(buf,y.data()+t*d+h,d);
+            else
+#endif
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,tile,H,S,1,
                         scores,S,q+2*d,3*d,0,y.data()+t*d+h,d);
 #ifdef FREEANE_WHISPER_PROFILE
@@ -319,6 +354,12 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
     std::fprintf(stderr,"WhisperTiles qk_avg=%.5f softmax_avg=%.5f av_avg=%.5f\n",
                  avg.qk,avg.softmax,avg.av);
 #endif
+}
+void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
+#if defined(__aarch64__) && !defined(__APPLE__)
+    if (d == 384) return attention_tiles<true>(qkv,d,y,scratch);
+#endif
+    attention_tiles<false>(qkv,d,y,scratch);
 }
 }
 
