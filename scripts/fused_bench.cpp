@@ -20,8 +20,10 @@ static void capture(whisper_context * ctx, whisper_state * state, const whisper_
 int main(int argc, char ** argv) {
     if (argc != 5) return 1;
     using clock = std::chrono::steady_clock;
-    std::vector<float> pcm(176000);
-    if (std::fread(pcm.data(), sizeof(float), pcm.size(), stdin) != pcm.size()) return 2;
+    std::vector<float> pcm(30*16000);
+    const size_t samples = std::fread(pcm.data(), sizeof(float), pcm.size(), stdin);
+    if (!samples || std::ferror(stdin) || std::getc(stdin) != EOF) return 2;
+    pcm.resize(samples);
     auto start = clock::now();
     ggml_backend_load_all();
     auto cp = whisper_context_default_params();

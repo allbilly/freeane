@@ -133,6 +133,13 @@ struct program {
         if (mkdir(path.fileSystemRepresentation, 0700)) { std::perror("FreeANE staging"); return false; }
         directory = path;
         NSError * error = nil;
+        // The system retains compiled weighted graphs across processes. On a
+        // miss, stage the MIL and weights and retry through the compiler.
+        if (blob && [model loadWithQoS:21 options:@{} error:&error]) {
+            loaded = true;
+            return true;
+        }
+        error = nil;
         if ((blob && ![blob writeToFile:[path stringByAppendingPathComponent:@"weights.bin"] atomically:YES]) ||
             ![text writeToFile:[path stringByAppendingPathComponent:@"model.mil"] atomically:YES] ||
             ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {

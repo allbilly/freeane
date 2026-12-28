@@ -82,3 +82,77 @@ int freeane_encoder_run(freeane_encoder * e, const float * x, size_t nx, float *
     }
 }
 void freeane_encoder_close(freeane_encoder * e) { delete e; }
+
+struct freeane_ffn {
+    program net;
+    id request = nil;
+    size_t d;
+};
+
+freeane_ffn * freeane_ffn_open(int d, const void * up, const float * bias, const void * down) try {
+    if ((d != 384 && d != 512 && d != 768) || !up || !down || !bias) return nullptr;
+    std::unique_ptr<freeane_device, decltype(&freeane_close)> device(freeane_open(), freeane_close);
+    if (!device) return nullptr;
+    @autoreleasepool {
+        @try {
+            auto f = std::make_unique<freeane_ffn>();
+            f->d = d;
+            auto & p = f->net;
+            uint32_t header[16] = {3, 2};
+            NSMutableData * blob = [NSMutableData dataWithBytes:header length:64];
+            auto append = [&](const void * src, size_t bytes) {
+                const uint64_t offset = blob.length;
+                uint64_t meta[8] = {0x1deadbeefULL, bytes, offset+64};
+                [blob appendBytes:meta length:64];
+                [blob appendBytes:src length:bytes];
+                return (unsigned)offset;
+            };
+            const int h = 4*d;
+            std::vector<__fp16> b(h);
+            for (int i=0; i<h; ++i) b[i] = bias[i];
+            unsigned u = append(up, 2*d*h);
+            unsigned v = append(b.data(), 2*h);
+            unsigned w = append(down, 2*d*h);
+            NSString * mil = [NSString stringWithFormat:
+                @"program(1.3) {\n func main<ios18>(tensor<fp16,[1,1,1500,%d]> x) {\n"
+                 " bool tx = const()[name=string(\"tx\"),val=bool(false)];\n"
+                 " bool ty = const()[name=string(\"ty\"),val=bool(true)];\n"
+                 " tensor<fp16,[%d,%d]> u = const()[name=string(\"u\"),val=tensor<fp16,[%d,%d]>(BLOBFILE(path=string(\"@model_path/weights.bin\"),offset=uint64(%u)))];\n"
+                 " tensor<fp16,[%d]> b = const()[name=string(\"b\"),val=tensor<fp16,[%d]>(BLOBFILE(path=string(\"@model_path/weights.bin\"),offset=uint64(%u)))];\n"
+                 " tensor<fp16,[%d,%d]> w = const()[name=string(\"w\"),val=tensor<fp16,[%d,%d]>(BLOBFILE(path=string(\"@model_path/weights.bin\"),offset=uint64(%u)))];\n"
+                 " tensor<fp16,[1,1,1500,%d]> a = matmul(x=x,y=u,transpose_x=tx,transpose_y=ty)[name=string(\"a\")];\n"
+                 " tensor<fp16,[1,1,1500,%d]> c = add(x=a,y=b)[name=string(\"c\")];\n"
+                 " string mode = const()[name=string(\"mode\"),val=string(\"EXACT\")];\n"
+                 " tensor<fp16,[1,1,1500,%d]> g = gelu(x=c,mode=mode)[name=string(\"g\")];\n"
+                 " tensor<fp16,[1,1,1500,%d]> y = matmul(x=g,y=w,transpose_x=tx,transpose_y=ty)[name=string(\"y\")];\n"
+                 " } -> (y);\n}\n",d,h,d,h,d,u,h,h,v,d,h,d,h,w,h,h,h,d];
+            if (!p.compile([mil dataUsingEncoding:NSUTF8StringEncoding],blob)) return nullptr;
+            NSDictionary * net = [[p.model modelAttributes][@"NetworkStatusList"] firstObject];
+            p.x = p.lhs.bind([net[@"LiveInputList"] firstObject],1500,d);
+            p.y = p.result.bind([net[@"LiveOutputList"] firstObject],1500,d);
+            if (!p.x || !p.y) return nullptr;
+            f->request = [api(@"_ANERequest") requestWithInputs:@[p.x] inputIndices:@[@0]
+                outputs:@[p.y] outputIndices:@[@0] procedureIndex:@0];
+            return f->request ? f.release() : nullptr;
+        } @catch (NSException * ex) { NSLog(@"FreeANE FFN: %@",ex); return nullptr; }
+    }
+} catch (...) { return nullptr; }
+
+int freeane_ffn_run(freeane_ffn * f, const float * x, float * y, size_t n) {
+    if (!f || !x || !y || n != 1500*f->d) return 0;
+    auto & p = f->net;
+    @autoreleasepool {
+        @try {
+            if (!p.lhs.mapped(0,[&](__fp16 * ptr, size_t stride) {
+                for (size_t i=0;i<1500;i++) for(size_t j=0;j<f->d;j++) ptr[i*stride+j]=x[i*f->d+j];
+                return true;
+            })) return 0;
+            if (![p.model evaluateWithQoS:21 options:@{} request:f->request error:nullptr]) return 0;
+            return p.result.mapped(kIOSurfaceLockReadOnly,[&](__fp16 * ptr, size_t stride) {
+                for (size_t i=0;i<1500;i++) for(size_t j=0;j<f->d;j++) y[i*f->d+j]=ptr[i*stride+j];
+                return true;
+            });
+        } @catch (NSException * ex) { NSLog(@"FreeANE FFN: %@",ex); return 0; }
+    }
+}
+void freeane_ffn_close(freeane_ffn * f) { delete f; }

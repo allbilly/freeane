@@ -13,31 +13,53 @@ index c5f6977..5a76dbe 100644
 +    target_compile_definitions(whisper PRIVATE WHISPER_USE_FREEANE)
 +endif()
 diff --git a/src/whisper.cpp b/src/whisper.cpp
-index 5979ba0..549218e 100644
+index 5979ba0..eae57f8 100644
 --- a/src/whisper.cpp
 +++ b/src/whisper.cpp
-@@ -12,6 +12,9 @@
+@@ -12,6 +12,28 @@
  #endif
 
  #include "aneforge/whisper-aneforge.h"
 +#ifdef WHISPER_USE_FREEANE
 +#include <freeane_whisper.h>
++#ifdef __APPLE__
++#define WHISPER_FREEANE_FFN
++struct whisper_ane_ffn {
++    freeane_ffn * plan = nullptr;
++    int runs = 0;
++    bool failed = false;
++};
++static void whisper_run_ffn(ggml_tensor * dst, const ggml_tensor * x, int ith, int, void * data) {
++    if (ith != 0) return;
++    auto & f = *static_cast<whisper_ane_ffn *>(data);
++    if (!ggml_is_contiguous(x) || !ggml_is_contiguous(dst) || x->type != GGML_TYPE_F32 ||
++        !freeane_ffn_run(f.plan, (const float *) x->data, (float *) dst->data, ggml_nelements(x))) {
++        f.failed = true;
++        ggml_set_zero(dst);
++    } else {
++        ++f.runs;
++    }
++}
++#endif
 +#endif
 
  #ifdef WHISPER_USE_OPENVINO
  #include "openvino/whisper-openvino-encoder.h"
-@@ -882,6 +885,10 @@ struct whisper_state {
+@@ -882,6 +904,13 @@ struct whisper_state {
  #endif
 
      whisper_aneforge_context * ctx_aneforge = nullptr;
 +#ifdef WHISPER_USE_FREEANE
 +    freeane_encoder * fused = nullptr;
 +    int fused_runs = 0;
++#ifdef WHISPER_FREEANE_FFN
++    std::vector<whisper_ane_ffn> ane_ffns;
++#endif
 +#endif
 
  #ifdef WHISPER_USE_OPENVINO
      whisper_openvino_context * ctx_openvino = nullptr;
-@@ -2004,6 +2011,9 @@ static bool whisper_encode_external(const whisper_state & wstate) {
+@@ -2004,6 +2033,9 @@ static bool whisper_encode_external(const whisper_state & wstate) {
  #endif
 
      const bool use_aneforge = wstate.ctx_aneforge != nullptr;
@@ -47,7 +69,40 @@ index 5979ba0..549218e 100644
 
      return use_coreml || use_openvino || use_vitisai || use_aneforge;
  }
-@@ -2456,6 +2466,17 @@ static bool whisper_encode_internal(
+@@ -2260,21 +2292,17 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+                         layer.mlp_ln_b);
+             }
+
+-            // fully connected
+-            cur = ggml_mul_mat(ctx0,
+-                    layer.mlp_0_w,
+-                    cur);
+-
+-            cur = ggml_add(ctx0, cur, layer.mlp_0_b);
+-
+-            // GELU activation
+-            cur = ggml_gelu(ctx0, cur);
+-
+-            // projection
+-            cur = ggml_mul_mat(ctx0,
+-                    layer.mlp_1_w,
+-                    cur);
+-
++#ifdef WHISPER_FREEANE_FFN
++            if (!wstate.ane_ffns.empty() && wstate.ane_ffns[il].plan) {
++                cur = ggml_map_custom1(ctx0, cur, whisper_run_ffn, 1, &wstate.ane_ffns[il]);
++            } else
++#endif
++            {
++                cur = ggml_mul_mat(ctx0, layer.mlp_0_w, cur);
++                cur = ggml_add(ctx0, cur, layer.mlp_0_b);
++                cur = ggml_gelu(ctx0, cur);
++                cur = ggml_mul_mat(ctx0, layer.mlp_1_w, cur);
++            }
+             cur = ggml_add(ctx0, cur, layer.mlp_1_b);
+         }
+
+@@ -2456,6 +2484,17 @@ static bool whisper_encode_internal(
          } else {
              ggml_backend_sched_reset(sched);
 
@@ -65,11 +120,51 @@ index 5979ba0..549218e 100644
              if (wstate.ctx_aneforge != nullptr) {
                  whisper_aneforge_encode(wstate.ctx_aneforge, mel->ne[0], mel->ne[1], (float *) mel->data, (float *) wstate.embd_enc->data);
              } else {
-@@ -3558,6 +3579,18 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
+@@ -2499,6 +2538,11 @@ static bool whisper_encode_internal(
+         }
+     }
+
++#ifdef WHISPER_FREEANE_FFN
++    for (const auto & f : wstate.ane_ffns) {
++        if (f.failed) return false;
++    }
++#endif
+     // cross
+     if (!whisper_cross_external(wstate)) {
+         auto & sched = wstate.sched_cross.sched;
+@@ -3558,6 +3602,46 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
      }
  #endif
 
 +#ifdef WHISPER_USE_FREEANE
++#ifdef WHISPER_FREEANE_FFN
++    if (const char * selection = getenv("FREEANE_FFN")) {
++        const auto & hp = ctx->model.hparams;
++        // Only the late FFNs passed the three-clip precision check.
++        const int first = hp.n_audio_state == 384 && hp.n_audio_layer == 4 ? 3 :
++                          hp.n_audio_state == 512 && hp.n_audio_layer == 6 ? 3 : -1;
++        if (ctx->params.use_gpu || getenv("FREEANE_ENCODER") || getenv("ANEFORGE_ENCODER") ||
++            whisper_encode_external(*state) || hp.n_audio_ctx != 1500 || first < 0 ||
++            strcmp(selection, "1") != 0 || whisper_is_multilingual(ctx)) {
++            WHISPER_LOG_ERROR("FreeANE FFN requires tiny.en or base.en, -ng, and FREEANE_FFN=1\n");
++            whisper_free_state(state);
++            return nullptr;
++        }
++        state->ane_ffns.resize(hp.n_audio_layer);
++        for (int i = first; i < hp.n_audio_layer; ++i) {
++            const auto & l = ctx->model.layers_encoder[i];
++            if (l.mlp_0_w->type != GGML_TYPE_F16 || l.mlp_1_w->type != GGML_TYPE_F16 ||
++                !ggml_backend_buffer_is_host(l.mlp_0_w->buffer) || !ggml_backend_buffer_is_host(l.mlp_1_w->buffer) ||
++                !ggml_backend_buffer_is_host(l.mlp_0_b->buffer) ||
++                !(state->ane_ffns[i].plan = freeane_ffn_open(hp.n_audio_state, l.mlp_0_w->data,
++                        (const float *) l.mlp_0_b->data, l.mlp_1_w->data))) {
++                WHISPER_LOG_ERROR("FreeANE FFN initialization failed at layer %d\n", i);
++                whisper_free_state(state);
++                return nullptr;
++            }
++        }
++    }
++#endif
 +    if (const char * dir = getenv("FREEANE_ENCODER")) {
 +        const auto & hp = ctx->model.hparams;
 +        if (ctx->params.use_gpu || getenv("ANEFORGE_ENCODER") || whisper_encode_external(*state) ||
@@ -84,11 +179,21 @@ index 5979ba0..549218e 100644
      if (const char * aneforge_dir = getenv("ANEFORGE_ENCODER")) {
          WHISPER_LOG_INFO("%s: loading ANEForge encoder from '%s'\n", __func__, aneforge_dir);
          WHISPER_LOG_INFO("%s: compiling for the ANE (one time) ...\n", __func__);
-@@ -3945,6 +3978,12 @@ void whisper_free_state(struct whisper_state * state) {
+@@ -3945,6 +4029,22 @@ void whisper_free_state(struct whisper_state * state) {
          }
  #endif
 
 +#ifdef WHISPER_USE_FREEANE
++#ifdef WHISPER_FREEANE_FFN
++        if (!state->ane_ffns.empty()) {
++            int runs = 0;
++            for (auto & f : state->ane_ffns) {
++                runs += f.runs;
++                freeane_ffn_close(f.plan);
++            }
++            WHISPER_LOG_INFO("FreeANE FFN: %d completed submissions\n", runs);
++        }
++#endif
 +        if (state->fused) {
 +            WHISPER_LOG_INFO("FreeANE fused encoder: %d completed submissions\n", state->fused_runs);
 +            freeane_encoder_close(state->fused);

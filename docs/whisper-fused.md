@@ -22,12 +22,33 @@ FREEANE_ENCODER="$BUNDLE" .ci/fused-w/bin/whisper-cli -ng -t 4 \
   -m "$MODEL" -f .ci/whisper-fused/samples/jfk.wav
 ```
 
-The patch corresponds to whisper.cpp `7307b96`. Skip checkout and patch
+The patch targets the pinned revision above. Skip checkout and patch
 steps when using that branch directly. Disable competing external encoders.
 On macOS use an ANEForge channels-first export (`model.mil`, `weights.bin`,
 `ports.txt`, `pos.f16`) as produced for whisper.cpp PR 3905. FreeANE stages
 the MIL and compiles through AppleNeuralEngine, with no E5RT shim or GPU.
-The saved HWX is not a macOS input. Compilation is repeated on context creation.
+The saved HWX is not a macOS input. FreeANE tries the system program cache
+first, compiling on a miss. A fresh tiny graph took 6.08 s in the standalone
+test; opening it again in a new process took 63 ms including one submission.
+
+### Precision-oriented hybrid on macOS
+
+Unset `FREEANE_ENCODER` and `ANEFORGE_ENCODER`, then set `FREEANE_FFN=1`
+with `-ng` and an FP16 tiny.en or base.en model. No bundle is needed.
+This fuses the up projection, bias, GELU and down projection on ANE in
+encoder blocks starting at index 3. The remaining arithmetic, including
+the output bias, stays on the host. Earlier blocks amplified rounding error
+on the evaluation clips. The split was selected on these clips and needs
+independent validation. Do not enable both modes together.
+
+Run `scripts/ci_fused.py` as below with `--ffn` instead of `--encoder "$BUNDLE"`.
+The strict hybrid test checks the original, its first five seconds and a
+repeat with one second of silence. On M1 the observed maximum errors were
+0.1571% (80 vectors, tiny.en) and 0.2405% (82 vectors, base.en).
+Warm totals were 183.21 vs 178.33 ms CPU and 350.48 vs 358.06 ms CPU.
+For a full-graph comparison add `--aneforge /path/to/libane_e5rt_dispatch.dylib`
+to the bundle command. The harness uses the same bundle, CPU decoder and
+BLAS plugin and reports whether the traces are identical.
 
 On base M1 Asahi Linux, set `FREEANE_ASAHI_SOURCE` to the external
 `ane/whisper` source directory (tested for syntax with `6d69a20`, default
@@ -66,6 +87,6 @@ The first warmup captures all 25 raw decoder vectors per English model.
 | tiny.en | 72.13 ms | 167.48 ms | 174.10 ms | 199.86 ms | 16.11 ms | 3.0579% |
 | base.en | 121.89 ms | 265.32 ms | 343.52 ms | 378.08 ms | 35.10 ms | 1.9127% |
 
-All normalized words and raw argmaxes matched on this clip. Fused initialization
-took 5.11–5.37 s and 10.10–10.14 s respectively. Short-lived CLI processes
-therefore pay substantially more than the warm numbers suggest.
+All normalized words and raw argmaxes matched on this clip. These baseline
+times exclude initialization. In subsequent matched runs, full FreeANE and
+ANEForge produced identical logits and neither consistently won on latency.

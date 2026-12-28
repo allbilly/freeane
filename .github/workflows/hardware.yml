@@ -206,6 +206,12 @@ jobs:
             bundle="$bundle/base"
           fi
           read -ra plugins <<< "$(cat .ci/fused-backends)"
+          if [[ $(uname) == Darwin ]]; then
+            python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+              --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
+              --ffn --strict --blas .ci/fused-plugins/bin/libggml-blas.so \
+              2>&1 | tee .ci/results/hybrid.log
+          fi
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
             --encoder "$bundle" --strict --matmul .ci/dl/bin/libggml-freeane.so \
