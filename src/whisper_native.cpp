@@ -11,8 +11,14 @@
 #include "whisper_exp.h"
 #else
 #include <cblas.h>
+#if defined(__aarch64__)
+#include "whisper_exp.h"
+#endif
 #endif
 #include <algorithm>
+#ifdef FREEANE_KDM_PROFILE
+#include <chrono>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -153,6 +159,13 @@ struct Linear {
         workers([&](int id) {
             for (int i=id*m/4;i<(id+1)*m/4;++i) {
                 float * row = y.data()+i*n;
+#if defined(__aarch64__) && !defined(__APPLE__)
+                if (gelu && !residual && n%4 == 0) {
+                    for (int j=0;j<n;j+=4)
+                        vst1q_f32(row+j,whisper_gelu(vaddq_f32(vld1q_f32(row+j),vld1q_f32(bias.data()+j))));
+                    continue;
+                }
+#endif
                 if (residual) {
                     auto * dst = residual->data()+i*n;
                     for (int j=0;j<n;++j) dst[j] += row[j]+bias[j];
@@ -181,6 +194,8 @@ struct Norm {
             const float shift = -mean;
             vDSP_vsadd(a,1,&shift,y.data()+i*d,1,d);
             vDSP_svesq(y.data()+i*d,1,&variance,d);
+#elif defined(__aarch64__)
+            whisper_moments(a,d,mean,variance);
 #else
             for (int j=0;j<d;++j) mean += a[j];
             mean /= d;
@@ -209,9 +224,15 @@ void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
             for (int i=0;i<tile;++i) {
                 float * row = scores+i*S;
                 float sum=0;
+#if defined(__APPLE__) || defined(__aarch64__)
 #ifdef __APPLE__
                 float peak;
                 vDSP_maxv(row,1,&peak,S);
+#else
+                auto mx = vld1q_f32(row);
+                for (int j=4;j<S;j+=4) mx = vmaxq_f32(mx,vld1q_f32(row+j));
+                const float peak = vmaxvq_f32(mx);
+#endif
                 static_assert(S%12 == 0);
                 auto a = vdupq_n_f32(0), b = a, c = a;
                 for (int j=0;j<S;j+=12) {
@@ -374,6 +395,11 @@ freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try 
 }
 int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) try {
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
+#ifdef FREEANE_KDM_PROFILE
+    using Clock = std::chrono::steady_clock;
+    const auto begin = Clock::now();
+    Clock::duration host_attention{};
+#endif
     Vec x, r, norm, qkv, scores, hidden;
     {
         Vec a;
@@ -385,7 +411,13 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         b.self.run(x,norm);
         if (b.host) {
             b.host->qkv.run(norm,qkv);
+#ifdef FREEANE_KDM_PROFILE
+            const auto start = Clock::now();
+#endif
             attention(qkv,e->d,norm,scores);
+#ifdef FREEANE_KDM_PROFILE
+            host_attention += Clock::now()-start;
+#endif
             b.host->out.run(norm,r,false,&x);
         }
 #ifdef __APPLE__
@@ -418,6 +450,11 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     }
     e->final_norm.run(x,norm);
     std::copy(norm.begin(),norm.end(),y);
+#ifdef FREEANE_KDM_PROFILE
+    using Ms = std::chrono::duration<double,std::milli>;
+    std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f\n",
+                 Ms(Clock::now()-begin).count(),Ms(host_attention).count());
+#endif
     return 1;
 } catch (...) { return 0; }
 void freeane_encoder_close(freeane_encoder * e) {

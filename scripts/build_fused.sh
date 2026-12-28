@@ -7,9 +7,9 @@ options=(-DFREEANE_WHISPER=ON "-DFREEANE_ASAHI_SOURCE=${FREEANE_ASAHI_SOURCE:-$H
 case "$mode" in
     experimental) use_api=ON ;;
     dispatch) use_api=OFF ;;
-    registers)
+    native|registers)
         [[ $(uname -s) == Linux && $(uname -m) == aarch64 ]] || {
-            echo "registers requires ARM64 Linux" >&2; exit 2;
+            echo "$mode requires ARM64 Linux" >&2; exit 2;
         }
         grep -q '__linux__' "$src/src/aneforge/whisper-aneforge.cpp" || {
             echo "apply scripts/whisper-linux.patch to the whisper.cpp checkout first" >&2; exit 2;
@@ -17,8 +17,12 @@ case "$mode" in
         use_api=OFF
         runtime=.ci/register-runtime
         options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=ON -DBUILD_SHARED_LIBS=ON)
+        if [[ "$mode" == native ]]; then
+            runtime=.ci/native-runtime
+            options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=OFF -DBUILD_SHARED_LIBS=ON)
+        fi
         ;;
-    *) echo "expected experimental, dispatch or registers" >&2; exit 2 ;;
+    *) echo "expected experimental, dispatch, native or registers" >&2; exit 2 ;;
 esac
 prefix="$PWD/.ci/fused-install"
 build=.ci/fused-w
@@ -41,6 +45,16 @@ if [[ $(uname) == Darwin ]]; then
         -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DWHISPER_BUILD_SERVER=OFF
     cmake --build .ci/fused-plugins --target ggml-metal ggml-blas -j4
     echo '--blas .ci/fused-plugins/bin/libggml-blas.so --metal .ci/fused-plugins/bin/libggml-metal.so' > .ci/fused-backends
+elif [[ -n ${FREEANE_WHISPER_BLAS:-} ]]; then
+    # Keep threaded BLAS for ggml separate from the serial calls inside
+    # the native encoder's four-worker attention loop.
+    [[ -f "$FREEANE_WHISPER_BLAS" ]] || { echo "Missing OpenBLAS library" >&2; exit 2; }
+    cmake -S "$src" -B .ci/fused-plugins -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_BACKEND_DL=ON -DBUILD_SHARED_LIBS=ON -DGGML_BLAS=ON \
+        -DGGML_BLAS_VENDOR=OpenBLAS -DBLAS_openblas_LIBRARY:FILEPATH="$FREEANE_WHISPER_BLAS" \
+        -DWHISPER_BUILD_SERVER=OFF
+    cmake --build .ci/fused-plugins --target ggml-blas -j4
+    echo '--blas .ci/fused-plugins/bin/libggml-blas.so' > .ci/fused-backends
 fi
 c++ -std=c++17 -O3 scripts/fused_bench.cpp -I"$src/include" -I"$src/ggml/include" \
     -L"$build/bin" "-Wl,-rpath,$rpath" -lwhisper -lggml -lggml-base -o "$build/bin/fused-bench"

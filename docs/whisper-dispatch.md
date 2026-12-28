@@ -37,8 +37,9 @@ uses separate programs for each projection. On macOS the native path tries
 3000 rows for the first convolution and 1500 for subsequent projections.
 This yields 18 submissions for tiny and 26 for base when all programs bind.
 If a window program cannot bind, the projection uses the standard row tiers.
-The public matmul API retains its existing batch limits. Apple Silicon uses
-FP32 NEON for shifted softmax exponentials with a lower clamp of -87.
+The public matmul API retains its existing batch limits. Both ARM64 paths
+use FP32 NEON for shifted softmax exponentials with a lower clamp of -87.
+Linux ARM64 also uses NEON for LayerNorm reductions and tanh-based GELU.
 The encoder reuses intermediate buffers across blocks within one invocation.
 On Linux install OpenBLAS development files
 and use an M1 Asahi machine with the ANE driver. Python and NumPy are only
@@ -66,6 +67,68 @@ export ANEFORGE_DYLIB="$PWD/.ci/runtime/libfreeane-whisper-native.$ext"
 `MODEL` must point to the original unquantized F16 GGML checkpoint. The
 index references its bytes through a symlink. Recreate the directory after
 changing models. No additional copy of the checkpoint is made.
+
+### Asahi host profiling
+
+The host path uses four workers. With pthread OpenBLAS, set
+`OPENBLAS_NUM_THREADS=1` to avoid nested BLAS teams. On base M1, synthetic
+tiny.en inputs pinned to CPUs 4–7 gave the following CPU-only medians:
+
+| Work per window | Original | NEON |
+|---|---:|---:|
+| Four attention calls (10 trials, alternating order) | 93.83 ms | 55.28 ms |
+| Six bias + GELU calls (9 trials) | 9.49 ms | 7.16 ms |
+
+The attention check reused a normal random QKV tensor (seed 42), with
+maximum absolute output difference 3.43e-7. These timings exclude projections,
+the decoder and driver. End-to-end accuracy and timing require a fresh
+hardware run. Compare the same encoder timer, host attention mode, greedy
+decoding, warmups and thread settings on both systems.
+
+For a diagnostic Linux build add `-DFREEANE_KDM_PROFILE=ON` alongside
+`-DFREEANE_WHISPER_NATIVE=ON`. Each successful KernelDMA tile logs its
+padded dimensions, submission count, total elapsed time, packing time,
+synchronous ioctl time and time waiting for unpack workers. Unpacking
+overlaps other work; wait time only measures the exposed delay. The ioctl
+includes device execution. The native library also reports encoder body and
+host attention times. Reporting is compiled out by default.
+
+### M1 Asahi Tiny.en validation
+
+For the pinned Linux-patched whisper.cpp tree and index above, use serial
+OpenBLAS for FreeANE and optionally a separate OpenMP OpenBLAS library
+for ggml. The latter speeds up the CPU cross-attention K/V projections
+included in whisper.cpp's encode timer. On Fedora with both variants:
+
+```sh
+export FREEANE_WHISPER_BLAS=/usr/lib64/libopenblaso.so
+bash scripts/build_fused.sh .ci/whisper native
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE
+taskset -c 4-7 python3 scripts/ci_fused.py \
+    --binary .ci/fused-w/bin/fused-bench --audio .ci/whisper/samples/jfk.wav \
+    --model "$MODEL" --encoder .ci/native-bundle \
+    --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
+    --blas .ci/fused-plugins/bin/libggml-blas.so --native --strict
+```
+
+Base M1, Linux 7.3.8+, F16 Tiny.en, greedy JFK, four performance cores,
+OpenBLAS 0.3.29. Two rounds with reversed CPU/native order, two warmups
+and five timed windows per round. The benchmark linked against the same
+whisper.cpp libraries for all three rows and loaded the ggml OpenMP BLAS
+plugin separately. Times in ms; initialization excluded.
+
+| Path | Encode | `whisper_full` |
+|---|---:|---:|
+| CPU + BLAS (paired with updated native) | 193.88 | 272.59 |
+| Native at `5880387` + BLAS | 180.86 | 270.45 |
+| Native with ARM64 host optimizations + BLAS | 120.81 | 205.20 |
+
+Updated native passed the strict 0.5% logit gate on JFK, prefix and repeat
+(25/8/47 vectors; maxima 0.1224%/0.2167%/0.3308%). With no ggml BLAS
+plugin, the updated path measured 169.64 ms encode and 258.46 ms wall.
+One separate profiled CLI run recorded 31.58 ms across 18 projections,
+including 23.03 ms in 120 synchronous ioctls. These are host-attention
+results only; register segments remain experimental.
 
 ## Experimental T8103 register segments (Asahi)
 
@@ -233,4 +296,4 @@ External and generated full graphs failed the
 0.5% numerical gate relative to CPU (3.0579% and 1.9127%). Native passed
 on JFK, the 5-second prefix and a repeated clip (max 0.3018% on 80 vectors
 and 0.2475% on 82 vectors). These variants do not establish broader WER.
-No physical Asahi performance or accuracy result is claimed.
+See the separate Asahi measurements above for Linux host attention.

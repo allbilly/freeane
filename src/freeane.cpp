@@ -11,6 +11,9 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#ifdef FREEANE_KDM_PROFILE
+#include <chrono>
+#endif
 #ifndef FREEANE_SIM
 #include "ane_linux.h"
 #include <atomic>
@@ -665,6 +668,12 @@ template<class Input>
 static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
                         const Input * x, float * y, size_t x_stride, size_t y_stride,
                         int part, double * wide) {
+#ifdef FREEANE_KDM_PROFILE
+    using Clock = std::chrono::steady_clock;
+    const auto begin = Clock::now();
+    const int total_rows = m;
+    Clock::duration pack{}, submit_time{}, unpack_wait{};
+#endif
     if (!ensure_kdm(d, p)) return 0;
     const int K = p->pitch_k, N = p->kdm_pitch_n, e_ch = N / kdm_engines, se = p->kdm_slice_e;
     const int start = part ? p->split : 0;
@@ -691,7 +700,13 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
     auto drain = [&]() -> bool {
         if (!pending) return true;
         pending = false;
+#ifdef FREEANE_KDM_PROFILE
+        const auto wait_start = Clock::now();
+#endif
         d->pool.finish();
+#ifdef FREEANE_KDM_PROFILE
+        unpack_wait += Clock::now()-wait_start;
+#endif
         return uctx[pending_slot].bad.load(std::memory_order_relaxed) == 0;
     };
 
@@ -702,12 +717,18 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
         row_scale * sc = scales[cur_scale];
         pack_ctx<Input> pctx{static_cast<half_t *>(d->kdm_input.data), x, sc,
                              x_stride, p->limit[part], rows, start, end, K, row_halfs};
+#ifdef FREEANE_KDM_PROFILE
+        const auto pack_start = Clock::now();
+#endif
         if (!pending && rows >= 64 && K >= 128) {
             d->pool.start(pack_kdm_range<Input>, &pctx, size_t(rows), 32, true);
             d->pool.finish();
         } else {
             pack_kdm_range<Input>(&pctx, 0, size_t(rows));
         }
+#ifdef FREEANE_KDM_PROFILE
+        pack += Clock::now()-pack_start;
+#endif
         const uint32_t pflags = pctx.flags.load(std::memory_order_relaxed);
         if (pflags & 1) { d->pool.finish(true); return 0; }
         const bool all_inv = (pflags & 2) == 0;
@@ -728,12 +749,18 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
             submit request{kdm_payload, 1, kdm_desc, {d->kdm_cmd.bo.handle, 0, 0,
                 p->kdm_weights.bo.handle, d->output.bo.handle, d->kdm_input.bo.handle},
                 d->kdm_boot.bo.handle, 0};
+#ifdef FREEANE_KDM_PROFILE
+            const auto submit_start = Clock::now();
+#endif
             if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
                 d->pool.finish(true);
                 d->retired = true;
                 std::perror("FreeANE submit");
                 return 0;
             }
+#ifdef FREEANE_KDM_PROFILE
+            submit_time += Clock::now()-submit_start;
+#endif
             ++d->submissions;
             if (!drain()) { d->pool.finish(true); return 0; }
             auto & u = uctx[slot];
@@ -758,6 +785,11 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
     }
     bool ok = drain();
     d->pool.finish(true);
+#ifdef FREEANE_KDM_PROFILE
+    auto ms = [](Clock::duration t) { return std::chrono::duration<double,std::milli>(t).count(); };
+    std::fprintf(stderr,"KDM M=%d K=%d N=%d submits=%d total_ms=%.3f pack_ms=%.3f ioctl_ms=%.3f unpack_wait_ms=%.3f\n",
+                 total_rows,K,N,step,ms(Clock::now()-begin),ms(pack),ms(submit_time),ms(unpack_wait));
+#endif
     return ok ? 1 : 0;
 }
 #endif

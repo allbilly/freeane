@@ -18,3 +18,30 @@ static inline float32x4_t exp_shift(float32x4_t x, float32x4_t peak) {
     auto bits = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(n),vdupq_n_s32(127)),23);
     return vmulq_f32(p,vreinterpretq_f32_s32(bits));
 }
+
+// tanh(z) = sign(z) * (1-exp(-2|z|))/(1+exp(-2|z|)).
+static inline float32x4_t whisper_gelu(float32x4_t x) {
+    const auto one = vdupq_n_f32(1);
+    auto z = vmulq_f32(vmulq_n_f32(x,0.79788456f),
+                       vfmaq_n_f32(one,vmulq_f32(x,x),0.044715f));
+    auto e = exp_shift(vmulq_n_f32(vabsq_f32(z),-2),vdupq_n_f32(0));
+    auto t = vdivq_f32(vsubq_f32(one,e),vaddq_f32(one,e));
+    t = vbslq_f32(vcltq_f32(z,vdupq_n_f32(0)),vnegq_f32(t),t);
+    return vmulq_f32(vmulq_n_f32(x,0.5f),vaddq_f32(one,t));
+}
+
+static inline void whisper_moments(const float *x,int n,float &mean,float &variance) {
+    auto sum = vdupq_n_f32(0);
+    int i=0;
+    for (;i+4<=n;i+=4) sum = vaddq_f32(sum,vld1q_f32(x+i));
+    mean = vaddvq_f32(sum);
+    for (;i<n;++i) mean += x[i];
+    mean /= n;
+    sum = vdupq_n_f32(0);
+    for (i=0;i+4<=n;i+=4) {
+        auto diff = vsubq_f32(vld1q_f32(x+i),vdupq_n_f32(mean));
+        sum = vfmaq_f32(sum,diff,diff);
+    }
+    variance = vaddvq_f32(sum);
+    for (;i<n;++i) variance += (x[i]-mean)*(x[i]-mean);
+}
