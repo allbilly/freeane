@@ -72,6 +72,34 @@ export ANEFORGE_DYLIB="$PWD/.ci/runtime/libfreeane-whisper-native.$ext"
 index references its bytes through a symlink. Recreate the directory after
 changing models. No additional copy of the checkpoint is made.
 
+### Optional Asahi CPU dot product
+
+For a separate private whisper.cpp checkout with the Linux integration
+already applied, run from the FreeANE root:
+
+```sh
+patch -d .ci/whisper -p1 < scripts/whisper-neon-dot.patch
+bash scripts/build_fused.sh .ci/whisper native
+```
+
+This changes ggml's mixed FP16 × FP32 CPU dot product throughout that
+build. It widens weights in NEON registers, preserving the 64-element
+reduction order and generic tail. The default build skips this patch.
+
+On M1 Asahi with F16 Tiny.en, hybrid encoder and cores 4–7, the four
+JFK rounds below used two warmups and five timed windows each (medians
+in ms). Only the CPU plugin changed.
+
+| Plugin | Encode | Decode | Wall |
+|---|---:|---:|---:|
+| Stock | 64.19 | 63.97 | 150.547 |
+| NEON | 63.75 | 58.73 | 141.877 |
+| NEON | 63.54 | 58.46 | 141.321 |
+| Stock | 63.64 | 64.01 | 148.256 |
+
+All 80 captured JFK, prefix and repeat raw logit vectors were byte-identical
+between plugins. Other models and architectures were not qualified.
+
 ### Asahi host profiling
 
 The host path uses four workers. With pthread OpenBLAS, set

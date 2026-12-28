@@ -108,14 +108,25 @@ struct RegisterAttention {
                 for (int j=0;j<H;++j)
                     std::memcpy(head.port(6)+512*j,q+1504*j+t,1000);
                 head.run();
-                for (int j=0;j<H;++j) for (int i=0;i<500;++i)
-                    merged[(t+i)*d+h+j] = head.port(7)[512*j+i];
+                // Interleave four channels while widening the tile to FP32.
+                for (int j=0;j<H;j+=4) for (int i=0;i<500;i+=4) {
+                    const auto * p = head.port(7)+512*j+i;
+                    auto a = vtrn_f16(vld1_f16(p),vld1_f16(p+512));
+                    auto b = vtrn_f16(vld1_f16(p+1024),vld1_f16(p+1536));
+                    float * dst = merged.data()+(t+i)*d+h+j;
+                    for (int k=0;k<2;++k) {
+                        auto x0 = vreinterpret_u32_f16(a.val[k]);
+                        auto x1 = vreinterpret_u32_f16(b.val[k]);
+                        vst1q_f32(dst+k*d,vcvt_f32_f16(vreinterpret_f16_u32(vzip1_u32(x0,x1))));
+                        vst1q_f32(dst+(k+2)*d,vcvt_f32_f16(vreinterpret_f16_u32(vzip2_u32(x0,x1))));
+                    }
+                }
             }
         }
         tmp.resize(S*d);
         check(freeane_run(out.w.get(),S,merged.data(),tmp.data()));
-        for (size_t i=0;i<tmp.size();++i)
-            residual[i] = (residual[i]+tmp[i])+out.bias[i%d];
+        for (int i=0;i<S*d;i+=d) for (int j=0;j<d;++j)
+            residual[i+j] = (residual[i+j]+tmp[i+j])+out.bias[j];
     }
 };
 
@@ -145,7 +156,9 @@ struct RegisterFFN {
     void run(const Vec & x, Vec & residual) const {
         for (size_t i=0;i<x.size();++i) program.port(4)[i] = x[i];
         program.run();
-        for (size_t i=0;i<x.size();++i)
-            residual[i] = (residual[i]+float(program.port(5)[i]))+bias[i%bias.size()];
+        const auto * y = program.port(5);
+        const size_t d = bias.size();
+        for (size_t i=0;i<x.size();i+=d) for (size_t j=0;j<d;++j)
+            residual[i+j] = (residual[i+j]+float(y[i+j]))+bias[j];
     }
 };

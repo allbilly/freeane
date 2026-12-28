@@ -1,0 +1,34 @@
+--- a/ggml/src/ggml-cpu/vec.cpp
++++ b/ggml/src/ggml-cpu/vec.cpp
+@@ -426,6 +426,23 @@
+     // convert chunks of x to F32 and reuse the F32 SIMD dot
+     // TODO: convert F16 to F32 in-register and fuse the dot (needs a new SIMD macro); also avoid the per-chunk call overhead for tiny k
+     float tx[64];
++#if defined(__aarch64__) && defined(__ARM_NEON) && defined(GGML_SIMD) && !defined(__ARM_FEATURE_SVE) && defined(__ARM_FEATURE_FMA)
++    // Preserve the generic path's 64-element FP32 reductions and double sum.
++    static_assert(GGML_F32_EPR == 4 && 64 % GGML_F32_STEP == 0);
++    for (; i + 64 <= n; i += 64) {
++        float32x4_t acc[GGML_F32_ARR] = {};
++        for (int j = 0; j < 64; j += GGML_F32_STEP) {
++            for (int lane = 0; lane < GGML_F32_ARR; ++lane) {
++                const int pos = i + j + 4*lane;
++                const auto h = vreinterpret_f16_u16(vld1_u16(x + pos));
++                acc[lane] = vfmaq_f32(acc[lane], vcvt_f32_f16(h), vld1q_f32(y + pos));
++            }
++        }
++        float chunk;
++        GGML_F32_VEC_REDUCE(chunk, acc);
++        sumf += chunk;
++    }
++#else
+     for (; i + 64 <= n; i += 64) {
+         const ggml_fp16_t * GGML_RESTRICT xr = x + i;
+         float * GGML_RESTRICT tr = tx;
+@@ -436,6 +453,7 @@
+         ggml_vec_dot_f32(64, &v, 0, tx, 0, y + i, 0, 1);
+         sumf += v;
+     }
++#endif
+     if (i < n) {
+         const int nr = n - i;
+         const ggml_fp16_t * GGML_RESTRICT xr = x + i;
