@@ -27,6 +27,7 @@ FMT = "mode:2 _:2 truncate:2 _:2 shift:1 _:3 mem_fmt:2 _:2 offset_ch:3 _:1 "
 SRC_FMT = FMT + "_:4 interleave:4 cmp_vec:4"
 DST_FMT = FMT + "zero_last:1 zero_first:1 cmp_fill:1 _:1 interleave:4 cmp_vec:4"
 ALIAS = " alias_conv_src:1 alias_conv_result:1 dma_fmt:2 interleave:4 cmp_vec:4 offset_ch:3 _:1 alias_planar_src:1 _:1 alias_planar_result:1"
+READ_CONFIG = "enable:1 _:3 cache:4 reuse:4 no_reuse:4 dependency:4"
 
 
 def strides(names, shift=6):
@@ -50,9 +51,10 @@ BLOCKS = {
     0x4800: ("L2", [
         word("Config", "input_relu:1 padding:2"),
         word("Source", "type:2 dependent:2" + ALIAS),
-        *strides("SourceBase SourceChannelStride SourceRowStride", 4), *reserved(5, 7),
+        *strides("SourceBase SourceChannelStride SourceRowStride", 4),
+        *strides("SourceSpanA SourceSpanB SecondBase SecondChannelStride SecondRowStride SecondSpanA SecondSpanB", 4),
         word("Result", "type:2 buffer_mode:2" + ALIAS),
-        *strides("ResultBase ResultChannelStride ResultRowStride", 4), *reserved(16, 2),
+        *strides("ResultBase ResultChannelStride ResultRowStride ResultSpanA ResultSpanB", 4),
     ]),
     0x8800: ("PE", [
         word("Config", "_:1 enable:1 op:3 relu:1 condition:1 _:9 first_src:1 _:1 second_src:2"),
@@ -66,9 +68,9 @@ BLOCKS = {
         word("PostScale", "scale:16 right_shift:5"),
     ]),
     0x13800: ("SrcDMA", [
-        word("Config", "enable:1 _:3 cache:4 reuse:4 no_reuse:4 dependency:4"),
-        word("Pad2"), *strides("Base Row Plane Depth Group"), *reserved(7, 7),
-        word("Format", SRC_FMT), *reserved(15, 5),
+        word("Config", READ_CONFIG), word("SecondConfig", READ_CONFIG),
+        *strides("Base Row Plane Depth Group SecondBase SecondRow SecondPlane SecondDepth SecondGroup"),
+        *reserved(12, 2), word("Format", SRC_FMT), word("SecondFormat", SRC_FMT), *reserved(16, 4),
         *[word(f"PixelOffset[{i}]", "offset:16") for i in range(4)], *reserved(24, 4),
     ]),
     0x17800: ("DstDMA", [
@@ -84,6 +86,11 @@ BLOCKS = {
 }
 REGS = {base+4*i: (block+"."+name, spec)
         for base, (block, words) in BLOCKS.items() for i, (name, spec) in enumerate(words)}
+
+# Derived from controlled shape changes, not a specification. In particular
+# span A/B are observed byte counts, not proven depth/group selectors.
+INFERRED = {0x13804, 0x1383c, *range(0x1381c, 0x13830, 4),
+            *range(0x4814, 0x4830, 4), 0x4840, 0x4844}
 
 
 def unpack(desc, value):
@@ -103,7 +110,48 @@ def unpack(desc, value):
 
 
 def registers(mapping):
-    return {hex(a): unpack(REGS.get(a, ("Unmapped", "")), v) for a, v in mapping.items()}
+    result = {}
+    for a, v in mapping.items():
+        entry = unpack(REGS.get(a, ("Unmapped", "")), v)
+        if a in INFERRED:
+            entry["inferred"] = True
+        result[hex(a)] = entry
+    return result
+
+
+def nonlinear_tables(header, mapping, coefficient_bank, payload):
+    """Inspect NE mode 2 tables for one verified, zero-offset coefficient BAR.
+
+    Pass the original (unrelocated) task header, register writes and matching
+    __KERN segment. Never resolve scratch or activation BARs as coefficients.
+    """
+    if len(header) < 10:
+        raise ValueError("truncated header")
+    binding = unpack(HEADER[9], header[9])["fields"]
+    if not binding["enabled0"] or binding["kernel0"] != coefficient_bank:
+        return []
+    regs = {r["name"]: r for r in registers(mapping).values()}
+    if regs.get("NE.MAC", {}).get("fields", {}).get("nonlinear") != 2:
+        return []
+    exp2 = struct.pack("<33e", *(2**(i/32) for i in range(33)))
+    reciprocal = struct.pack("<33e", *(2/(1+i/32) for i in range(33)))
+    result = []
+    for i in range(16):
+        config = regs.get(f"KDMA.Config[{i}]")
+        if not config or not config["fields"]["enable"]:
+            continue
+        base = regs.get(f"KDMA.Base[{i}]")
+        size = regs.get(f"KDMA.Size[{i}]")
+        if not base or not size or base["unknown"] or size["unknown"]:
+            raise ValueError("missing or misaligned coefficient range")
+        start, length = base["raw"], size["raw"]
+        if length < 128 or start+length > len(payload):
+            raise ValueError("coefficient range exceeds segment or lacks table")
+        table = payload[start+8:start+74]
+        kind = "exp2" if table == exp2 else "reciprocal" if table == reciprocal else "unclassified"
+        result.append(dict(engine=i, offset=start, kind=kind,
+                           knots=struct.unpack("<33e", table)))
+    return result
 
 
 def decode(data):

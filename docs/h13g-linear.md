@@ -31,13 +31,26 @@ relative to 0x16c), consistent with the emitted packet. The markdown
 address 0x138a4 is outside that packet. KDMA cache hints follow the map;
 the H13 struct groups those bits differently.
 
-**Coverage limits.** In these two fixtures 29 distinct addresses have
-nonzero bits outside the documented fields. These include Common padding
-and layout controls, extra L2 stride-like words, KDMA prefix and tail,
-SrcDMA words 1 and 16, DstDMA control bits, PE PreScale's upper half,
+**Coverage limits.** In these two fixtures 21 distinct addresses have
+nonzero bits outside the decoded fields. Eight more nonzero words use
+inferred layouts. Remaining unknowns include Common padding
+and layout controls, KDMA prefix and tail,
+SrcDMA word 16, DstDMA control bits, PE PreScale's upper half,
 KernelCfg bit 16 and MACCfg bit 20. Keep those values unchanged until a
 controlled experiment establishes their roles. A zero unknown mask only
 means the observed set bits fit the map. It cannot validate field semantics.
+
+**Inferred second input.** Offline M1 FP16 `add` exports with two identical
+`[1,C,H,W]` operands show the same DMA strides in words 3–6 and 8–11.
+For C=64, W=65 and H changing from 1 to 3, row stays 192, plane changes
+192 → 576 and both outer strides change 12288 → 36864 bytes. W=129
+at H=3 gives 320, 960, 61440, 61440. Compare `ane/examples/elementwise.py`.
+In broadcast `sub` with first operand `[1,64,1,65]`, changing the second
+operand from `[1,1,1,65]` to `[1,64,1,1]` changes L2 words 8–9 from
+144,144 to 16,1024 while words 3–4 stay 144,9216. A scalar gives
+16,16. These observations support a second input layout. The exact
+meaning of each outer span, secondary control bit and format field
+remains provisional. The decoder marks these entries `inferred`.
 
 ## Whisper activation check (offline H13G and M1 macOS)
 
@@ -55,6 +68,36 @@ tails differs by up to 0.001099 across the sweep. The remaining bytes,
 interpolation arithmetic and tail handling are not fully characterized.
 This compares offline exports with live MIL execution; it does not read
 the live command buffer or establish that GELU accounts for all logit error.
+
+## First attention head probe
+
+`nonlinear_tables(header, mapping, coefficient_bank, payload)` requires
+the original task header and the coefficient segment whose virtual
+address equals the supplied BAR value. It skips other bindings and checks
+the enabled engines' coefficient ranges. For `u=i/32`, i=0…32, two sets
+of 33 FP16 entries match `2**u` and `2/(1+u)` bit for bit. In the fresh
+tiny.en/base.en exports, respectively, 72/144 tasks have the first table
+on 16 engines and 72/144 tasks have the second on one engine. The 192/400
+GELU prefixes above remain unclassified by this formula-only check.
+
+On tiny.en JFK, first block, head 5, final 500 queries, the `t36` prefix
+tasks 55–59 matched the full graph's Common, PE and NE writes at tasks
+57–61. The value product differed in Common.Config. Other tasks were
+rescheduled, so task indices cannot be transferred across graphs blindly.
+Using preceding measured FP16 outputs as inputs to FP32 references gave
+relative L2 errors of 0.06658% for the first mean, 0.05855% for variance,
+0.02172% for scaled scores, 0.05197% for softmax and 0.11461% for the
+value product. Each prefix was compiled separately.
+
+An isolated value product reproduced the measured output. Scaling
+probabilities by 256 and reversing the scale on the result reduced that
+local error to 0.02172%; 4096 overflowed. On the full explicit-erf
+graph, scaling all attention tiles by 256 reduced maximum JFK logit
+NRMSE from 1.3737% to 1.1005% but raised median encode time from
+17.41 to 26.58 ms (five warm samples). Folding a factor of 64 into
+value weights and biases and its inverse into output projection weights
+gave 1.1806% at 17.40 ms. These experiments miss the 0.5% gate and
+are excluded from runtime defaults.
 
 ## Source comparison
 
