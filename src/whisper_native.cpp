@@ -1,5 +1,5 @@
-// Dump-free encoder: FreeANE linear programs for convolution windows, packed
-// QKV and projections. FP32 host attention, normalization and residuals.
+// Dump-free encoder: ANE projections or fused segments, with FP32 host
+// normalization and residuals.
 #include "freeane.h"
 #include "freeane_whisper.h"
 #ifdef __APPLE__
@@ -7,6 +7,7 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 #include <dispatch/dispatch.h>
+#include <sys/sysctl.h>
 #include "whisper_exp.h"
 #else
 #include <cblas.h>
@@ -236,12 +237,28 @@ struct HostFFN {
         : up(dev,m,key+"mlp.0",4*d,d), down(dev,m,key+"mlp.2",d,4*d) {}
 };
 #ifdef __APPLE__
+// Use the checkpoint header, not the filename: multilingual models have
+// identical encoder dimensions but a different vocabulary.
+bool default_blocks(Model & m, int d, int layers) {
+    char brand[128] = {};
+    size_t size = sizeof(brand);
+    if (sysctlbyname("machdep.cpu.brand_string",brand,&size,nullptr,0) ||
+        size != sizeof("Apple M1") || std::memcmp(brand,"Apple M1",size)) return false;
+    if (!((d == 384 && layers == 4) || (d == 512 && layers == 6))) return false;
+    const int32_t expected[] = {0x67676d6c,51864,S,d,d/H,layers,448,d,d/H,layers,80,1};
+    int32_t header[12];
+    check(bool(m.file.seekg(0).read(reinterpret_cast<char *>(header),sizeof(header))));
+    return !std::memcmp(header,expected,sizeof(header));
+}
+struct SegmentUnavailable : std::runtime_error {
+    SegmentUnavailable() : std::runtime_error("could not compile or bind Whisper segment") {}
+};
 struct Segment {
     std::unique_ptr<whisper_segment,decltype(&whisper_segment_free)> graph{nullptr,whisper_segment_free};
     Vec bias;
     void build(Model & m, int d, const std::string & key, bool ffn) {
         graph.reset(EncoderMIL(m,d,true).segment(key,ffn));
-        check(bool(graph));
+        if (!graph) throw SegmentUnavailable();
         bias = m.values(key+(ffn ? "mlp.2.bias" : "attn.out.bias"),d);
     }
     void run(freeane_device * dev, const Vec & input, Vec & residual) const {
@@ -287,14 +304,28 @@ struct freeane_encoder {
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
           positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
-        bool fused = false, late_ffn = false;
+        auto build = [&](bool fused, bool late_ffn) {
+            for (int i=0;i<layers;++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused,late_ffn && i>=2);
+        };
 #ifdef __APPLE__
         const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
-        late_ffn = mode && !std::strcmp(mode,"blocks");
-        fused = late_ffn || (mode && !std::strcmp(mode,"attention"));
+        if (mode && *mode) {
+            const bool late_ffn = !std::strcmp(mode,"blocks");
+            build(late_ffn || !std::strcmp(mode,"attention"),late_ffn);
+            return;
+        }
+        if (default_blocks(m,d,layers)) {
+            try {
+                build(true,true);
+                return;
+            } catch (const SegmentUnavailable & ex) {
+                blocks.clear();
+                std::fprintf(stderr,"FreeANE: %s; using host attention\n",ex.what());
+            }
+        }
 #endif
-        for (int i=0;i<layers;++i)
-            blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused,late_ffn && i>=2);
+        build(false,false);
     }
 };
 freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try {

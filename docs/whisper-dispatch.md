@@ -11,7 +11,7 @@ does not introduce FreeANE-specific source dependencies.
 | Library | macOS | Base M1 Asahi |
 |---|---|---|
 | `freeane-whisper` | Complete weighted MIL compiled by Apple | One native submission of an HWX-derived replay plan |
-| `freeane-whisper-native` | FreeANE MIL linear kernels + host | Independently generated H13G register packets + host |
+| `freeane-whisper-native` | FreeANE MIL segments or linear kernels + host | Independently generated H13G register packets + host |
 
 Neither library runs the decoder. Use only trusted matching model and
 bundle pairs. The stock loader cannot tell the library the decoder model
@@ -23,7 +23,14 @@ geometry: tiny, base and small. Small was not tested here.
 
 ## No HWX or external ANE source
 
-The native library uses the existing linear generator for both convolution
+On the **base Apple M1** running macOS, the native library defaults to
+`blocks` for F16 tiny.en and base.en, identified by the GGML header.
+Existing indices work unchanged. If a segment fails to compile or bind
+at startup, FreeANE releases the partial set and retries with host attention.
+Other chips, models and Linux retain host attention by default.
+Set `FREEANE_NATIVE_GRAPH=0` to force host attention on macOS.
+
+The host attention path uses the existing linear generator for both convolution
 window projections, packed QKV, attention output and FFN projections. Host
 code runs attention in 100-query tiles, LayerNorm, GELU and residuals. This
 uses separate programs for each projection. On macOS the native path tries
@@ -66,8 +73,7 @@ With the native library and index above, prefix the CLI command with
 `FREEANE_NATIVE_GRAPH=1` to generate the full MIL encoder from GGML in
 memory. Apple compiles it for one submission per audio window. The first
 compile took about 5 seconds for tiny.en and 10 seconds for base.en on M1.
-This option is experimental and macOS-only. Leave it unset for the default
-path with FP32 host attention and vectorized, parallel CPU operations.
+This option is experimental and macOS-only.
 
 To compare both full graphs, add `--graph-index .ci/native-bundle` and
 `--graph-dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib`
@@ -75,7 +81,7 @@ to the full encoder benchmark below. `--strict` fails for both full graphs
 on the tested English models. The generated graph matched the external
 graph's logits exactly on JFK.
 
-### Opt-in macOS segments
+### macOS segments
 
 `FREEANE_NATIVE_GRAPH=attention` keeps LayerNorm, activation and residual
 math on the CPU. A single program per transformer block runs Q/K/V
@@ -84,13 +90,13 @@ is added after the residual on the host. `FREEANE_NATIVE_GRAPH=blocks`
 also fuses both FFN projections and the activation starting at block 2
 (zero-based), leaving the down-projection bias on the host. Its activation
 uses the exponential and reciprocal form of tanh GELU. Both modes scale
-the V projection by 64 as described below. They require successful segment
-compilation, with no silent fallback to the host attention loop.
+the V projection by 64 as described below. Explicitly requesting either
+mode requires successful segment compilation so benchmarks detect failures.
 
 With full window programs, attention alone takes `2 + 3L` submissions
 and blocks takes `4 + 2L` for `L` layers. Segments use the native library
-and index. These modes are experimental. Leave the variable unset to use
-the original host attention path.
+and index. `--native` tests automatic selection; `--blocks` forces the
+segmented implementation and verifies completed attention and FFN counts.
 
 ```sh
 python3 scripts/ci_fused.py --blocks --strict \
@@ -170,7 +176,7 @@ Four threads, greedy JFK 11 seconds, two rounds in reverse order with two
 warmups and five measurements each. Median `whisper_full` time excluding
 initialization. CPU + BLAS controls were measured separately for each pair.
 
-| Model | Full FreeANE | Generated graph | Default native | Native CPU control |
+| Model | Full FreeANE | Generated graph | Host attention (historical) | Native CPU control |
 |---|---:|---:|---:|---:|
 | tiny.en | 72.93 ms | 75.06 ms | 145.40 ms | 173.04 ms |
 | base.en | 124.44 ms | 123.43 ms | 254.97 ms | 335.01 ms |

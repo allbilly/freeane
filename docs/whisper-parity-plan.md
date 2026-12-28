@@ -3,7 +3,7 @@
 ## Objective and baseline
 
 Start from the generated graph in `src/whisper_mil.inc`. Keep the qualified
-native encoder available as the control and default. Keep the checkpoint,
+native host attention encoder available as the control. Keep the checkpoint,
 decoder, audio context, public dispatch ABI and CPU reference fixed.
 
 Fresh M1 macOS comparison at `09f456c`, stock whisper.cpp `c331e9ca`,
@@ -221,7 +221,9 @@ Worst relative error by clip:
 The two `say` voices were also used in screening. These are regression
 fixtures, not a held-out real-speech evaluation. Results do not establish
 WER, multilingual quality, small-model precision or Asahi performance.
-The tiny prefix is close to the 0.5% limit, so the mode stays opt-in.
+The tiny prefix is close to the 0.5% limit. Automatic segment selection
+is limited to the base Apple M1 on macOS and F16 tiny.en/base.en headers.
+The tables above use “Native” for the earlier host attention control.
 
 ### Activation fitting
 
