@@ -8,9 +8,9 @@ struct freeane_encoder {
     size_t state;
 };
 
-freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) try {
-    if (!dir || !*dir || !((state == 384 && layers == 4) || (state == 512 && layers == 6) ||
-                           (state == 768 && layers == 12))) return nullptr;
+static freeane_encoder * bind_encoder(int state, NSString * mel, NSString * pos,
+                                     NSData * positions, NSData * text, NSData * blob) try {
+    if (positions.length != state*3000u || !text.length || !blob.length) return nullptr;
     std::unique_ptr<freeane_device, decltype(&freeane_close)> device(freeane_open(), freeane_close);
     if (!device) return nullptr;
     @autoreleasepool {
@@ -18,18 +18,7 @@ freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) 
             auto e = std::make_unique<freeane_encoder>();
             e->state = state;
             auto & p = e->net;
-            NSString * root = [NSString stringWithUTF8String:dir];
-            auto file = [&](NSString * name) {
-                return [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:name]];
-            };
-            std::ifstream ports(std::string(dir)+"/ports.txt");
-            std::string mel, pos, out;
-            size_t a,b,c;
-            NSData * positions = file(@"pos.f16");
-            if (!(ports >> mel >> a >> pos >> b >> out >> c) || a != 240000 ||
-                b != state*1500u || c != b || positions.length != b*2) return nullptr;
-            NSData * text = file(@"model.mil"), * blob = file(@"weights.bin");
-            if (!text.length || !blob.length || !p.compile(text,blob)) return nullptr;
+            if (!p.compile(text,blob)) return nullptr;
             NSDictionary * attrs = [p.model modelAttributes];
             NSDictionary * net = [attrs[@"NetworkStatusList"] firstObject];
             NSArray * symbols = attrs[@"ANEFModelDescription"][@"kANEFModelInputSymbolsArrayKey"];
@@ -39,10 +28,10 @@ freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) 
             for (NSDictionary * port in net[@"LiveInputList"]) {
                 NSUInteger i = [symbols indexOfObject:port[@"Symbol"]];
                 if (i >= 2) return nullptr;
-                if ([port[@"Name"] isEqual:@(mel.c_str())]) {
+                if ([port[@"Name"] isEqual:mel]) {
                     p.ix = i;
                     p.x = p.lhs.bind(port,1,3000,80);
-                } else if ([port[@"Name"] isEqual:@(pos.c_str())]) {
+                } else if ([port[@"Name"] isEqual:pos]) {
                     p.iw = i;
                     z = e->pos.bind(port,1,1500,state);
                 } else return nullptr;
@@ -57,6 +46,24 @@ freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) 
                 outputs:@[p.y] outputIndices:@[@0] procedureIndex:@0];
             return e->request ? e.release() : nullptr;
         } @catch (NSException * ex) { NSLog(@"FreeANE encoder: %@",ex); return nullptr; }
+    }
+} catch (...) { return nullptr; }
+
+#ifdef FREEANE_WHISPER
+freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) try {
+    if (!dir || !*dir || !((state == 384 && layers == 4) || (state == 512 && layers == 6) ||
+                           (state == 768 && layers == 12))) return nullptr;
+    @autoreleasepool {
+        NSString * root = [NSString stringWithUTF8String:dir];
+        auto file = [&](NSString * name) {
+            return [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:name]];
+        };
+        std::ifstream ports(std::string(dir)+"/ports.txt");
+        std::string mel, pos, out;
+        size_t a,b,c;
+        if (!(ports >> mel >> a >> pos >> b >> out >> c) || a != 240000 ||
+            b != state*1500u || c != b) return nullptr;
+        return bind_encoder(state,@(mel.c_str()),@(pos.c_str()),file(@"pos.f16"),file(@"model.mil"),file(@"weights.bin"));
     }
 } catch (...) { return nullptr; }
 
@@ -82,6 +89,7 @@ int freeane_encoder_run(freeane_encoder * e, const float * x, size_t nx, float *
     }
 }
 void freeane_encoder_close(freeane_encoder * e) { delete e; }
+#endif
 
 // Upstream whisper.cpp has already converted the mel to FP16.
 extern "C" int freeane_encoder_half(freeane_encoder * e, uint16_t * x, uint16_t * y) {
@@ -96,6 +104,31 @@ extern "C" int freeane_encoder_half(freeane_encoder * e, uint16_t * x, uint16_t 
     }
 }
 
+#ifdef FREEANE_NATIVE_GRAPH
+#include "whisper_graph.h"
+struct whisper_graph : std::unique_ptr<freeane_encoder> {
+    using std::unique_ptr<freeane_encoder>::unique_ptr;
+};
+whisper_graph * whisper_graph_bind(int d, const char * text, size_t n, const void * blob,
+                                   size_t bytes, const uint16_t * positions) {
+    @autoreleasepool {
+        auto * e = bind_encoder(d,@"mel",@"pos",
+                [NSData dataWithBytes:positions length:d*3000u],
+                [NSData dataWithBytes:text length:n],
+                [NSData dataWithBytes:blob length:bytes]);
+        if (!e) return nullptr;
+        auto * graph = new (std::nothrow) whisper_graph(e);
+        if (!graph) delete e;
+        return graph;
+    }
+}
+int whisper_graph_run(whisper_graph * g, uint16_t * x, uint16_t * y) {
+    return g && freeane_encoder_half(g->get(),x,y);
+}
+void whisper_graph_free(whisper_graph * g) { delete g; }
+#endif
+
+#ifdef FREEANE_WHISPER
 struct freeane_ffn {
     program net;
     id request = nil;
@@ -169,3 +202,4 @@ int freeane_ffn_run(freeane_ffn * f, const float * x, float * y, size_t n) {
     }
 }
 void freeane_ffn_close(freeane_ffn * f) { delete f; }
+#endif

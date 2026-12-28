@@ -54,6 +54,21 @@ export ANEFORGE_DYLIB="$PWD/.ci/runtime/libfreeane-whisper-native.$ext"
 index references its bytes through a symlink. Recreate the directory after
 changing models. No additional copy of the checkpoint is made.
 
+## Generated macOS graph
+
+With the native library and index above, prefix the CLI command with
+`FREEANE_NATIVE_GRAPH=1` to generate the full MIL encoder from GGML in
+memory. Apple compiles it for one submission per audio window. The first
+compile took about 5 seconds for tiny.en and 10 seconds for base.en on M1.
+This option is experimental and macOS-only. Leave it unset for the default
+path with FP32 host attention and vectorized, parallel CPU operations.
+
+To compare both full graphs, add `--graph-index .ci/native-bundle` and
+`--graph-dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib`
+to the full encoder benchmark below. `--strict` fails for both full graphs
+on the tested English models. The generated graph matched the external
+graph's logits exactly on JFK.
+
 ## Full encoder and benchmarks
 
 `bash scripts/build_fused.sh .ci/whisper dispatch` builds both libraries
@@ -99,13 +114,13 @@ Four threads, greedy JFK 11 seconds, two rounds in reverse order with two
 warmups and five measurements each. Median `whisper_full` time excluding
 initialization. CPU + BLAS controls were measured separately for each pair.
 
-| Model | Full FreeANE | ANEForge | Native FreeANE | Native CPU control |
+| Model | Full FreeANE | Generated graph | Default native | Native CPU control |
 |---|---:|---:|---:|---:|
-| tiny.en | 71.95 ms | 71.95 ms | 277.50 ms | 201.09 ms |
-| base.en | 122.75 ms | 123.00 ms | 521.69 ms | 341.44 ms |
+| tiny.en | 72.93 ms | 75.06 ms | 145.40 ms | 173.04 ms |
+| base.en | 124.44 ms | 123.43 ms | 254.97 ms | 335.01 ms |
 
-Full graph and ANEForge raw logits matched bit for bit. Both failed the
+External and generated full graphs failed the
 0.5% numerical gate relative to CPU (3.0579% and 1.9127%). Native passed
-on JFK, the 5-second prefix and a repeated clip (max 0.2798% on 80 vectors
-and 0.2140% on 82 vectors). These variants do not establish broader WER.
+on JFK, the 5-second prefix and a repeated clip (max 0.3018% on 80 vectors
+and 0.2475% on 82 vectors). These variants do not establish broader WER.
 No physical Asahi performance or accuracy result is claimed.

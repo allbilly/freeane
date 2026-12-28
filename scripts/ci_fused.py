@@ -75,11 +75,17 @@ def main():
     parser.add_argument("--aneforge", type=Path, help="ANEForge dispatch dylib for matched comparison")
     parser.add_argument("--dispatch", type=Path, help="FreeANE dispatch library for upstream whisper.cpp")
     parser.add_argument("--native", action="store_true", help="check dump-free device submissions and extra clips")
+    parser.add_argument("--graph-index", type=Path, help="compare the generated macOS graph against --encoder")
+    parser.add_argument("--graph-dispatch", type=Path, help="native library for --graph-index")
     parser.add_argument("--ffn", action="store_true", help="also test hybrid FFN fusion")
     for key in ("binary", "model", "audio", "encoder", "blas", "metal", "matmul"):
         parser.add_argument("--" + key, type=Path, required=key in ("binary", "model", "audio"))
     parser.add_argument("--strict", action="store_true", help="require all selected FreeANE fusion modes to pass")
     args = parser.parse_args()
+    if args.graph_index or args.graph_dispatch:
+        if not (args.graph_index and args.graph_dispatch and args.encoder and args.dispatch) or args.native:
+            parser.error("graph comparison requires both graph flags and a full --encoder/--dispatch reference")
+        validate_ports(args.model, args.graph_index)
     if args.native and (not args.dispatch or not args.encoder or args.aneforge):
         parser.error("--native requires --dispatch and --encoder, without --aneforge")
     if not args.encoder and (not args.ffn or args.aneforge):
@@ -97,6 +103,8 @@ def main():
     modes = {"cpu": args.blas}
     if args.encoder:
         modes["native" if args.native else "fused"] = args.blas
+    if args.graph_index:
+        modes["graph"] = args.blas
     if args.ffn:
         modes["ffn"] = args.blas
     if args.aneforge:
@@ -121,6 +129,10 @@ def main():
                 env["FREEANE_ENCODER"] = str(args.encoder.resolve(strict=True))
             if mode == "ffn":
                 env["FREEANE_FFN"] = "1"
+            if mode == "graph":
+                env["FREEANE_NATIVE_GRAPH"] = "1"
+                env["ANEFORGE_ENCODER"] = str(args.graph_index.resolve(strict=True))
+                env["ANEFORGE_DYLIB"] = str(args.graph_dispatch.resolve(strict=True))
             if mode == "aneforge":
                 env["ANEFORGE_ENCODER"] = str(args.encoder.resolve(strict=True))
                 env["ANEFORGE_DYLIB"] = str(args.aneforge.resolve(strict=True))
@@ -132,6 +144,7 @@ def main():
                 (out / f"{prefix}-{'native-' if args.native else ''}{mode}-{turn}.log").write_text(log)
                 p.check_returncode()
                 evidence = {"fused": "FreeANE fused encoder: 7 completed submissions",
+                            "graph": "FreeANE native graph: 7 device submissions",
                             "ffn": r"FreeANE FFN: (7|21) completed submissions",
                             "aneforge": "aneforge: encoder ready",
                             "metal": r"using (MTL\d+|Metal) backend",
@@ -141,7 +154,7 @@ def main():
                 evidence["native"] = r"FreeANE dispatch: 7 completed submissions\s+FreeANE native: [1-9]\d* device submissions"
                 if mode in evidence and not re.search(evidence[mode], log):
                     raise RuntimeError(f"{mode} missing hardware evidence")
-                if mode in ("cpu", "fused", "native", "aneforge", "ffn") and args.blas and "using BLAS backend" not in log:
+                if mode in ("cpu", "fused", "graph", "native", "aneforge", "ffn") and args.blas and "using BLAS backend" not in log:
                     raise RuntimeError("BLAS missing")
                 runs = re.findall(r"^run ([\d.]+) (.*)$", log, re.M)
                 enc = re.findall(r"encode time =\s+([\d.]+)", log)
@@ -158,8 +171,8 @@ def main():
                     ref = a
                 if mode == "fused" and turn == 1:
                     fused = a
-                if mode == "aneforge":
-                    print("Identical to fused logits:", np.array_equal(a, fused))
+                if mode in ("graph", "aneforge"):
+                    print(mode, "identical to fused logits:", np.array_equal(a, fused))
                 if not np.isfinite(a).all() or not np.array_equal(a.argmax(1), ref.argmax(1)):
                     raise RuntimeError(f"{mode} invalid logits or argmax mismatch")
                 errors[mode].extend(np.linalg.norm(a-ref, axis=1) / np.linalg.norm(ref, axis=1))
@@ -171,7 +184,7 @@ def main():
     for candidate in ("ffn", "native"):
         if candidate in errors:
             errors[candidate].append(check_variants(args, audio, out, candidate))
-    failed = [m for m in ("fused", "ffn", "native") if m in errors and max(errors[m]) >= .005]
+    failed = [m for m in ("fused", "graph", "ffn", "native") if m in errors and max(errors[m]) >= .005]
     if failed:
         print("FAILED numerical qualification:", ", ".join(failed))
         if args.strict:

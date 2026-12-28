@@ -3,8 +3,10 @@
 #include "freeane.h"
 #include "freeane_whisper.h"
 #ifdef __APPLE__
+#include "whisper_graph.h"
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
+#include <dispatch/dispatch.h>
 #else
 #include <cblas.h>
 #endif
@@ -24,6 +26,19 @@ constexpr int S = 1500, H = 64;
 using Vec = std::vector<float>;
 using Half = std::vector<uint16_t>;
 using Weight = std::unique_ptr<freeane_weight, decltype(&freeane_weight_free)>;
+// One scratch area per worker, allocated outside the row and head loops.
+template<class Fn> void workers(Fn fn) {
+#ifdef __APPLE__
+    dispatch_apply_f(4, DISPATCH_APPLY_AUTO, &fn, [](void * ctx, size_t id) {
+        (*static_cast<Fn *>(ctx))(int(id));
+    });
+#else
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(4)
+#endif
+    for (int id=0; id<4; ++id) fn(id);
+#endif
+}
 void check(bool ok) {
     if (!ok) throw std::runtime_error("invalid encoder data or device failure");
 }
@@ -94,6 +109,25 @@ struct Linear {
         const int m = int(x.size()/k);
         Vec y(m*n);
         check(x.size() == size_t(m*k) && freeane_run(w.get(),m,x.data(),y.data()));
+#ifdef __APPLE__
+        if (gelu) {
+            Vec scratch(4*n);
+            workers([&](int id) {
+                float * tmp = scratch.data()+id*n;
+                for (int i=id*m/4;i<(id+1)*m/4;++i) {
+                    float * row = y.data()+i*n;
+                    for (int j=0;j<n;++j) {
+                        const float a = row[j]+bias[j];
+                        row[j] = 0.5f*a;
+                        tmp[j] = 0.79788456f*a*(1+0.044715f*a*a);
+                    }
+                    vvtanhf(tmp,tmp,&n);
+                    for (int j=0;j<n;++j) row[j] *= 1+tmp[j];
+                }
+            });
+            return y;
+        }
+#endif
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(4)
 #endif
@@ -114,9 +148,17 @@ struct Norm {
         for (int i=0;i<S;++i) {
             const float * a = x.data()+i*d;
             float mean=0, variance=0;
+#ifdef __APPLE__
+            vDSP_sve(a,1,&mean,d);
+            mean /= d;
+            const float shift = -mean;
+            vDSP_vsadd(a,1,&shift,y.data()+i*d,1,d);
+            vDSP_svesq(y.data()+i*d,1,&variance,d);
+#else
             for (int j=0;j<d;++j) mean += a[j];
             mean /= d;
             for (int j=0;j<d;++j) variance += (a[j]-mean)*(a[j]-mean);
+#endif
             const float inv = 1/std::sqrt(variance/d+1e-5f);
             for (int j=0;j<d;++j) y[i*d+j] = (a[j]-mean)*inv*scale[j]+bias[j];
         }
@@ -126,32 +168,37 @@ struct Norm {
 Vec attention(const Vec & qkv, int d) {
     // Tile the queries; never allocate a full head's 1500 x 1500 scores.
     constexpr int tile = 100;
-    Vec y(S*d), scores(tile*S);
-    for (int h=0;h<d;h+=H) {
-        const float * q = qkv.data()+h;
-        for (int t=0;t<S;t+=tile) {
+    Vec y(S*d), scratch(4*tile*S);
+    workers([&](int id) {
+        float * scores = scratch.data()+id*tile*S;
+        constexpr int tiles = S/tile;
+        const int count = d/H*tiles;
+        for (int task=id*count/4;task<(id+1)*count/4;++task) {
+            const int h = task/tiles*H, t = task%tiles*tile;
+            const float * q = qkv.data()+h;
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasTrans,tile,S,H,0.125f,
-                        q+t*3*d,3*d,q+d,3*d,0,scores.data(),S);
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(4)
-#endif
+                        q+t*3*d,3*d,q+d,3*d,0,scores,S);
             for (int i=0;i<tile;++i) {
-                float * row = scores.data()+i*S;
-                float peak = *std::max_element(row,row+S), sum=0;
+                float * row = scores+i*S;
+                float sum=0;
 #ifdef __APPLE__
+                float peak;
+                vDSP_maxv(row,1,&peak,S);
                 const int length = S;
                 for (int j=0;j<S;++j) row[j] -= peak;
                 vvexpf(row,row,&length);
                 vDSP_sve(row,1,&sum,S);
 #else
+                const float peak = *std::max_element(row,row+S);
                 for (int j=0;j<S;++j) sum += (row[j] = std::exp(row[j]-peak));
 #endif
-                for (int j=0;j<S;++j) row[j] /= sum;
+                const float inv = 1/sum;
+                for (int j=0;j<S;++j) row[j] *= inv;
             }
             cblas_sgemm(CblasRowMajor,CblasNoTrans,CblasNoTrans,tile,H,S,1,
-                        scores.data(),S,q+2*d,3*d,0,y.data()+t*d+h,d);
+                        scores,S,q+2*d,3*d,0,y.data()+t*d+h,d);
         }
-    }
+    });
     return y;
 }
 struct Block {
@@ -213,3 +260,7 @@ void freeane_encoder_close(freeane_encoder * e) {
                         (unsigned long long)freeane_submissions(e->dev.get()));
     delete e;
 }
+
+#ifdef __APPLE__
+#include "whisper_mil.inc"
+#endif

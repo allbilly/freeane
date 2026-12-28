@@ -214,6 +214,10 @@ jobs:
           fi
           read -ra plugins <<< "$(cat .ci/fused-backends)"
           python3 scripts/prepare_native.py "$model" .ci/native-bundle
+          graph=()
+          if [[ $(uname) == Darwin ]]; then
+            graph=(--graph-index .ci/native-bundle --graph-dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib)
+          fi
           status=0
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
@@ -222,6 +226,7 @@ jobs:
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
             --dispatch ".ci/fused-install/lib/libfreeane-whisper.$ext" \
+            "${graph[@]}" \
             --encoder "$bundle" --strict --matmul .ci/dl/bin/libggml-freeane.so \
             "${plugins[@]}" 2>&1 | tee .ci/results/fused.log || status=1
           exit "$status"

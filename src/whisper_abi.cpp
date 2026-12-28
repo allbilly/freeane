@@ -8,6 +8,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(__APPLE__) && defined(FREEANE_NATIVE_ENCODER)
+#include "whisper_graph.h"
+#include <cstdlib>
+#define FREEANE_GRAPH_OPTION
+#endif
 
 #if defined(__APPLE__) && !defined(FREEANE_NATIVE_ENCODER)
 #define FREEANE_DIRECT_HALF
@@ -18,6 +23,10 @@ struct ane_e5rt_program {
     std::unique_ptr<freeane_encoder, decltype(&freeane_encoder_close)> encoder{nullptr, freeane_encoder_close};
     std::string mel, pos, out;
     std::vector<uint16_t> positions;
+#ifdef FREEANE_GRAPH_OPTION
+    std::unique_ptr<whisper_graph, decltype(&whisper_graph_free)> graph{nullptr,whisper_graph_free};
+    std::vector<uint16_t> graph_input, graph_output;
+#endif
 #ifdef FREEANE_DIRECT_HALF
     std::vector<uint16_t> input, output;
 #else
@@ -52,6 +61,16 @@ ane_e5rt_program * ane_e5rt_program_compile(const char * path, const char *, uin
     std::ifstream pos(dir+"/pos.f16", std::ios::binary);
 #endif
     if (!pos.read(reinterpret_cast<char *>(p->positions.data()), 2*b) || pos.peek() != EOF) return nullptr;
+#ifdef FREEANE_GRAPH_OPTION
+    const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
+    if (mode && !std::strcmp(mode,"1")) {
+        p->graph_input.resize(a);
+        p->graph_output.resize(c);
+        p->graph.reset(whisper_graph_build(dir.c_str(),d,d==384 ? 4 : d==512 ? 6 : 12,p->positions.data()));
+        if (!p->graph) std::fprintf(stderr,"FreeANE: native graph build failed\n");
+        return p->graph ? p.release() : nullptr;
+    }
+#endif
     p->input.resize(a);
     p->output.resize(c);
     p->encoder.reset(freeane_encoder_open(dir.c_str(), d, d == 384 ? 4 : d == 512 ? 6 : 12));
@@ -69,6 +88,14 @@ int ane_e5rt_program_set_input_fp16(ane_e5rt_program * p, const char * name,
         return p->positioned ? 0 : -1;
     }
     p->ready = false;
+#ifdef FREEANE_GRAPH_OPTION
+    if (p->graph) {
+        if (!name || p->mel != name || !data || n != p->graph_input.size()) return -1;
+        std::memcpy(p->graph_input.data(),data,2*n);
+        p->ready = true;
+        return 0;
+    }
+#endif
     if (!name || p->mel != name || !data || n != p->input.size()) return -1;
 #ifdef FREEANE_DIRECT_HALF
     std::memcpy(p->input.data(),data,2*n);
@@ -91,7 +118,11 @@ int ane_e5rt_program_execute(ane_e5rt_program * p) {
 #ifdef FREEANE_DIRECT_HALF
     const int ok = freeane_encoder_half(p->encoder.get(),p->input.data(),p->output.data());
 #else
-    const int ok = freeane_encoder_run(p->encoder.get(),p->input.data(),p->input.size(),
+    const int ok =
+#ifdef FREEANE_GRAPH_OPTION
+        p->graph ? whisper_graph_run(p->graph.get(),p->graph_input.data(),p->graph_output.data()) :
+#endif
+        freeane_encoder_run(p->encoder.get(),p->input.data(),p->input.size(),
                                         p->output.data(),p->output.size());
 #endif
     if (!ok) {
@@ -106,7 +137,15 @@ int ane_e5rt_program_execute(ane_e5rt_program * p) {
 
 int ane_e5rt_program_get_output_fp16(ane_e5rt_program * p, const char * name,
                                      uint16_t * data, size_t n) {
-    if (!p || !p->valid || !name || p->out != name || !data || n != p->output.size()) return -1;
+    if (!p || !p->valid || !name || p->out != name || !data) return -1;
+#ifdef FREEANE_GRAPH_OPTION
+    if (p->graph) {
+        if (n != p->graph_output.size()) return -1;
+        std::memcpy(data,p->graph_output.data(),2*n);
+        return 0;
+    }
+#endif
+    if (n != p->output.size()) return -1;
 #ifdef FREEANE_DIRECT_HALF
     std::memcpy(data,p->output.data(),2*n);
 #else
@@ -120,6 +159,9 @@ int ane_e5rt_program_get_output_fp16(ane_e5rt_program * p, const char * name,
 
 void ane_e5rt_program_release(ane_e5rt_program * p) {
     if (p) std::fprintf(stderr,"FreeANE dispatch: %zu completed submissions\n",p->runs);
+#ifdef FREEANE_GRAPH_OPTION
+    if (p && p->graph) std::fprintf(stderr,"FreeANE native graph: %zu device submissions\n",p->runs);
+#endif
     delete p;
 }
 }

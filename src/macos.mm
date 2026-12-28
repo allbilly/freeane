@@ -210,7 +210,7 @@ freeane_device * freeane_open() {
 }
 
 void freeane_close(freeane_device * d) { delete d; }
-#ifdef FREEANE_WHISPER
+#if defined(FREEANE_WHISPER) || defined(FREEANE_NATIVE_GRAPH)
 #include "whisper_macos.inc"
 #endif
 
