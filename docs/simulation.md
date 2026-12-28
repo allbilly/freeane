@@ -45,6 +45,15 @@ With testing enabled, `build/chain_probe 16` decodes 16 linked passes
 require a driver reload. Run it manually on an idle base M1. Each pass reuses
 the same buffers, so a correct final output alone cannot prove every pass ran.
 
+Submission is gated behind `FREEANE_CHAIN_SUBMIT_CONFIRM=1` and refuses
+otherwise. A failed submit wedges the driver (`ane: wedged: preserving bo
+mapping`, `refusing bo init`) until a reload or reboot; no user process holds
+the device, so `modprobe -r ane` reports the module in use. Prevention:
+decode-only for register experiments, one submit attempt per fresh boot,
+stop at the first failure, keep no other ANE clients running, and have a
+driver reload (`sudo modprobe -r ane; sudo modprobe ane`) or reboot ready
+before any `--submit`.
+
 They do not simulate the full driver or firmware. Submission counts in these
 builds count simulated batches. Do not use them for hardware validation or
 performance comparisons. Use a separate build directory for each backend.

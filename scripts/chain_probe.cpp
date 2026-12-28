@@ -55,6 +55,13 @@ int main(int argc, char **argv) {
     }
     std::printf("chain: %zu passes of %d rows, td_count %u\n", decoded.passes.size(), rows, td_count);
     if (argc < 3) return 0;
+    // Submission can wedge the ANE driver (bo mapping held, refusing bo init).
+    // Require explicit confirmation so a bare --submit cannot wedge it.
+    if (!std::getenv("FREEANE_CHAIN_SUBMIT_CONFIRM")) {
+        std::fprintf(stderr, "refusing submission without FREEANE_CHAIN_SUBMIT_CONFIRM=1\n");
+        std::fprintf(stderr, "a failed submit wedges the driver until reload; decode-only is safe\n");
+        return 2;
+    }
 #ifndef FREEANE_CHAIN_HW
     std::fprintf(stderr, "submission requires an Asahi Linux hardware build\n");
     return 2;
