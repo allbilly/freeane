@@ -1,4 +1,4 @@
-// Submits a linked multi-pass H13 command and verifies every output row.
+// Decodes linked H13 passes; only a single pass may run on hardware.
 // The command is decoded first; an inconsistent chain is never submitted.
 // Usage: chain_probe [passes] [--submit]. Only Linux HW builds can submit.
 #ifdef FREEANE_CHAIN_HW
@@ -67,6 +67,10 @@ int main(int argc, char **argv) {
     return 2;
 #else
 
+    if (decoded.passes.size() > 1) {
+        std::fprintf(stderr,"linked TileDMA passes are decode-only after a T8103 DART fault\n");
+        return 1;
+    }
     const int fd = h13g::open_device();
     if (fd < 0) { std::perror("open"); return 1; }
     h13g::buffer cmd, boot, constant, scratch, input, weights, bias, output;

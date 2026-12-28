@@ -40,19 +40,12 @@ rejects broken links, mismatched geometry, bad coefficient splits, truncation
 and a missing end of network. See [`h13g_model.cpp`](../src/h13g_model.cpp).
 
 With testing enabled, `build/chain_probe 16` decodes 16 linked passes
-(64 tasks) without opening a device. Only an Asahi Linux `HW` build accepts
-`build/chain_probe 2 --submit`. This experimental command can time out and
-require a driver reload. Run it manually on an idle base M1. Each pass reuses
-the same buffers, so a correct final output alone cannot prove every pass ran.
-
-Submission is gated behind `FREEANE_CHAIN_SUBMIT_CONFIRM=1` and refuses
-otherwise. A failed submit wedges the driver (`ane: wedged: preserving bo
-mapping`, `refusing bo init`) until a reload or reboot; no user process holds
-the device, so `modprobe -r ane` reports the module in use. Prevention:
-decode-only for register experiments, one submit attempt per fresh boot,
-stop at the first failure, keep no other ANE clients running, and have a
-driver reload (`sudo modprobe -r ane; sudo modprobe ane`) or reboot ready
-before any `--submit`.
+(64 tasks) without opening a device. Multiple passes are decode-only even
+with `FREEANE_CHAIN_SUBMIT_CONFIRM=1`. The two-pass command wedged T8103
+with `err=-34` during DART fault recovery. The driver retained mappings
+and a module reference until reboot. The exact fault address was not logged.
+Only a single pass can be submitted by an Asahi Linux `HW` build with the
+confirmation variable set. Stop at the first failure.
 
 They do not simulate the full driver or firmware. Submission counts in these
 builds count simulated batches. Do not use them for hardware validation or
