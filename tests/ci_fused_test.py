@@ -44,6 +44,11 @@ class WhisperGate(unittest.TestCase):
             bench.graph_env(args, mode, env)
             self.assertEqual(env.get("FREEANE_NATIVE_GRAPH"), value)
             self.assertEqual(env["ANEFORGE_ENCODER"], str(args.graph_index if mode == "graph" else args.encoder))
+        for component in ("attention", "ffn", "hybrid"):
+            args.register_component = component
+            env = {}
+            bench.graph_env(args, "registers", env)
+            self.assertEqual(env["FREEANE_NATIVE_GRAPH"], "register-"+component)
 
     def test_speed_budget(self):
         ref = [(100, 20)] * 3
@@ -59,6 +64,15 @@ class WhisperGate(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bench.check_attention(log, 4, 7, True)
         bench.check_attention(log+"FreeANE segment FFN: 14 completed blocks\n", 4, 7, True)
+        ffn = "FreeANE segment FFN: 14 completed blocks\n"
+        bench.check_attention(log, 4, 7, True, "attention")
+        bench.check_attention(ffn, 4, 7, True, "ffn")
+        bench.check_attention("FreeANE attention: 21 completed blocks\n"+ffn, 4, 7, True, "hybrid")
+        with self.assertRaises(RuntimeError):
+            bench.check_attention(log+ffn, 4, 7, True, "hybrid")
+        for component in ("attention", "ffn"):
+            with self.assertRaises(RuntimeError):
+                bench.check_attention(log+ffn, 4, 7, True, component)
 
 
 if __name__ == "__main__":

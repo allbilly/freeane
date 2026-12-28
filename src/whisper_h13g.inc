@@ -15,11 +15,14 @@ struct RegisterProgram {
     }
     template<size_t N>
     void build(const unsigned char (&cmd)[N], const void * data, size_t bytes, int count) {
-        allocate(0,N+bytes+1);
+        // The Linux UAPI derives BAR 1 from BAR 0 + round_up(tsk_size,16).
+        constexpr size_t offset = (N+15)&~size_t(15);
+        static_assert(N >= 504);
+        allocate(0,offset+bytes+1);
         auto * p = static_cast<unsigned char *>(bars[0].data);
         std::memcpy(p,cmd,N);
-        std::memcpy(p+N,data,bytes);
-        request.tsk_size = N;
+        std::memcpy(p+offset,data,bytes);
+        request.tsk_size = offset;
         request.td_count = count;
         request.td_size = 504;
         check(bootstrap.allocate(h13g_segment_fd(device),request.td_size));

@@ -8,10 +8,19 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.h13g_decode import decode
 from scripts.h13g_ffn import coefficients, generate, table
-from scripts.h13g_segments import programs
+from scripts.h13g_segments import fitted_knots, programs
 
 
 class Segments(unittest.TestCase):
+    def test_fitted_knots(self):
+        grid = np.arange(-16, 17)/4
+        x = np.linspace(-4, 4, 8193)
+        def gelu(t):
+            return .5*t*(1+np.tanh(np.sqrt(2/np.pi)*t*(1+.044715*t*t)))
+        fitted = np.interp(x, grid, fitted_knots())
+        sampled = np.interp(x, grid, gelu(grid).astype("<f2"))
+        self.assertLess(np.linalg.norm(fitted-gelu(x)), .6*np.linalg.norm(sampled-gelu(x)))
+
     def test_programs(self):
         # Independent H13G compiler probes after remapping the static kernel to BAR 1.
         references = {

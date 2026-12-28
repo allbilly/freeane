@@ -18,20 +18,30 @@ for model in "$@"; do
     export ANEFORGE_ENCODER="$run/index"
     echo "Testing $model in $run"
     python3 scripts/prepare_native.py "$model" "$ANEFORGE_ENCODER"
-    for mode in 0 register-ffn register-attention registers; do
+    modes=(0 register-ffn register-attention registers)
+    candidate=(--registers)
+    if grep -q '^FREEANE_V1 384 4 ' "$run/index/encoder.idx"; then
+        modes+=(register-hybrid)
+        candidate+=(--register-component hybrid)
+    fi
+    for mode in "${modes[@]}"; do
         echo "Zero-mel smoke test: $mode"
         FREEANE_NATIVE_GRAPH="$mode" .ci/register-runtime/test-dispatch \
             "$ANEFORGE_DYLIB" "$ANEFORGE_ENCODER" 2>&1 | tee "$run/$mode.log"
         case "$mode" in
-            register-ffn|registers) grep -Eq '^FreeANE segment FFN: [24] completed blocks$' "$run/$mode.log" ;;
+            register-ffn|registers|register-hybrid) grep -Eq '^FreeANE segment FFN: [24] completed blocks$' "$run/$mode.log" ;;
         esac
         case "$mode" in
             register-attention|registers) grep -Eq '^FreeANE attention: [46] completed blocks$' "$run/$mode.log" ;;
+            register-hybrid) grep -q '^FreeANE attention: 3 completed blocks$' "$run/$mode.log" ;;
         esac
     done
+    read -r -a backends < .ci/fused-backends || true
     for mode in native registers; do
+        flags=(--native --host-attention)
+        if [[ "$mode" == registers ]]; then flags=("${candidate[@]}"); fi
         python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio "$src/samples/jfk.wav" --model "$model" --encoder "$ANEFORGE_ENCODER" \
-            --dispatch "$ANEFORGE_DYLIB" "--$mode" --strict 2>&1 | tee "$run/$mode-bench.log"
+            --dispatch "$ANEFORGE_DYLIB" "${flags[@]}" "${backends[@]}" --strict 2>&1 | tee "$run/$mode-bench.log"
     done
 done

@@ -18,9 +18,17 @@ def programs():
     yield "head", h13g_head.generate()
 
 
+def fitted_knots():
+    # Fit the interpolant over the entire domain, independent of audio/model.
+    grid = np.arange(-16, 17)/4
+    x = np.linspace(-4, 4, 65537)
+    basis = np.stack([np.interp(x, grid, r) for r in np.eye(33)], axis=1)
+    y = .5*x*(1+np.tanh(np.sqrt(2/np.pi)*x*(1+.044715*x*x)))
+    return np.linalg.lstsq(basis, y, rcond=None)[0].astype("<f2")
+
+
 def header(path, custom=None):
-    x = np.arange(-16, 17)/4
-    knots = .5*x*(1+np.tanh(np.sqrt(2/np.pi)*x*(1+.044715*x*x)))
+    knots = fitted_knots()
     if custom:
         knots = np.load(custom, allow_pickle=False)
     with path.open("w") as out:
@@ -29,6 +37,7 @@ def header(path, custom=None):
             for i in range(0, len(data), 32):
                 print(",".join(map(str, data[i:i+32]))+",", file=out)
             print("};", file=out)
+        print(f"constexpr bool default_knots = {'false' if custom else 'true'};", file=out)
         emit("gelu", proj.table(knots))
         for name, (cmd, data) in programs():
             emit(name, cmd)

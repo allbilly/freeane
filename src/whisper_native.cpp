@@ -378,20 +378,26 @@ struct HostFFN {
     HostFFN(freeane_device * dev, Model & m, const std::string & key, int d)
         : up(dev,m,key+"mlp.0",4*d,d), down(dev,m,key+"mlp.2",d,4*d) {}
 };
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(FREEANE_H13G_SEGMENTS)
 // Use the checkpoint header, not the filename: multilingual models have
 // identical encoder dimensions but a different vocabulary.
 bool default_blocks(Model & m, int d, int layers) {
+#ifdef __APPLE__
     char brand[128] = {};
     size_t size = sizeof(brand);
     if (sysctlbyname("machdep.cpu.brand_string",brand,&size,nullptr,0) ||
         size != sizeof("Apple M1") || std::memcmp(brand,"Apple M1",size)) return false;
     if (!((d == 384 && layers == 4) || (d == 512 && layers == 6))) return false;
+#else
+    if (d != 384 || layers != 4) return false;
+#endif
     const int32_t expected[] = {0x67676d6c,51864,S,d,d/H,layers,448,d,d/H,layers,80,1};
     int32_t header[12];
     check(bool(m.file.seekg(0).read(reinterpret_cast<char *>(header),sizeof(header))));
     return !std::memcmp(header,expected,sizeof(header));
 }
+#endif
+#ifdef __APPLE__
 struct SegmentUnavailable : std::runtime_error {
     SegmentUnavailable() : std::runtime_error("could not compile or bind Whisper segment") {}
 };
@@ -455,9 +461,9 @@ struct freeane_encoder {
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
           positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
-        auto build = [&](bool fused, bool late_ffn) {
+        auto build = [&](bool fused, bool late_ffn, int first_attention=0) {
             for (int i=0;i<layers;++i)
-                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused,late_ffn && i>=2);
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused && i>=first_attention,late_ffn && i>=2);
         };
 #ifdef __APPLE__
         const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
@@ -477,6 +483,19 @@ struct freeane_encoder {
         }
 #else
         const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
+#ifdef FREEANE_H13G_SEGMENTS
+        const bool automatic = !mode || !*mode;
+        if ((!automatic && !std::strcmp(mode,"register-hybrid")) ||
+            (automatic && programs::default_knots && default_blocks(m,d,layers))) {
+            check(d == 384 && layers == 4);
+            // The first attention block is sensitive to half rounding.
+            build(true,true,1);
+            return;
+        }
+#else
+        if (mode && !std::strcmp(mode,"register-hybrid"))
+            throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
+#endif
         if (mode && (!std::strcmp(mode,"registers") || !std::strcmp(mode,"register-ffn") ||
                      !std::strcmp(mode,"register-attention"))) {
 #ifdef FREEANE_H13G_SEGMENTS

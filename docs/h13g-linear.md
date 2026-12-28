@@ -168,8 +168,9 @@ probes. Matching a probe does not resolve their individual bit meanings.
 | tiny FFN | 5 | 3444 | 2367488 |
 | base FFN | 6 | 4212 | 4205568 |
 
-BAR 0 contains commands followed immediately by coefficients. The Asahi
-driver synthesizes BAR 1. The first 504 bytes are also supplied as the
+BAR 0 contains commands padded to the next 16-byte boundary followed by
+coefficients. The Asahi driver synthesizes BAR 1 at this aligned offset.
+The first 504 bytes are also supplied as the
 bootstrap with network ID 0x40. QKV and FFN use scratch 3, input 4 and
 output 5. Each starts with a transpose of 1500 dense host rows. QKV
 writes separate channel planes of 1504 halves, ordered Q, K, V. FFN
@@ -191,8 +192,9 @@ the existing native linear path. V is scaled by 64 and its output
 projection weights by 1/64. LayerNorm, residuals, the first two FFN
 activations and convolution activations remain on the host.
 
-The default experimental GELU knots sample the tanh approximation on
-[-4,4] at intervals of 0.25. Configure a fresh build with
+The default GELU knots fit the piecewise linear interpolant to tanh GELU
+by least squares over 65,537 uniformly spaced points on [-4,4]. Knot spacing
+is 0.25. No audio or model data enters the fit. Configure a fresh build with
 `-DFREEANE_GELU_KNOTS=/absolute/path/to/fitted.npy` for a 33-value
 `scripts/gelu_lut.py --export` result. Only the 66 knot bytes starting at
 offset 8 change in each prefix. This differs from the macOS `blocks`

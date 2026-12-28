@@ -19,7 +19,6 @@ case "$mode" in
         options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=ON -DBUILD_SHARED_LIBS=ON)
         if [[ "$mode" == native ]]; then
             runtime=.ci/native-runtime
-            options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=OFF -DBUILD_SHARED_LIBS=ON)
         fi
         ;;
     *) echo "expected experimental, dispatch, native or registers" >&2; exit 2 ;;

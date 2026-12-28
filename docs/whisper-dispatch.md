@@ -27,8 +27,11 @@ On the **base Apple M1** running macOS, the native library defaults to
 `blocks` for F16 tiny.en and base.en, identified by the GGML header.
 Existing indices work unchanged. If a segment fails to compile or bind
 at startup, FreeANE releases the partial set and retries with host attention.
-Other chips, models and Linux retain host attention by default.
-Set `FREEANE_NATIVE_GRAPH=0` to force host attention on macOS.
+On T8103 Linux, `scripts/build_fused.sh .ci/whisper native` enables
+`FREEANE_H13G_SEGMENTS`. With the default fitted GELU table, this build
+selects hybrid attention for the F16 tiny.en GGML header. Other Linux
+models and builds without segments retain host attention. Set
+`FREEANE_NATIVE_GRAPH=0` to force host attention on either platform.
 
 The host attention path uses the existing linear generator for both convolution
 window projections, packed QKV, attention output and FFN projections. Host
@@ -43,8 +46,8 @@ use FP32 NEON for shifted softmax exponentials with a lower clamp of -87.
 Linux ARM64 also uses NEON for LayerNorm reductions and tanh-based GELU.
 The encoder reuses intermediate buffers across blocks within one invocation.
 On Linux install OpenBLAS development files
-and use an M1 Asahi machine with the ANE driver. Python and NumPy are only
-needed to create the index and run the validation scripts.
+and use an M1 Asahi machine with the ANE driver. Python and NumPy are
+needed for the index, Linux register generation and validation scripts.
 
 ```sh
 git clone https://github.com/ggml-org/whisper.cpp .ci/whisper
@@ -95,6 +98,26 @@ includes device execution. The native library also reports encoder body and
 host attention times. Reporting is compiled out by default.
 
 ### M1 Asahi Tiny.en validation
+
+The [hybrid capture](results/whisper-asahi-tiny-hybrid.csv) uses the native
+build below. The first attention block uses packed NEON; blocks 1–3 use
+register attention and blocks 2–3 use register FFNs (zero-based). The
+decoder is unchanged. No inference-time search is performed.
+
+| F16 Tiny.en, JFK, four performance cores | Encode ms | Wall ms | Submissions/window |
+|---|---:|---:|---:|
+| CPU + BLAS paired with automatic | 193.81 | 271.92 | 0 |
+| Automatic hybrid | 66.66 | 150.63 | 113 |
+| Explicit `register-hybrid` | 67.56 | 156.32 | 113 |
+| Forced host attention | 111.81 | 202.36 | 96 |
+
+Each mode ran separately against CPU in reversed order, with two warmups and
+five timed windows per round. CPU load varied between modes. The hybrid
+completed 21 attention and 14 FFN blocks in each seven-window round. JFK,
+prefix and repeat passed the strict 0.5% logit gate (maxima 0.1630%,
+0.2098%, 0.3326%). These clips guided path selection and do not establish
+general WER. For the host-only measurements below, pass `--host-attention`
+alongside `--native`.
 
 For the pinned Linux-patched whisper.cpp tree and index above, use serial
 OpenBLAS for FreeANE and optionally a separate OpenMP OpenBLAS library
@@ -229,7 +252,7 @@ and the strict test summary alongside the CSV. SHA-256 of the Asahi inputs:
 model `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`,
 JFK WAV `59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`.
 
-## Experimental T8103 register segments (Asahi)
+## T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
 ANE driver, Git, CMake, a C++17 compiler, OpenBLAS development files,
@@ -265,17 +288,20 @@ export ANEFORGE_ENCODER="$PWD/.ci/native-bundle"
 export ANEFORGE_DYLIB="$PWD/build-registers/libfreeane-whisper-native.so"
 ```
 
-Use the native dispatch instructions above with the new library and
-`FREEANE_NATIVE_GRAPH=registers`. `register-attention` and `register-ffn`
-isolate each change. For the strict CPU comparison use `--registers --strict`
-in place of `--native --strict` in `scripts/ci_fused.py`. This checks
-completion counts as well as decoder histories and logits. The existing
-Linux default is unchanged. No HWX, Apple compiler, replay plan, external
+Use `FREEANE_NATIVE_GRAPH=register-hybrid` for the tested Tiny path.
+For the strict CPU comparison use `--registers --register-component hybrid
+--strict` in place of `--native --strict` in `scripts/ci_fused.py`.
+This checks completion counts as well as decoder histories and logits.
+`register-attention` and `register-ffn` isolate individual components
+(`--register-component attention` or `ffn`). The experimental `registers`
+mode moves all four attention blocks and the two late FFNs to the ANE.
+It measured 55.23 ms encode with fitted knots, but one repeat vector
+failed at 0.9760% NRMSE. It is excluded from automatic selection.
+No HWX, Apple compiler, replay plan, external
 `ane` source tree or macOS build products are needed.
 
-**Hardware validation pending.** Only use on a test T8103 system. The
-new command streams have been compared offline; a driver failure or
-incorrect output is possible. See [register layout and validation](h13g-linear.md#whisper-register-segments).
+Only the Tiny.en hybrid has passed these hardware checks. Base and custom
+tables remain experimental. See [register layout and validation](h13g-linear.md#whisper-register-segments).
 
 ## Generated macOS graph
 
