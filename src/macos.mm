@@ -195,6 +195,8 @@ struct freeane_weight {
     std::vector<uint16_t> data;
     std::shared_ptr<binding> op;
     mutable std::shared_ptr<binding> wide, wider, widest;
+    mutable std::shared_ptr<binding> window;
+    mutable bool tried_window = false;
 };
 
 freeane_device * freeane_open() {
@@ -278,7 +280,7 @@ void freeane_weight_free(freeane_weight * p) {
 }
 
 template<class Input>
-static int run(const freeane_weight * p, int m, const Input * x, float * y) try {
+static int run(const freeane_weight * p, int m, const Input * x, float * y, bool window=false) try {
     if (!p || !x || !y || m < 1) return 0;
     std::lock_guard<std::mutex> lock(p->device->mutex);
     constexpr int caps[] = {narrow_batch, wide_batch, wider_batch, widest_batch};
@@ -286,7 +288,14 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     while (tier < 3 && caps[tier] < m) ++tier;
     if (p->n > 16384) tier = std::min(tier, 1); // very wide matrices gain less from large row tiers
     std::shared_ptr<binding> holder;
-    for (; tier >= 0; --tier) {
+    if (window && (m == 1500 || m == 3000)) {
+        if (!p->tried_window) {
+            p->window = bind_plan(p->device,p->data.data(),p->n,p->k,m);
+            p->tried_window = true;
+        }
+        if (p->window && p->window->owner->cap == m) holder = p->window;
+    }
+    for (; !holder && tier >= 0; --tier) {
         if (tier == 0) { holder = p->op; break; }
         std::shared_ptr<binding> & slot = tier == 1 ? p->wide : tier == 2 ? p->wider : p->widest;
         if (!slot) slot = bind_plan(p->device, p->data.data(), p->n, p->k, caps[tier]);
@@ -294,9 +303,11 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     }
     auto & op = *holder;
     auto & shape = *op.owner;
+    row_scale local[widest_batch];
+    std::vector<row_scale> extra(shape.cap > widest_batch ? shape.cap : 0);
+    auto * scale = extra.empty() ? local : extra.data();
     while (m) {
         int rows = std::min(m, shape.cap);
-        row_scale scale[widest_batch];
         if (!shape.lhs.mapped((IOSurfaceLockOptions)0, [&](__fp16 *base, size_t stride) {
             for (int i = 0; i < rows; ++i)
                 if (!scale_row(x+i*p->k, p->k, p->limit, base+i*stride, scale[i])) return false;
@@ -327,6 +338,11 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) try 
     return 0;
 }
 
+#ifdef FREEANE_NATIVE_GRAPH
+int whisper_window_run(const freeane_weight * p, int m, const float * x, float * y) {
+    return run(p,m,x,y,true);
+}
+#endif
 int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
     return run(p, m, x, y);
 }

@@ -26,8 +26,14 @@ geometry: tiny, base and small. Small was not tested here.
 The native library uses the existing linear generator for both convolution
 window projections, packed QKV, attention output and FFN projections. Host
 code runs attention in 100-query tiles, LayerNorm, GELU and residuals. This
-requires many hardware submissions. It does not generate a single fused
-transformer command stream. On Linux install OpenBLAS development files
+uses separate programs for each projection. On macOS the native path tries
+3000 rows for the first convolution and 1500 for subsequent projections.
+This yields 18 submissions for tiny and 26 for base when all programs bind.
+If a window program cannot bind, the projection uses the standard row tiers.
+The public matmul API retains its existing batch limits. Apple Silicon uses
+FP32 NEON for shifted softmax exponentials with a lower clamp of -87.
+The encoder reuses intermediate buffers across blocks within one invocation.
+On Linux install OpenBLAS development files
 and use an M1 Asahi machine with the ANE driver. Python and NumPy are only
 needed to create the index and run the validation scripts.
 

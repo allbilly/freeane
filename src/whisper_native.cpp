@@ -7,6 +7,7 @@
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 #include <dispatch/dispatch.h>
+#include "whisper_exp.h"
 #else
 #include <cblas.h>
 #endif
@@ -105,10 +106,14 @@ struct Linear {
         w.reset(freeane_prepare(dev,n,k,data.data()));
         check(bool(w));
     }
-    Vec run(const Vec & x, bool gelu=false) const {
+    void run(const Vec & x, Vec & y, bool gelu=false, Vec * residual=nullptr) const {
         const int m = int(x.size()/k);
-        Vec y(m*n);
+        y.resize(m*n);
+#ifdef __APPLE__
+        check(x.size() == size_t(m*k) && whisper_window_run(w.get(),m,x.data(),y.data()));
+#else
         check(x.size() == size_t(m*k) && freeane_run(w.get(),m,x.data(),y.data()));
+#endif
 #ifdef __APPLE__
         if (gelu) {
             Vec scratch(4*n);
@@ -125,27 +130,32 @@ struct Linear {
                     for (int j=0;j<n;++j) row[j] *= 1+tmp[j];
                 }
             });
-            return y;
+            return;
         }
 #endif
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(4)
-#endif
-        for (int i=0;i<m;++i) for (int j=0;j<n;++j) {
-            const float a = y[i*n+j]+bias[j];
-            y[i*n+j] = gelu ? 0.5f*a*(1+std::tanh(0.79788456f*a*(1+0.044715f*a*a))) : a;
-        }
-        return y;
+        workers([&](int id) {
+            for (int i=id*m/4;i<(id+1)*m/4;++i) {
+                float * row = y.data()+i*n;
+                if (residual) {
+                    auto * dst = residual->data()+i*n;
+                    for (int j=0;j<n;++j) dst[j] += row[j]+bias[j];
+                } else for (int j=0;j<n;++j) {
+                    const float a = row[j]+bias[j];
+                    row[j] = gelu ? 0.5f*a*(1+std::tanh(0.79788456f*a*(1+0.044715f*a*a))) : a;
+                }
+            }
+        });
     }
 };
 struct Norm {
     Vec scale, bias;
     Norm(Model & m, const std::string & key, int d)
         : scale(m.values(key+".weight",d)), bias(m.values(key+".bias",d)) {}
-    Vec run(const Vec & x) const {
-        Vec y(x.size());
+    void run(const Vec & x, Vec & y) const {
+        y.resize(x.size());
         const int d = int(scale.size());
-        for (int i=0;i<S;++i) {
+        workers([&](int id) {
+          for (int i=id*S/4;i<(id+1)*S/4;++i) {
             const float * a = x.data()+i*d;
             float mean=0, variance=0;
 #ifdef __APPLE__
@@ -161,14 +171,15 @@ struct Norm {
 #endif
             const float inv = 1/std::sqrt(variance/d+1e-5f);
             for (int j=0;j<d;++j) y[i*d+j] = (a[j]-mean)*inv*scale[j]+bias[j];
-        }
-        return y;
+          }
+        });
     }
 };
-Vec attention(const Vec & qkv, int d) {
+void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
     // Tile the queries; never allocate a full head's 1500 x 1500 scores.
     constexpr int tile = 100;
-    Vec y(S*d), scratch(4*tile*S);
+    y.resize(S*d);
+    scratch.resize(4*tile*S);
     workers([&](int id) {
         float * scores = scratch.data()+id*tile*S;
         constexpr int tiles = S/tile;
@@ -184,10 +195,16 @@ Vec attention(const Vec & qkv, int d) {
 #ifdef __APPLE__
                 float peak;
                 vDSP_maxv(row,1,&peak,S);
-                const int length = S;
-                for (int j=0;j<S;++j) row[j] -= peak;
-                vvexpf(row,row,&length);
-                vDSP_sve(row,1,&sum,S);
+                static_assert(S%12 == 0);
+                auto a = vdupq_n_f32(0), b = a, c = a;
+                for (int j=0;j<S;j+=12) {
+                    auto u = exp_shift(vld1q_f32(row+j),vdupq_n_f32(peak));
+                    auto v = exp_shift(vld1q_f32(row+j+4),vdupq_n_f32(peak));
+                    auto w = exp_shift(vld1q_f32(row+j+8),vdupq_n_f32(peak));
+                    a = vaddq_f32(a,u); b = vaddq_f32(b,v); c = vaddq_f32(c,w);
+                    vst1q_f32(row+j,u); vst1q_f32(row+j+4,v); vst1q_f32(row+j+8,w);
+                }
+                sum = vaddvq_f32(vaddq_f32(a,vaddq_f32(b,c)));
 #else
                 const float peak = *std::max_element(row,row+S);
                 for (int j=0;j<S;++j) sum += (row[j] = std::exp(row[j]-peak));
@@ -199,7 +216,6 @@ Vec attention(const Vec & qkv, int d) {
                         scores,S,q+2*d,3*d,0,y.data()+t*d+h,d);
         }
     });
-    return y;
 }
 struct Block {
     Norm self, ff;
@@ -242,17 +258,24 @@ freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try 
 }
 int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) try {
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
-    auto a = e->conv1.run(windows(mel,3000,80,1,true),true);
-    auto x = e->conv2.run(windows(a.data(),3000,e->d,2,false),true);
+    Vec x, r, norm, qkv, scores, hidden;
+    {
+        Vec a;
+        e->conv1.run(windows(mel,3000,80,1,true),a,true);
+        e->conv2.run(windows(a.data(),3000,e->d,2,false),x,true);
+    }
     for (size_t i=0;i<ny;++i) x[i] += e->positions[i];
     for (const auto & b : e->blocks) {
-        auto r = b.out.run(attention(b.qkv.run(b.self.run(x)),e->d));
-        for (size_t i=0;i<ny;++i) x[i] += r[i];
-        r = b.down.run(b.up.run(b.ff.run(x),true));
-        for (size_t i=0;i<ny;++i) x[i] += r[i];
+        b.self.run(x,norm);
+        b.qkv.run(norm,qkv);
+        attention(qkv,e->d,norm,scores);
+        b.out.run(norm,r,false,&x);
+        b.ff.run(x,norm);
+        b.up.run(norm,hidden,true);
+        b.down.run(hidden,r,false,&x);
     }
-    const auto output = e->final_norm.run(x);
-    std::copy(output.begin(),output.end(),y);
+    e->final_norm.run(x,norm);
+    std::copy(norm.begin(),norm.end(),y);
     return 1;
 } catch (...) { return 0; }
 void freeane_encoder_close(freeane_encoder * e) {
