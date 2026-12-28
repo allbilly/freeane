@@ -106,6 +106,20 @@ the measured API. A warning marks a coefficient of variation above 10%.
 Incorrect greedy text, missing predictions and invalid
 samples fail the job. Raw logs and `apple-api.md` are in `.ci/results/`.
 
+### Phase probe for the first losing shape
+
+`32x576x576` is the first shape to win on: Private trails the Core ML CPU
+plan (168.05 vs 119.07 us/call in run #33) while the 512-row shapes are
+already fastest. `bash scripts/ci_phase_probe.sh` (macOS only) builds a
+separate prefix with `-DFREEANE_PHASE_PROBE=ON` and runs only
+`prepared:32x576x576` (1024 calls x 3 trials). It logs per-chunk
+`scale` (IOSurface lock + `scale_row`), `eval` (`evaluateWithQoS`) and
+`undo` (read + `undo_row`) nanoseconds to stderr; `scripts/phase_probe_analyze.py`
+reports median phase times and shares. The default build never defines
+`FREEANE_PHASE_PROBE`, so runtime inference is unchanged. Fix one shape
+first, then re-measure the other 32-row shapes for generalization before
+touching `pp512`.
+
 ## Device requirements
 
 Linux scans `/sys/class/accel/accel*` for `apple,t8103-ane`, checks the

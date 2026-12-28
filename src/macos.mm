@@ -9,6 +9,9 @@
 #endif
 #include <cstdio>
 #include <cstring>
+#ifdef FREEANE_PHASE_PROBE
+#include <chrono>
+#endif
 #include <map>
 #include <memory>
 #include <mutex>
@@ -308,11 +311,18 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y, bool
     auto * scale = extra.empty() ? local : extra.data();
     while (m) {
         int rows = std::min(m, shape.cap);
+#ifdef FREEANE_PHASE_PROBE
+        using clock = std::chrono::steady_clock;
+        auto t0 = clock::now();
+#endif
         if (!shape.lhs.mapped((IOSurfaceLockOptions)0, [&](__fp16 *base, size_t stride) {
             for (int i = 0; i < rows; ++i)
                 if (!scale_row(x+i*p->k, p->k, p->limit, base+i*stride, scale[i])) return false;
             return true;
         })) return 0;
+#ifdef FREEANE_PHASE_PROBE
+        auto t1 = clock::now();
+#endif
         @autoreleasepool {
             NSError * error = nil;
             @try {
@@ -323,11 +333,23 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y, bool
             } @catch (NSException * ex) { NSLog(@"FreeANE evaluate: %@", ex); return 0; }
         }
         ++p->device->submissions;
+#ifdef FREEANE_PHASE_PROBE
+        auto t2 = clock::now();
+#endif
         if (!shape.result.mapped(kIOSurfaceLockReadOnly, [&](const __fp16 *base, size_t stride) {
             for (int i = 0; i < rows; ++i)
                 if (!undo_row(base+i*stride, y+i*p->n, p->n, scale[i])) return false;
             return true;
         })) return 0;
+#ifdef FREEANE_PHASE_PROBE
+        auto t3 = clock::now();
+        if (p->n == 576 && p->k == 576 && rows == 32)
+            std::fprintf(stderr, "phase32x576x576 scale=%lld eval=%lld undo=%lld total=%lld\n",
+                (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(t1-t0).count(),
+                (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(t2-t1).count(),
+                (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(t3-t2).count(),
+                (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(t3-t0).count());
+#endif
         m -= rows;
         x += rows*p->k;
         y += rows*p->n;
