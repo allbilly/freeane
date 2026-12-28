@@ -1,7 +1,15 @@
 #include "../src/h13g_linear.h"
 #include <cstdio>
 
-int main() {
+int main(int argc, char **) {
+    if (argc == 2) {
+        const auto k = h13g::kernel(384, 384, 32, 24, 0);
+        return std::fwrite(k.data(), sizeof(k[0]), k.size(), stdout) != k.size();
+    }
+    if (argc == 3) {
+        const auto chain = h13g::chain(384, 384, 2);
+        return std::fwrite(chain.data(), 1, chain.size(), stdout) != chain.size();
+    }
     // FNV-1a over each legacy command including alignment padding.
     const struct { uint32_t n, k; uint64_t hash; } cases[] = {
         {768, 768, 0x07106c5860bb6ae3ULL},

@@ -5,6 +5,57 @@ four-task schedule. The encoder uses observed mode values
 and calculates geometry, DMA strides, coefficient ranges and L2 offsets
 from the padded N and K pitches. It uses no template, patch tables or HWX reader.
 
+## Inspecting generated commands
+
+With tests enabled, run these commands on a little-endian host:
+
+```sh
+build/test-h13g-linear kernel > build/kernel.bin
+build/test-h13g-linear chain 2 > build/chain.bin
+python3 scripts/h13g_decode.py build/kernel.bin
+python3 scripts/h13g_decode.py build/chain.bin
+```
+
+The fixtures use N=K=384. `chain 2` emits a fixed two-pass case. The decoder
+walks links, optional DTIDs and packet lengths. It covers the 140 word
+addresses written by `h13g_linear.cpp` across Common, KDMA, SrcDMA, L2,
+PE, NE and DstDMA. Each result includes the raw word, decoded fields and
+the remaining set bits (`unknown`). For offline comparisons, pass an
+integer address/value mapping to `registers()` after parsing the container.
+The script is diagnostic only and does not submit commands.
+
+Field references: `allbilly/ane`'s `experimental/m1_register_map.md`,
+`experimental/ane_hwx_regs.h` (H13) and `examples/{conv,sigmoid}.py`.
+SrcDMA format uses the H13 struct's word 14 (descriptor offset 0x1a4
+relative to 0x16c), consistent with the emitted packet. The markdown
+address 0x138a4 is outside that packet. KDMA cache hints follow the map;
+the H13 struct groups those bits differently.
+
+**Coverage limits.** In these two fixtures 29 distinct addresses have
+nonzero bits outside the documented fields. These include Common padding
+and layout controls, extra L2 stride-like words, KDMA prefix and tail,
+SrcDMA words 1 and 16, DstDMA control bits, PE PreScale's upper half,
+KernelCfg bit 16 and MACCfg bit 20. Keep those values unchanged until a
+controlled experiment establishes their roles. A zero unknown mask only
+means the observed set bits fit the map. It cannot validate field semantics.
+
+## Whisper activation check (offline H13G and M1 macOS)
+
+In the tiny.en first convolution prefixes, enabling GELU changed NE MAC
+nonlinear mode from 0 to 2. Each of 16 KDMA buffers grew from 11,584 to
+11,712 bytes. Removing the first 128 bytes restored identical coefficient
+payloads. The same prefix occurred at all 16 enabled bases of 12 tiny.en
+tasks and 25 base.en tasks. Mode 2 alone does not identify the function.
+
+In a separate ANE-only `gelu(EXACT)` sweep of 8,192 FP16 inputs from
+-8 to just below 8, outputs at -4 through 4 in steps of 0.25 matched
+all 33 little-endian FP16 entries at byte offset 8 of the prefix. Zero
+returned -0.0007538795471191406. Linear interpolation with zero/identity
+tails differs by up to 0.001099 across the sweep. The remaining bytes,
+interpolation arithmetic and tail handling are not fully characterized.
+This compares offline exports with live MIL execution; it does not read
+the live command buffer or establish that GELU accounts for all logit error.
+
 ## Source comparison
 
 All three compiler checkouts carry the MIT license, copyright 2026 maderix.
