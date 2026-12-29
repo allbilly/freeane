@@ -84,16 +84,9 @@ if(FREEANE_WHISPER_NATIVE)
         endif()
         option(FREEANE_H13G_SEGMENTS "Experimental native T8103 attention and FFN programs" OFF)
         if(FREEANE_H13G_SEGMENTS)
-            find_package(Python3 REQUIRED COMPONENTS Interpreter)
-            set(FREEANE_GELU_KNOTS "" CACHE FILEPATH "Optional 33 FP16 GELU knots (.npy)")
-            set(programs "${CMAKE_CURRENT_BINARY_DIR}/h13g_programs.inc")
-            add_custom_command(OUTPUT "${programs}"
-                COMMAND "${Python3_EXECUTABLE}" -m scripts.h13g_segments "${programs}" ${FREEANE_GELU_KNOTS}
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                DEPENDS scripts/h13g_segments.py scripts/h13g_ffn.py scripts/h13g_head.py scripts/h13g_regs.py
-                        CMakeLists.txt ${FREEANE_GELU_KNOTS} VERBATIM)
-            target_sources(freeane-whisper-native PRIVATE "${programs}")
-            target_include_directories(freeane-whisper-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+            # src/h13g_programs.inc is committed; no Python is needed to build.
+            # Regenerate it only when the geometry changes, with:
+            #   python3 -m scripts.h13g_segments src/h13g_programs.inc [knots.npy]
             target_compile_definitions(freeane-whisper-native PRIVATE FREEANE_H13G_SEGMENTS)
             target_compile_definitions(freeane PRIVATE FREEANE_H13G_SEGMENTS)
         endif()

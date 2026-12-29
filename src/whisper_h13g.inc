@@ -1,4 +1,5 @@
-// T8103 only. Command bytes are generated at build time from geometry.
+// T8103 only. Command bytes are committed in src/h13g_programs.inc;
+// regenerate with python3 -m scripts.h13g_segments only when geometry changes.
 #include <cerrno>
 #include <sys/stat.h>
 namespace programs {
