@@ -56,3 +56,26 @@ If `modprobe -r` fails or `/dev/accel/accel0` does not reappear, reboot
 and re-run the health check above before any submission. Do not attempt
 register mutations, `chain_probe` multi-pass submissions, or
 `FREEANE_CHAIN_SUBMIT_CONFIRM` runs while the driver is wedged.
+
+## Unbind/bind recovery (proven once, 2026-12-30)
+
+A wedge sets `wedged` and pins the module (`__module_get`), so
+`modprobe -r` fails — but platform unbind/bind works: `remove()` tears
+down and reclaims preserved BOs, `probe()` resets `wedged=0`. Proven
+once on the chained-head wedge (no reboot; uptime unchanged):
+
+```bash
+echo 26bc04000.ane | sudo tee /sys/bus/platform/drivers/ane/unbind
+echo 26bc04000.ane | sudo tee /sys/bus/platform/drivers/ane/bind
+ls -l /dev/accel/
+sudo dmesg | tail -n 30
+# expect: "reclaimed 8 wedge-preserved mapping(s)", "[drm] Initialized ane"
+FREEANE_CHAIN_SUBMIT_CONFIRM=1 build/chain_probe 1 --submit
+# observed: submit 0.069 ms, output: 0 bad of 18432
+```
+
+Caveats: unbind/bind revives the device on the **currently loaded**
+`.ko` — it does not install a new driver (refcount stays 1, `rmmod`
+still fails; a new `.ko` still needs a reboot). One success is not
+proof for all fault types; if unbind hangs or the baseline gate fails,
+reboot is the fallback.
