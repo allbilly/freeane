@@ -1,0 +1,21 @@
+1315a1316,1335
+> [  207.396810] ane 26bc04000.ane: ignoring unmanaged dart1 stream-15 NO_TTBR latch (status=0x8f000001 iova=0x100100)
+> [  217.838105] ane 26bc04000.ane: tm wedged: err=-34 finish=0x0 last_info=[0x3400000,0x5400000] (q4 nid=0x40 tasks=69); mappings retained until reboot
+> [  218.050300] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050320] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050332] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050354] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050360] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050365] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050375] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050383] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050389] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.050393] ane 26bc04000.ane: wedged: refusing bo free
+> [  218.051098] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051100] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051102] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051103] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051104] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051104] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051105] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  218.051106] ane 26bc04000.ane: wedged: preserving bo mapping
