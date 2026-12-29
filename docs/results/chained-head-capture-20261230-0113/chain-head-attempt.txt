@@ -1,0 +1,10 @@
+ggml-tiny.en-hybrid-chain-head cpu init ms 43.69
+cpu JFK: 25 rows, failed 0
+Traceback (most recent call last):
+  File "/home/asahi/freeane/scripts/ci_fused.py", line 338, in <module>
+    main()
+  File "/home/asahi/freeane/scripts/ci_fused.py", line 284, in main
+    check_attention(log, args.layers, count, mode != "attention", args.register_component, args.chain_head)
+  File "/home/asahi/freeane/scripts/ci_fused.py", line 101, in check_attention
+    raise RuntimeError("incomplete device attention execution")
+RuntimeError: incomplete device attention execution

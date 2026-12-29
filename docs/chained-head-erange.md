@@ -114,3 +114,16 @@ fix applied offline (`~/ane_driver/ane_dart.c`): mask the DART fault
 address to the T8020 32-bit IAS (`& 0xffffffff`), matching the kernel's
 `dart_domain->mask`. `make test` passes. Install + baseline gate +
 one diagnostic attempt (after reboot) is still required to prove it.
+
+## Second capture (2026-12-30 01:13, fixed driver)
+
+The masking fix was installed (SHA `853972b…`, differs from
+`b240785f…`), baseline passed, and the diagnostic attempt wedged
+identically: `err=-34 finish=0x0 last_info=[0x3400000,0x5400000]
+tasks=69`. **Masking is disproven** — the `-ERANGE` is not from
+`addr_hi`. Next step: `ane_dart_drain_fault` refuse path now logs at
+`dev_err` (`fault drain refused at %#llx: %d`, commit `8213e57`) so
+the next capture shows the fault IOVA and whether it is a
+`scratch_slot` range failure or an `iommu_map` PA failure. The device
+is wedged again; recover via unbind/bind, then reboot to install
+`8213e57`, baseline gate, one diagnostic attempt.

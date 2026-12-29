@@ -1,0 +1,2 @@
+chain: 1 passes of 32 rows, td_count 4
+submit: 0.070 ms, output: 0 bad of 18432
