@@ -1,0 +1,8 @@
+ggml-tiny.en-hybrid-chain-head cpu init ms 44.24
+cpu JFK: 25 rows, failed 0
+Traceback (most recent call last):
+  File "/home/asahi/freeane/scripts/ci_fused.py", line 338, in <module>
+    main()
+  File "/home/asahi/freeane/scripts/ci_fused.py", line 297, in main
+    raise RuntimeError(f"{mode} transcript or timings failed")
+RuntimeError: registers transcript or timings failed

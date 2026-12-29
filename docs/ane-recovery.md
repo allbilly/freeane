@@ -8,9 +8,35 @@ This procedure is for Asahi Linux (kernel `7.3.8+`, T8103). It needs
 privileged access; on this machine `sudo -n true` returns
 `sudo: a password is required`, so sudo steps must be run by the user
 with a password. The unbind/bind recovery below was executed and
-proven on 2026-12-30 (see `Unbind/bind recovery`); the currently
-loaded driver is still the pre-fix build `b240785f…` (drain fix
-`6bcf2d0` is committed but not installed).
+proven once on 2026-12-30 (see `Unbind/bind recovery`). A refcount
+of 1 persists after recovery. Treat any failed submission as wedged
+until recovery, even if the device node exists.
+
+## Resolve duplicate modules before another chained-head diagnostic
+
+On kernel `7.3.8+`, `modinfo -n ane` selected the Dec 21 `extra/ane.ko`
+over the Makefile's `extra/ane/ane.ko`. The live build ID matched the
+Dec 21 file. For this manual install, stop ANE clients first. From `~/freeane`,
+with the instrumented `~/ane_driver` source (includes raw IOVA and stage logging):
+
+```bash
+bash scripts/repair-ane-driver.sh --build  # only needed to regenerate .ci/ane-driver
+bash scripts/repair-ane-driver.sh --install
+```
+
+Run as the regular user. `--install` prompts for sudo, checks for clients,
+backs up both module locations under `/root/ane-backup.*`, installs the
+staged pair, removes the shadowing copies, runs depmod, checks selection,
+and rebuilds the initramfs if it contains ANE modules. It does not unbind,
+unload, submit or reboot. On errors inspect the backup and module paths
+before any reboot. `--check` only validates staged files and prints selection.
+
+After successful installation reboot into `7.3.8+`. From `~/freeane`, run
+`bash scripts/check-ane-driver.sh`. It compares the live GNU build-ID note
+with the staged build and checks the selected file byte-for-byte. On
+mismatch stop before submitting. The check verifies module identity,
+not device health. The capture script runs the baseline and hybrid control
+itself; keep chaining off for ordinary Whisper work.
 
 ## Health check (no submission)
 
@@ -37,7 +63,7 @@ run. A changed `reg_probe --submit` additionally requires
 
 ## Reload (sudo required)
 
-Stop ANE clients first, then:
+Only for an unpinned module after resolving duplicate files. Stop ANE clients first, then:
 
 ```bash
 sudo modprobe -r -i ane
@@ -66,6 +92,8 @@ A wedge sets `wedged` and pins the module (`__module_get`), so
 `modprobe -r` fails — but platform unbind/bind works: `remove()` tears
 down and reclaims preserved BOs, `probe()` resets `wedged=0`. Proven
 once on the chained-head wedge (no reboot; uptime unchanged):
+
+Stop clients and verify `sudo fuser -v /dev/accel/accel0` shows no users first.
 
 ```bash
 echo 26bc04000.ane | sudo tee /sys/bus/platform/drivers/ane/unbind

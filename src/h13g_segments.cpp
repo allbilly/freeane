@@ -504,7 +504,7 @@ static void append_head_tile(std::vector<HeadTask> &tasks, int tile_index) {
         int bl = 0;
         for (int v = engines; v; v >>= 1) ++bl;
         Word bindings = port_bank(read) | (port_bank(second) << 6) |
-                       (port_bank(write) << 12) | (write != 7 ? (1 << 23) : 0) |
+                       (port_bank(write) << 12) |
                        static_cast<Word>(bl) << 24;
         tasks.push_back({std::vector<Word>{
             static_cast<Word>(i) | (i ? (1 << 24) : 0), static_cast<Word>(cycles),
@@ -651,6 +651,8 @@ SegmentProgram head_program(bool chain_tiles) {
     for (size_t i = 0; i < tasks.size(); ++i) {
         auto &task = tasks[i];
         if (i + 1 < tasks.size()) {
+            // Bind NextPointer to BAR 0 even on intermediate tile outputs.
+            task.header[8] |= 1u << 23;
             task.header[1] |= static_cast<Word>(9 + tasks[i + 1].body.size()) << 16;
             task.header[7] = static_cast<Word>(program.command.size() +
                 ((40 + 4 * task.body.size() + 255) / 256) * 256);

@@ -75,14 +75,13 @@ inline bool row_peak(const uint16_t * x, int k, float & peak) {
     return true;
 }
 
-template<class Input>
-bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
-    float peak = 0;
-    if (!row_peak(x, k, peak)) return false;
+inline bool compute_row_scale_from_peak(float peak, float limit, row_scale & scale) {
+    uint32_t peak_u;
+    std::memcpy(&peak_u, &peak, 4);
+    if ((peak_u & 0x7fffffffu) >= 0x7f800000u) return false;
     int shift = 0;
     if (peak) {
-        uint32_t peak_u, lim_u;
-        std::memcpy(&peak_u, &peak, 4);
+        uint32_t lim_u;
         std::memcpy(&lim_u, &limit, 4);
         if (peak_u >= 0x00800000u && lim_u >= 0x00800000u) {
             shift = int(lim_u >> 23) - int(peak_u >> 23);
@@ -96,6 +95,13 @@ bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
     scale.inv = (shift >= -126 && shift <= 126) ? pow2f(-shift) : 0.f;
     scale.factor = (shift >= -126 && shift <= 127) ? pow2f(shift) : 0.f;
     return true;
+}
+
+template<class Input>
+bool compute_row_scale(const Input * x, int k, float limit, row_scale & scale) {
+    float peak = 0;
+    if (!row_peak(x, k, peak)) return false;
+    return compute_row_scale_from_peak(peak, limit, scale);
 }
 
 template<class Input, class T>

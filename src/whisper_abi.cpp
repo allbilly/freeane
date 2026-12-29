@@ -18,6 +18,13 @@
 #define FREEANE_DIRECT_HALF
 extern "C" int freeane_encoder_half(freeane_encoder *, uint16_t *, uint16_t *);
 #endif
+#ifdef FREEANE_NATIVE_ENCODER
+extern "C" int freeane_encoder_init_cross(freeane_encoder *, int, int, float,
+                                          const uint16_t * const *, const uint16_t * const *,
+                                          const float * const *);
+extern "C" int freeane_encoder_exec_cross(freeane_encoder *, const float *, size_t, float *, size_t,
+                                          uint16_t *, uint16_t *, int);
+#endif
 
 struct ane_e5rt_program {
     std::unique_ptr<freeane_encoder, decltype(&freeane_encoder_close)> encoder{nullptr, freeane_encoder_close};
@@ -166,4 +173,28 @@ void ane_e5rt_program_release(ane_e5rt_program * p) {
 #endif
     delete p;
 }
+
+#ifdef FREEANE_NATIVE_ENCODER
+int ane_e5rt_program_init_cross(ane_e5rt_program * p, int n_layers, int d, float k_scale,
+                                const uint16_t * const * k_w, const uint16_t * const * v_w,
+                                const float * const * v_b) {
+    if (!p || p->failed || !p->encoder) return -1;
+    return freeane_encoder_init_cross(p->encoder.get(), n_layers, d, k_scale, k_w, v_w, v_b) ? 0 : -1;
+}
+
+int ane_e5rt_program_execute_f32_cross(ane_e5rt_program * p, const float * mel, size_t n_mel,
+                                       float * out, size_t n_out,
+                                       uint16_t * kv_k, uint16_t * kv_v, int n_ctx_pad) {
+    if (!p || p->failed || !p->positioned || !p->encoder) return -1;
+    if (!mel || !out || n_mel != p->input.size() || n_out != p->output.size()) return -1;
+    const int ok = freeane_encoder_exec_cross(p->encoder.get(), mel, n_mel, out, n_out, kv_k, kv_v, n_ctx_pad);
+    if (!ok) {
+        p->failed = true;
+        std::fprintf(stderr,"FreeANE: encoder execution failed\n");
+        return -1;
+    }
+    ++p->runs;
+    return 0;
+}
+#endif
 }

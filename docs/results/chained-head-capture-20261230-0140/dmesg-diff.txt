@@ -1,0 +1,23 @@
+1342a1343,1364
+> [  683.863927] ane 26bc04000.ane: DART fault: bank=0 status=0x80000004 raw=0x3e00 iova=0x3e00
+> [  683.863937] ane 26bc04000.ane: fault drain refused at 0x0: -34 stage=scratch_slot base=0x4000 span=0xdfffc000 shift=14
+> [  683.863939] ane 26bc04000.ane: DART drain failed: bank=0 status=0x80000004 iova=0x3e00 err=-34 scratch=0
+> [  683.863941] ane 26bc04000.ane: tm wedged: err=-34 finish=0x0 last_info=[0x3400000,0x5400000] (q4 nid=0x40 tasks=69); mappings retained until reboot
+> [  684.077922] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077939] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077951] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077975] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077981] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077986] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.077994] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.078003] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.078010] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.078013] ane 26bc04000.ane: wedged: refusing bo free
+> [  684.078656] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078658] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078659] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078660] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078661] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078662] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078663] ane 26bc04000.ane: wedged: preserving bo mapping
+> [  684.078664] ane 26bc04000.ane: wedged: preserving bo mapping

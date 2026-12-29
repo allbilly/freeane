@@ -15,6 +15,10 @@ for i, task in enumerate(tasks):
     identity = header[0]["fields"]
     assert identity["tid"] == i and identity["eon"] == (i == 68)
     assert task["offset"] % 256 == 0
+    linked = i + 1 < len(tasks)
+    assert header[7]["raw"] == (tasks[i + 1]["offset"] if linked else 0)
+    bindings = header[8]["fields"]
+    assert bindings["te"] == linked and bindings["temp"] == 0, i
     if len(header) == 11:
         assert header[10]["raw"] == tile * 23 + (3 if local == 22 else 2)
     expected = {k: v["raw"] for k, v in tasks[local]["registers"].items()}

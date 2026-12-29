@@ -1,0 +1,5 @@
+Built: /home/asahi/freeane/.ci/ane-driver/ane.ko
+Selected: /lib/modules/7.3.8+/extra/ane/ane.ko
+e20a88d425630fff3b56075ff9c0204afe863423afe1940b4fcb2cd48d826f4c  /home/asahi/freeane/.ci/ane-driver/ane.ko
+e20a88d425630fff3b56075ff9c0204afe863423afe1940b4fcb2cd48d826f4c  /lib/modules/7.3.8+/extra/ane/ane.ko
+Loaded build ID matches the selected and built ANE module.

@@ -32,10 +32,12 @@
 #include <vector>
 #ifndef __APPLE__
 freeane_weight * whisper_prepare_window(freeane_device *,int,int,const uint16_t *);
+int whisper_run_cm(const freeane_weight *,int,const float *,const float *,float *);
 #endif
 #ifdef FREEANE_H13G_SEGMENTS
 #include "ane_linux.h"
 #include "h13g_segments.h"
+#include "scaling.h"
 int h13g_segment_fd(freeane_device *);
 bool h13g_segment_submit(freeane_device *, h13g::submit);
 #endif
@@ -151,6 +153,38 @@ struct Linear {
 #endif
         check(bool(w));
     }
+#ifndef __APPLE__
+    void run_cm(const Vec & x_cm, const float * row_peaks, Vec & y, Vec * residual=nullptr) const {
+        const int m = int(x_cm.size()/k);
+        y.resize(m*n);
+#ifdef FREEANE_WHISPER_PROFILE
+        StageTimer timer;
+#endif
+        check(x_cm.size() == size_t(m*k) && whisper_run_cm(w.get(),m,x_cm.data(),row_peaks,y.data()));
+#ifdef FREEANE_WHISPER_PROFILE
+        const double projection = timer.lap();
+#endif
+        workers([&](int id) {
+            const int i0 = id*m/4, i1 = (id+1)*m/4;
+            for (int i=i0;i<i1;++i) {
+                const float * row = y.data()+i*n;
+                if (residual) {
+                    float * dst = residual->data()+i*n;
+#if defined(__aarch64__)
+                    for (int j=0;j<n;j+=4)
+                        vst1q_f32(dst+j, vaddq_f32(vld1q_f32(dst+j), vaddq_f32(vld1q_f32(row+j), vld1q_f32(bias.data()+j))));
+#else
+                    for (int j=0;j<n;++j) dst[j] += row[j]+bias[j];
+#endif
+                }
+            }
+        });
+#ifdef FREEANE_WHISPER_PROFILE
+        std::fprintf(stderr,"WhisperLinear m=%d k=%d n=%d projection=%.5f bias_residual=%.5f\n",
+                     m,k,n,projection,timer.lap());
+#endif
+    }
+#endif
     void run(const Vec & x, Vec & y, bool gelu=false, Vec * residual=nullptr) const {
         const int m = int(x.size()/k);
         y.resize(m*n);
@@ -221,7 +255,18 @@ struct Norm {
             for (int j=0;j<d;++j) variance += (a[j]-mean)*(a[j]-mean);
 #endif
             const float inv = 1/std::sqrt(variance/d+1e-5f);
-            for (int j=0;j<d;++j) y[i*d+j] = (a[j]-mean)*inv*scale[j]+bias[j];
+            float * dst = y.data()+i*d;
+#if defined(__aarch64__) && !defined(__APPLE__)
+            const auto vmean = vdupq_n_f32(mean), vinv = vdupq_n_f32(inv);
+            for (int j=0;j<d;j+=8) {
+                auto diff0 = vsubq_f32(vld1q_f32(a+j),   vmean);
+                auto diff1 = vsubq_f32(vld1q_f32(a+j+4), vmean);
+                vst1q_f32(dst+j,   vfmaq_f32(vld1q_f32(bias.data()+j),   vmulq_f32(diff0, vinv), vld1q_f32(scale.data()+j)));
+                vst1q_f32(dst+j+4, vfmaq_f32(vld1q_f32(bias.data()+j+4), vmulq_f32(diff1, vinv), vld1q_f32(scale.data()+j+4)));
+            }
+#else
+            for (int j=0;j<d;++j) dst[j] = (a[j]-mean)*inv*scale[j]+bias[j];
+#endif
           }
         });
 #ifdef FREEANE_WHISPER_PROFILE
@@ -413,27 +458,101 @@ struct Block {
 #elif defined(FREEANE_H13G_SEGMENTS)
     std::unique_ptr<RegisterAttention> registers;
     std::unique_ptr<RegisterFFN> ffn;
+    std::unique_ptr<RegisterFFNUp> ffn_up;
+    std::unique_ptr<Linear> ffn_down;
 #endif
     Block(freeane_device * dev, Model & m, const std::string & key, int d, bool fuse_attention, bool fuse_ffn)
         : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d) {
         if (!fuse_attention) host = std::make_unique<HostAttention>(dev,m,key,d);
-        if (!fuse_ffn) mlp = std::make_unique<HostFFN>(dev,m,key,d);
 #ifdef __APPLE__
+        if (!fuse_ffn) mlp = std::make_unique<HostFFN>(dev,m,key,d);
         if (fuse_attention) attn_graph.build(m,d,key,false);
         if (fuse_ffn) mlp_graph.build(m,d,key,true);
 #elif defined(FREEANE_H13G_SEGMENTS)
         if (fuse_attention) registers = std::make_unique<RegisterAttention>(dev,m,key,d);
         if (fuse_ffn) ffn = std::make_unique<RegisterFFN>(dev,m,key,d);
+        else if (fuse_attention && d == 384) {
+            ffn_up = std::make_unique<RegisterFFNUp>(dev,m,key,d);
+            ffn_down = std::make_unique<Linear>(dev,m,key+"mlp.2",d,4*d);
+        } else {
+            mlp = std::make_unique<HostFFN>(dev,m,key,d);
+        }
+#else
+        if (!fuse_ffn) mlp = std::make_unique<HostFFN>(dev,m,key,d);
 #endif
     }
 };
-Vec windows(const float * x, int rows, int d, int stride, bool channel_major) {
-    Vec y(rows/stride*3*d);
-    for (int i=0;i<rows/stride;++i) for (int j=0;j<d;++j) for (int k=0;k<3;++k) {
-        int t = stride*i+k-1;
-        if (t>=0 && t<rows) y[(i*d+j)*3+k] = x[channel_major ? j*rows+t : t*d+j];
+#if defined(FREEANE_WHISPER_PROFILE) && defined(FREEANE_H13G_SEGMENTS)
+void capture_first(const Block &b, const Vec &qkv, const Vec &norm, int d) {
+    const char *path = std::getenv("FREEANE_FIRST_TRACE");
+    if (!path || !*path) return;
+    std::ofstream f(path,std::ios::binary);
+    if (b.host) {
+        f.write(reinterpret_cast<const char *>(qkv.data()),3*S*d*sizeof(float));
+        f.write(reinterpret_cast<const char *>(norm.data()),S*d*sizeof(float));
+    } else {
+        Vec data(4*S*d);
+        const auto *p = b.registers->qkv.port(5);
+        for (int j=0;j<3*d;++j) for (int t=0;t<S;++t)
+            data[t*3*d+j] = float(p[j*1504+t]) / (j>=2*d ? 64 : 1);
+        for (int i=0;i<S*d;++i) data[3*S*d+i] = qkv[i]/64;
+        f.write(reinterpret_cast<const char *>(data.data()),data.size()*sizeof(float));
     }
-    return y;
+    f.close();
+    check(bool(f));
+}
+#endif
+void windows(const float * x, int rows, int d, int stride, bool channel_major, Vec & y) {
+    const int out_rows = rows/stride;
+    y.resize(size_t(out_rows)*3*d);
+    workers([&](int id) {
+        const int i0 = id*out_rows/4, i1 = (id+1)*out_rows/4;
+        for (int i=i0;i<i1;++i) {
+            float * dst = y.data() + size_t(i)*3*d;
+            const int t0 = stride*i-1;
+            if (t0 >= 0 && t0+2 < rows) {
+                if (channel_major) {
+                    for (int j=0;j<d;++j) {
+                        const float * p = x + size_t(j)*rows + t0;
+                        dst[j*3+0] = p[0]; dst[j*3+1] = p[1]; dst[j*3+2] = p[2];
+                    }
+                } else {
+                    const float * p0 = x + size_t(t0)*d, * p1 = p0 + d, * p2 = p1 + d;
+                    for (int j=0;j<d;++j) {
+                        dst[j*3+0] = p0[j]; dst[j*3+1] = p1[j]; dst[j*3+2] = p2[j];
+                    }
+                }
+            } else {
+                for (int j=0;j<d;++j) for (int k=0;k<3;++k) {
+                    int t = t0+k;
+                    dst[j*3+k] = (t>=0 && t<rows) ? x[channel_major ? size_t(j)*rows+t : size_t(t)*d+j] : 0.f;
+                }
+            }
+        }
+    });
+}
+
+// Mel padding often creates thousands of identical convolution windows.
+// Keep the final window separate: it may include the right zero boundary.
+void convolve(const Linear &op, Vec & input, Vec &output) {
+    const int rows = int(input.size()/op.k);
+    int last = rows-2;
+#if defined(__linux__)
+    while (last > 0 && !std::memcmp(input.data()+(last-1)*op.k,
+                                    input.data()+last*op.k,op.k*sizeof(float)))
+        --last;
+#endif
+    if (last == rows-2) {
+        op.run(input,output,true);
+        return;
+    }
+    std::copy_n(input.data()+(rows-1)*op.k,op.k,input.data()+(last+1)*op.k);
+    input.resize((last+2)*op.k);
+    op.run(input,output,true);
+    output.resize(rows*op.n);
+    std::copy_n(output.data()+(last+1)*op.n,op.n,output.data()+(rows-1)*op.n);
+    for (int i=last+1;i<rows-1;++i)
+        std::copy_n(output.data()+last*op.n,op.n,output.data()+i*op.n);
 }
 }
 
@@ -444,6 +563,10 @@ struct freeane_encoder {
     Vec positions;
     Norm final_norm;
     std::vector<Block> blocks;
+#ifdef FREEANE_H13G_SEGMENTS
+    std::unique_ptr<RegisterCrossKV> cross;
+#endif
+    Vec x, r, norm, qkv, scores, hidden, conv_a, win_buf;
     size_t attention_runs = 0, ffn_runs = 0;
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
@@ -503,14 +626,17 @@ struct freeane_encoder {
             throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
 #endif
         }
-        if (mode && (!std::strcmp(mode,"register-hybrid-ffn1") ||
+        if (mode && (!std::strcmp(mode,"register-all-ffn0") ||
+                     !std::strcmp(mode,"register-all-ffn1") ||
+                     !std::strcmp(mode,"register-hybrid-ffn1") ||
                      !std::strcmp(mode,"register-hybrid-ffn0"))) {
 #ifdef FREEANE_H13G_SEGMENTS
             check(d == 384 && layers == 4);
-            const int first_ffn = !std::strcmp(mode,"register-hybrid-ffn1") ? 1 : 0;
+            const int first_ffn = mode[std::strlen(mode)-1] - '0';
+            const int first_attention = std::strstr(mode,"hybrid") ? 1 : 0;
             try {
                 for (int i=0;i<layers;++i)
-                    blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i>=1,i>=first_ffn);
+                    blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i>=first_attention,i>=first_ffn);
                 return;
             } catch (const std::exception & ex) {
                 blocks.clear();
@@ -547,20 +673,30 @@ freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try 
     std::fprintf(stderr,"FreeANE native: %s\n",e.what());
     return nullptr;
 }
-int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) try {
+int freeane_encoder_run_cross(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny,
+                              uint16_t * kv_k, uint16_t * kv_v, int n_ctx_pad) try {
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
 #ifdef FREEANE_WHISPER_PROFILE
     const auto begin = Clock::now();
     Clock::duration host_attention{}, register_attention{}, register_ffn{},
                     apple_attention{}, apple_ffn{};
 #endif
-    Vec x, r, norm, qkv, scores, hidden;
+    Vec & x = e->x, & r = e->r, & norm = e->norm, & qkv = e->qkv, & scores = e->scores, & hidden = e->hidden;
     {
-        Vec a;
-        e->conv1.run(windows(mel,3000,80,1,true),a,true);
-        e->conv2.run(windows(a.data(),3000,e->d,2,false),x,true);
+        windows(mel,3000,80,1,true,e->win_buf);
+        convolve(e->conv1,e->win_buf,e->conv_a);
+        windows(e->conv_a.data(),3000,e->d,2,false,e->win_buf);
+        convolve(e->conv2,e->win_buf,x);
     }
-    for (size_t i=0;i<ny;++i) x[i] += e->positions[i];
+    workers([&](int id) {
+        const size_t i0 = (id*ny/4)&~size_t(3), i1 = id==3 ? ny : (((id+1)*ny/4)&~size_t(3));
+#if defined(__aarch64__) && !defined(__APPLE__)
+        for (size_t i=i0;i<i1;i+=4)
+            vst1q_f32(x.data()+i, vaddq_f32(vld1q_f32(x.data()+i), vld1q_f32(e->positions.data()+i)));
+#else
+        for (size_t i=i0;i<i1;++i) x[i] += e->positions[i];
+#endif
+    });
     for (const auto & b : e->blocks) {
         b.self.run(x,norm);
         if (b.host) {
@@ -597,6 +733,9 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
             ++e->attention_runs;
         }
 #endif
+#if defined(FREEANE_WHISPER_PROFILE) && defined(FREEANE_H13G_SEGMENTS)
+        if (&b == &e->blocks.front()) capture_first(b,qkv,norm,e->d);
+#endif
         b.ff.run(x,norm);
         if (b.mlp) {
             b.mlp->up.run(norm,hidden,true);
@@ -614,7 +753,11 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
             ++e->ffn_runs;
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
-        else {
+        else if (b.ffn_up) {
+            float row_peaks[S];
+            b.ffn_up->run_cm(norm,hidden,row_peaks);
+            b.ffn_down->run_cm(hidden,row_peaks,r,&x);
+        } else {
 #ifdef FREEANE_WHISPER_PROFILE
             const auto start = Clock::now();
 #endif
@@ -627,15 +770,45 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
 #endif
     }
     e->final_norm.run(x,norm);
-    std::copy(norm.begin(),norm.end(),y);
+    std::memcpy(y, norm.data(), ny * sizeof(float));
 #ifdef FREEANE_WHISPER_PROFILE
     std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f register_attention_ms=%.3f register_ffn_ms=%.3f apple_attention_ms=%.3f apple_ffn_ms=%.3f\n",
                  Ms(Clock::now()-begin).count(),Ms(host_attention).count(),
                   Ms(register_attention).count(),Ms(register_ffn).count(),
                   Ms(apple_attention).count(),Ms(apple_ffn).count());
 #endif
+#ifdef FREEANE_H13G_SEGMENTS
+    if (kv_k && kv_v) {
+        if (!e->cross || n_ctx_pad < S) return 0;
+        e->cross->run(norm, kv_k, kv_v, n_ctx_pad);
+    }
+#else
+    (void)kv_k; (void)kv_v; (void)n_ctx_pad;
+#endif
     return 1;
 } catch (...) { return 0; }
+int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny) {
+    return freeane_encoder_run_cross(e, mel, nx, y, ny, nullptr, nullptr, 0);
+}
+extern "C" int freeane_encoder_init_cross(freeane_encoder * e, int n_layers, int d, float k_scale,
+                                          const uint16_t * const * k_w, const uint16_t * const * v_w,
+                                          const float * const * v_b) try {
+#ifdef FREEANE_H13G_SEGMENTS
+    if (!e || e->d != 384 || d != 384 || n_layers <= 0 || std::getenv("FREEANE_NO_CROSS_KV")) return 0;
+    e->cross = std::make_unique<RegisterCrossKV>(e->dev.get(), n_layers, d, k_scale, k_w, v_w, v_b);
+    return 1;
+#else
+    (void)e; (void)n_layers; (void)d; (void)k_scale; (void)k_w; (void)v_w; (void)v_b;
+    return 0;
+#endif
+} catch (const std::exception & ex) {
+    std::fprintf(stderr,"FreeANE cross KV init failed: %s\n",ex.what());
+    return 0;
+} catch (...) { return 0; }
+extern "C" int freeane_encoder_exec_cross(freeane_encoder * e, const float * mel, size_t nx, float * y, size_t ny,
+                                          uint16_t * kv_k, uint16_t * kv_v, int n_ctx_pad) {
+    return freeane_encoder_run_cross(e, mel, nx, y, ny, kv_k, kv_v, n_ctx_pad);
+}
 void freeane_encoder_close(freeane_encoder * e) {
     if (e) std::fprintf(stderr,"FreeANE native: %llu device submissions\n",
                         (unsigned long long)freeane_submissions(e->dev.get()));

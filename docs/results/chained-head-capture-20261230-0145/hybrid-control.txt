@@ -1,0 +1,11 @@
+ggml-tiny.en-hybrid cpu init ms 44.38
+cpu JFK: 25 rows, failed 0
+ggml-tiny.en-hybrid registers init ms 59.67
+registers JFK: 25 rows, failed 0
+ggml-tiny.en-hybrid registers init ms 58.91
+ggml-tiny.en-hybrid cpu init ms 44.88
+ggml-tiny.en-hybrid registers: total 149.62 ms, encode 64.93 ms, 1.83x CPU, max NRMSE 0.1630%
+ggml-tiny.en-hybrid cpu: total 274.41 ms, encode 195.07 ms, 1.00x CPU, max NRMSE 0.0000%
+registers prefix: 8 rows, max 0.2098%, failed 0
+registers repeat: 47 rows, max 0.3326%, failed 0
+registers extra clips: 55 vectors, max NRMSE 0.3326%

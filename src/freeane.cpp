@@ -741,7 +741,8 @@ static int run_kdm_tile(freeane_device * d, const linear_tile * p, int m,
 #ifdef FREEANE_KDM_PROFILE
         const auto pack_start = Clock::now();
 #endif
-        if (!pending && rows >= 64 && K >= 128) {
+        if (rows >= 64 && K >= 128) {
+            if (pending && !drain()) return 0;
             d->pool.start(pack_kdm_range<Input>, &pctx, size_t(rows), 32, true);
             d->pool.finish();
         } else {
@@ -977,6 +978,160 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y) {
 int freeane_run(const freeane_weight * p, int m, const float * x, float * y) {
     return run(p, m, x, y);
 }
+
+#ifdef FREEANE_WHISPER_WINDOWS
+struct pack_cm_ctx {
+    half_t * dst;
+    const float * x_cm;
+    const float * fac;
+    const row_scale * sc;
+    int total_rows, row_off, rows, k, row_halfs;
+    bool all_fac;
+};
+
+static void pack_kdm_cm_range(void * vp, size_t beg_c, size_t end_c) {
+    auto & a = *static_cast<pack_cm_ctx *>(vp);
+    const int rows = a.rows, rh = a.row_halfs;
+    for (size_t c = beg_c; c < end_c; ++c) {
+        half_t * dst = a.dst + c * rh;
+        if (int(c) >= a.k) {
+            std::memset(dst, 0, size_t(rows) * 2);
+            continue;
+        }
+        const float * src = a.x_cm + c * a.total_rows + a.row_off;
+        int r = 0;
+#if defined(__aarch64__)
+        if (a.all_fac) {
+            for (; r + 8 <= rows; r += 8) {
+                auto lo = vcvt_f16_f32(vmulq_f32(vld1q_f32(src + r),     vld1q_f32(a.fac + r)));
+                auto hi = vcvt_f16_f32(vmulq_f32(vld1q_f32(src + r + 4), vld1q_f32(a.fac + r + 4)));
+                vst1q_f16(dst + r, vcombine_f16(lo, hi));
+            }
+            for (; r + 4 <= rows; r += 4)
+                vst1_f16(dst + r, vcvt_f16_f32(vmulq_f32(vld1q_f32(src + r), vld1q_f32(a.fac + r))));
+        }
+#endif
+        for (; r < rows; ++r) {
+            float v = a.sc[r].factor ? src[r] * a.sc[r].factor : std::ldexp(src[r], a.sc[r].shift);
+            dst[r] = static_cast<half_t>(v);
+        }
+    }
+}
+
+int whisper_run_cm(const freeane_weight * p, int m, const float * x_cm, const float * row_peaks, float * y) {
+    if (!p || !x_cm || !row_peaks || !y || m <= 0 || p->count != 1 || p->tiles[0].split) return 0;
+    freeane_device * d = p->device;
+    std::lock_guard<std::mutex> lock(d->mutex);
+    if (d->retired) return 0;
+    const linear_tile * tile = &p->tiles[0];
+    if (!ensure_kdm(d, tile)) return 0;
+    const int K = tile->pitch_k, N = tile->kdm_pitch_n, e_ch = N / kdm_engines, se = tile->kdm_slice_e;
+    const bool whole_multi = (se == 32 && size_t(e_ch) * size_t(K) * 2 <= 42000);
+    const int max_sn = whole_multi ? N : std::min(N, se * kdm_engines);
+    const int nslices = whole_multi ? 1 : (e_ch + se - 1) / se;
+    int max_w = kdm_max_w;
+    const size_t slot_bytes = freeane_device::y_bytes;
+    while (max_w > 1) {
+        const size_t ds = (size_t(max_w) * 2 + 63) & ~size_t(63);
+        const size_t l2s = (size_t(max_w) * 2 + 15) & ~size_t(15);
+        if (size_t(K) * ds <= d->kdm_input.bo.size && size_t(max_sn) * ds <= slot_bytes &&
+            size_t(K + max_sn) * l2s <= (size_t(2) << 20)) break;
+        max_w /= 2;
+    }
+    const int w_chunk = std::min(m, max_w);
+    const bool dbl = m > w_chunk || nslices > 1;
+    const int total_rows = m;
+
+    row_scale scales[2][kdm_max_w];
+    float fac_buf[kdm_max_w];
+    unpack_ctx uctx[2];
+    bool pending = false;
+    int pending_slot = 0, step = 0, cur_scale = 0, row_off = 0;
+    auto drain = [&]() -> bool {
+        if (!pending) return true;
+        pending = false;
+        d->pool.finish();
+        return uctx[pending_slot].bad.load(std::memory_order_relaxed) == 0;
+    };
+
+    while (row_off < total_rows) {
+        const int rows = std::min(total_rows - row_off, w_chunk);
+        const int dram_stride = (rows * 2 + 63) & ~63;
+        const int row_halfs = dram_stride / 2;
+        row_scale * sc = scales[cur_scale];
+        bool all_inv = true, all_fac = true;
+        for (int r = 0; r < rows; ++r) {
+            if (!compute_row_scale_from_peak(row_peaks[row_off + r], tile->limit[0], sc[r])) {
+                d->pool.finish(true);
+                return 0;
+            }
+            if (!sc[r].inv) all_inv = false;
+            if (!sc[r].factor) all_fac = false;
+            fac_buf[r] = sc[r].factor;
+        }
+        if (pending && !drain()) return 0;
+        pack_cm_ctx pctx{static_cast<half_t *>(d->kdm_input.data), x_cm, fac_buf, sc,
+                         total_rows, row_off, rows, tile->k, row_halfs, all_fac};
+        d->pool.start(pack_kdm_cm_range, &pctx, size_t(K), 32, true);
+        d->pool.finish();
+
+        const int blk_step = whole_multi ? e_ch : se;
+        const bool fast = !tile->weight_shift && all_inv;
+        for (int blk = 0; blk < e_ch; blk += blk_step) {
+            const int len = std::min(blk_step, e_ch - blk);
+            const int sn = len * kdm_engines, oc_off = blk * kdm_engines;
+            const int real_sn = std::min(sn, tile->n - oc_off);
+            if (real_sn <= 0) break;
+            const int slot = dbl ? (step & 1) : 0;
+            const size_t dst_off = slot ? slot_bytes : 0;
+            const auto task = h13g::kernel(uint32_t(sn), uint32_t(K), uint32_t(rows),
+                                           uint32_t(e_ch), uint32_t(blk), uint32_t(dst_off));
+            std::memcpy(d->kdm_cmd.data, task.data(), kdm_desc);
+            std::memcpy(d->kdm_boot.data, task.data(), kdm_desc);
+            submit request{kdm_payload, 1, kdm_desc, {d->kdm_cmd.bo.handle, 0, 0,
+                tile->kdm_weights.bo.handle, d->output.bo.handle, d->kdm_input.bo.handle},
+                d->kdm_boot.bo.handle, 0};
+            if (ioctl(d->driver.fd, _IOWR('d', 0x43, submit), static_cast<void *>(&request))) {
+                d->pool.finish(true);
+                d->retired = true;
+                std::perror("FreeANE submit");
+                return 0;
+            }
+            ++d->submissions;
+            if (!drain()) return 0;
+            auto & uc = uctx[slot];
+            uc.src = reinterpret_cast<const half_t *>(static_cast<const uint8_t *>(d->output.data) + dst_off);
+            uc.y = y + size_t(row_off) * p->n;
+            uc.wide = nullptr;
+            uc.scale = sc;
+            uc.wshift = tile->weight_shift.get();
+            uc.y_stride = size_t(p->n);
+            uc.sn = real_sn;
+            uc.row_halfs = row_halfs;
+            uc.oc_off = oc_off;
+            uc.tile_n = tile->n;
+            uc.add = false;
+            uc.fast = fast;
+            uc.bad.store(0, std::memory_order_relaxed);
+            const bool more = (blk + blk_step < e_ch) || (row_off + rows < total_rows);
+            if (rows >= 64 && size_t(real_sn) * size_t(rows) >= 16384) {
+                d->pool.start(unpack_kdm_range, &uc, size_t(rows), 32, more);
+                pending = true;
+                pending_slot = slot;
+            } else {
+                unpack_kdm_range(&uc, 0, size_t(rows));
+                if (uc.bad.load(std::memory_order_relaxed)) { d->pool.finish(true); return 0; }
+            }
+            ++step;
+        }
+        row_off += rows;
+        cur_scale ^= 1;
+    }
+    if (!drain()) return 0;
+    d->pool.finish(true);
+    return 1;
+}
+#endif
 
 int freeane_run_fp16(const freeane_weight * p, int m, const uint16_t * x, float * y) {
     return run(p, m, x, y);

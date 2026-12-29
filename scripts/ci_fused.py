@@ -99,7 +99,8 @@ def check_attention(log, layers, runs, ffn=False, component=None, chain_head=Fal
         raise RuntimeError("missing chained head programs")
     if component != "ffn" and not re.search(rf"^FreeANE attention: {attention_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device attention execution")
-    ffn_blocks = {"hybrid-ffn1": layers - 1, "hybrid-ffn0": layers}.get(component, layers - 2)
+    ffn_blocks = {"hybrid-ffn1": layers - 1, "hybrid-ffn0": layers,
+                  "all-ffn1": layers - 1, "all-ffn0": layers}.get(component, layers - 2)
     if ffn and component not in ("attention", "first") and not re.search(rf"^FreeANE segment FFN: {ffn_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device FFN execution")
 
@@ -171,7 +172,7 @@ def main():
     native.add_argument("--blocks", action="store_true", help="test macOS device attention and late FFN segments")
     native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
     parser.add_argument("--chain-head", action="store_true", help="DISABLED: experimental T8103 three-tile head submission (69-task ERANGE wedges the driver)")
-    parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0"),
+    parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0", "all-ffn1", "all-ffn0"),
                         help="select isolated segments or Tiny hybrid with --registers")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
     parser.add_argument("--clip", action="append", type=Path, default=[], help="extra untimed validation WAV")

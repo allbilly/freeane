@@ -79,15 +79,36 @@ def parse_register(path):
             for k, v in fields.items():
                 if k not in ("layer", "d", "kind", "tiles"):
                     row[f"reg_{kind}_{k}"] += float(v)
-        elif tag == "Whisper":
+        elif tag == "WhisperLinear":
+            fields = dict(re.findall(r"(\w+)=([\d.]+)", line))
+            shape = "x".join(fields[k] for k in ("m", "k", "n"))
+            ms = float(fields["projection"])
+            row["linear_"+shape] += ms
+            row["projection"] += ms
+            row["projections"] += 1
+            for name in ("gelu", "bias_residual"):
+                if name in fields:
+                    row[name] += float(fields[name])
+            if float(fields["k"]) == float(fields["n"]) or float(fields["n"]) == 3*float(fields["k"]):
+                # Tiny host attention QKV and output projections.
+                row["host_attention_linear"] += ms + float(fields.get("bias_residual", 0))
+        elif tag in ("Whisper", "WhisperNorm", "WhisperTiles"):
             for k, v in dict(re.findall(r"(\w+)=([\d.]+)", line)).items():
                 row[k] += float(v)
+        elif tag == "WhisperCrossKV":
+            for k, v in dict(re.findall(r"(\w+)=([\d.]+)", line)).items():
+                row[f"cross_{k}"] += float(v)
         match = re.search(r"whisper_print_timings:\s+(\w+) time\s*=\s*([\d.]+) ms", line)
         if match and match[1] != "total":
             row[match[1]] = float(match[2])
         if match and match[1] == "total":
             if not row.get("body_ms") or not (row.get("reg_attention_blocks") or row.get("reg_ffn_blocks")):
                 raise ValueError(f"{path}: missing register stage times")
+            row["attention_total"] = (row["host_attention_ms"] + row["register_attention_ms"]
+                                      + row["host_attention_linear"])
+            row["body_other"] = row["body_ms"] - sum(row[k] for k in
+                ("host_attention_ms", "register_attention_ms", "register_ffn_ms",
+                 "projection", "gelu", "bias_residual", "norm"))
             row["wall"] = wall[len(rows)]
             row["outside_body"] = row["encode"] - row["body_ms"]
             row["outside_encode"] = row["wall"] - row["encode"]

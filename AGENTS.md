@@ -6,8 +6,8 @@ driver can wedge on a failed submission. Follow this file whenever
 
 ## Wedge detection
 
-- `grep '^ane' /proc/modules` shows `ane ... 1 - Live` (refcount 1,
-  kernel-bound) when wedged.
+- A wedge pins the module. Refcount 1 also persists after successful
+  unbind/bind; it alone cannot establish current health.
 - `/dev/accel/accel0` being present and decode-only `build/chain_probe 1`
   exiting 0 do **not** prove health — both are true while wedged.
 - Health is proven only by the baseline gate:
@@ -26,8 +26,10 @@ driver can wedge on a failed submission. Follow this file whenever
    `scripts/chained-head-capture.sh`, which enforces pre/post `sudo
    dmesg`, a passing baseline gate, and a hybrid `--strict` control
    before exactly one diagnostic attempt.
-4. **Do not run `--chain-head` on the old driver** (`b240785f…`).
-   The drain fix (`6bcf2d0`) must be built and installed first.
+4. **Do not run `--chain-head` on the old driver.** Build and install
+   `8213e57` or later (includes `6bcf2d0`), resolve duplicate modules,
+   reboot and require `bash scripts/check-ane-driver.sh` to pass.
+   Checking only the SHA of `extra/ane/ane.ko` missed a stale `extra/ane.ko`.
 5. `sudo -n true` requires a password on this machine — do not assume
    sudo works non-interactively.
 

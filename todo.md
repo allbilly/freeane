@@ -192,30 +192,14 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       (69 tasks)`) and wedges the driver — subsequent hybrid encoder
       construction fails at BO init. Host query/result offsets were
       fixed offline to the generator's `tile*65536` layout
-      (`src/whisper_h13g.inc`, commit `5d7ceb5`). The new driver
-      (`3b11b3f`) was installed and the baseline gate re-passed
-      (`0 bad of 18432`) and hybrid `--strict` passed, but the
-      double-confirmed chained-head retest returned the same ERANGE
-      and wedged the device again. The ERANGE is driver-version
-      independent; unproven hypothesis: 192 KiB banks 6/7 (vs 64 KiB
-      single-tile) trigger `iommu_map_sgtable` `-ERANGE` at submit.
-      No further chained-head submissions until the ERANGE root cause
-      is identified offline. `--chain-head` is hard-disabled in
-      `scripts/ci_fused.py` (parser error, exit 2) until the fix is
-      proven to belong in FreeANE's bank allocation or in the driver;
-      the double confirmation alone did not prevent a wedge. Offline
-      identification (`docs/chained-head-erange.md`): the 192 KiB
-      mapping hypothesis is rejected (`ane_check_sizes` passes for 69
-      tasks, reserve/vm span ample, mapping failure would not wedge);
-      the wedge proves a TM-run DART fault followed by a drain
-      `-ERANGE` in `ane_dart_drain_fault`. Remaining candidates: driver
-      drain IOVA masking (unmasked 64-bit error address) and FreeANE
-      tile-first `header[2]` bit 3; fault bank/status/IOVA unknown
-      until a reboot with sudo captures `dmesg`. Next step prepared:
-      `scripts/chained-head-capture.sh` (pre/post `sudo dmesg`,
-      baseline gate, hybrid `--strict` control, one diagnostic
-      `--chain-head` attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`);
-      blocked on user reboot + sudo password.
+      (`src/whisper_h13g.inc`, commit `5d7ceb5`). The Dec 30 retest
+      wedged after passing baseline and hybrid control. Duplicate modules
+      resolved. Verified 01:40 capture: NO_PTE at task 22's NextPointer
+      `0x3e00`. Fixed missing bit 23 on links 22 and 45 offline.
+      Recovered; fixed host FP16 tile stride and passed gated strict
+      hardware validation at 01:45. Profile before considering promotion
+      (see `docs/chained-head-erange.md` and `docs/ane-recovery.md`).
+      Single-tile hybrid profiling can resume after recovery and gating.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments

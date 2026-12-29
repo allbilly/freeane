@@ -1,0 +1,589 @@
+load_backend: loaded CPU backend from /home/asahi/freeane/.ci/fused-w/bin/libggml-cpu.so
+load_backend: loaded BLAS backend from /home/asahi/freeane/.ci/fused-plugins/bin/libggml-blas.so
+whisper_init_from_file_with_params_no_state: loading model from '.ci/whisper-ci-mnt/models/ggml-tiny.en.bin'
+whisper_init_with_params_no_state: use gpu    = 0
+whisper_init_with_params_no_state: flash attn = 1
+whisper_init_with_params_no_state: gpu_device = 0
+whisper_init_with_params_no_state: dtw        = 0
+whisper_init_with_params_no_state: devices    = 2
+whisper_init_with_params_no_state: backends   = 2
+whisper_model_load: loading model
+whisper_model_load: n_vocab       = 51864
+whisper_model_load: n_audio_ctx   = 1500
+whisper_model_load: n_audio_state = 384
+whisper_model_load: n_audio_head  = 6
+whisper_model_load: n_audio_layer = 4
+whisper_model_load: n_text_ctx    = 448
+whisper_model_load: n_text_state  = 384
+whisper_model_load: n_text_head   = 6
+whisper_model_load: n_text_layer  = 4
+whisper_model_load: n_mels        = 80
+whisper_model_load: ftype         = 1
+whisper_model_load: qntvr         = 0
+whisper_model_load: type          = 1 (tiny)
+whisper_model_load: adding 1607 extra tokens
+whisper_model_load: n_langs       = 99
+whisper_model_load:          CPU total size =    77.11 MB
+whisper_model_load: model size    =   77.11 MB
+whisper_backend_init_gpu: no GPU found
+whisper_backend_init: using BLAS backend
+whisper_init_state: kv self size  =    3.15 MB
+whisper_init_state: kv cross size =    9.44 MB
+whisper_init_state: kv pad  size  =    2.36 MB
+whisper_init_state: loading ANEForge encoder from '/home/asahi/freeane/.ci/native-bundle'
+whisper_init_state: compiling for the ANE (one time) ...
+FreeANE chained head: layer=1 tasks=69
+FreeANE chained head: layer=2 tasks=69
+FreeANE chained head: layer=3 tasks=69
+aneforge: encoder ready (mel=mel pos=pos out=output)
+whisper_init_state: ANEForge encoder loaded
+whisper_init_state: compute buffer (conv)   =    4.85 MB
+whisper_init_state: compute buffer (cross)  =    3.89 MB
+whisper_init_state: compute buffer (decode) =   95.91 MB
+KDM M=3000 K=256 N=384 submits=6 total_ms=1.189 pack_ms=0.286 ioctl_ms=0.650 unpack_wait_ms=0.043
+WhisperLinear m=3000 k=240 n=384 projection=1.19910 gelu=0.45541
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.972 pack_ms=0.508 ioctl_ms=1.282 unpack_wait_ms=0.011
+WhisperLinear m=1500 k=1152 n=384 projection=1.98030 gelu=0.21416
+WhisperNorm norm=0.25458
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.671 pack_ms=0.177 ioctl_ms=1.295 unpack_wait_ms=0.042
+WhisperLinear m=1500 k=384 n=1152 projection=1.67801 bias_residual=0.11296
+WhisperTiles qk_avg=6.02240 softmax_avg=2.36121 av_avg=6.16224
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.716 pack_ms=0.165 ioctl_ms=0.429 unpack_wait_ms=0.031
+WhisperLinear m=1500 k=384 n=384 projection=0.72111 bias_residual=0.07475
+WhisperNorm norm=0.27216
+KDM M=1500 K=384 N=1536 submits=6 total_ms=2.049 pack_ms=0.144 ioctl_ms=1.654 unpack_wait_ms=0.071
+WhisperLinear m=1500 k=384 n=1536 projection=2.05663 gelu=0.81953
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.386 pack_ms=0.546 ioctl_ms=1.601 unpack_wait_ms=0.020
+WhisperLinear m=1500 k=1536 n=384 projection=2.39233 bias_residual=0.10908
+WhisperNorm norm=0.26712
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.700 pack_ms=0.138 ioctl_ms=0.435 unpack_wait_ms=0.034
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06942 qkv=0.22495 head_copy=0.17358 head=2.75191 merge=0.26025 out=0.70861 residual=0.13379 tiles=18
+WhisperNorm norm=0.20383
+KDM M=1500 K=384 N=1536 submits=6 total_ms=2.117 pack_ms=0.181 ioctl_ms=1.675 unpack_wait_ms=0.076
+WhisperLinear m=1500 k=384 n=1536 projection=2.12442 gelu=0.80749
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.421 pack_ms=0.550 ioctl_ms=1.631 unpack_wait_ms=0.019
+WhisperLinear m=1500 k=1536 n=384 projection=2.43091 bias_residual=0.10825
+WhisperNorm norm=0.17025
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.713 pack_ms=0.142 ioctl_ms=0.444 unpack_wait_ms=0.031
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.06967 qkv=0.22850 head_copy=0.18125 head=2.69399 merge=0.26191 out=0.71915 residual=0.13708 tiles=18
+WhisperNorm norm=0.26783
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06462 submit=0.52091 residual=0.11108
+WhisperNorm norm=0.14350
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.693 pack_ms=0.141 ioctl_ms=0.434 unpack_wait_ms=0.036
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06141 qkv=0.21283 head_copy=0.16208 head=2.70016 merge=0.20287 out=0.69857 residual=0.13346 tiles=18
+WhisperNorm norm=0.26862
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06546 submit=0.51553 residual=0.11229
+WhisperNorm norm=0.26779
+Whisper body_ms=51.369 host_attention_ms=14.837 register_attention_ms=12.795 register_ffn_ms=1.394 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.32 ms
+whisper_print_timings:   sample time =   108.72 ms /     1 runs (   108.72 ms per run)
+whisper_print_timings:   encode time =    66.31 ms /     1 runs (    66.31 ms per run)
+whisper_print_timings:   decode time =   599.84 ms /   219 runs (     2.74 ms per run)
+whisper_print_timings:   batchd time =     4.65 ms /     2 runs (     2.33 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   785.62 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.964 pack_ms=0.262 ioctl_ms=0.657 unpack_wait_ms=0.036
+WhisperLinear m=3000 k=240 n=384 projection=0.97290 gelu=0.78803
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.768 pack_ms=0.470 ioctl_ms=1.277 unpack_wait_ms=0.013
+WhisperLinear m=1500 k=1152 n=384 projection=1.77743 gelu=0.21816
+WhisperNorm norm=0.16575
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.517 pack_ms=0.178 ioctl_ms=1.290 unpack_wait_ms=0.042
+WhisperLinear m=1500 k=384 n=1152 projection=1.52097 bias_residual=0.11417
+WhisperTiles qk_avg=6.01364 softmax_avg=2.35851 av_avg=6.12459
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.648 pack_ms=0.157 ioctl_ms=0.446 unpack_wait_ms=0.040
+WhisperLinear m=1500 k=384 n=384 projection=0.65257 bias_residual=0.07266
+WhisperNorm norm=0.26904
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.982 pack_ms=0.158 ioctl_ms=1.738 unpack_wait_ms=0.079
+WhisperLinear m=1500 k=384 n=1536 projection=1.98938 gelu=0.80061
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.238 pack_ms=0.552 ioctl_ms=1.658 unpack_wait_ms=0.019
+WhisperLinear m=1500 k=1536 n=384 projection=2.24521 bias_residual=0.11329
+WhisperNorm norm=0.14241
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.667 pack_ms=0.157 ioctl_ms=0.466 unpack_wait_ms=0.039
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06946 qkv=0.22745 head_copy=0.17491 head=2.71753 merge=0.25941 out=0.67320 residual=0.13479 tiles=18
+WhisperNorm norm=0.14362
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.955 pack_ms=0.173 ioctl_ms=1.697 unpack_wait_ms=0.076
+WhisperLinear m=1500 k=384 n=1536 projection=1.96417 gelu=0.80153
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.187 pack_ms=0.541 ioctl_ms=1.616 unpack_wait_ms=0.023
+WhisperLinear m=1500 k=1536 n=384 projection=2.19188 bias_residual=0.09612
+WhisperNorm norm=0.26799
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.645 pack_ms=0.149 ioctl_ms=0.447 unpack_wait_ms=0.045
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.08279 qkv=0.21679 head_copy=0.17587 head=2.69899 merge=0.25246 out=0.64970 residual=0.13379 tiles=18
+WhisperNorm norm=0.14446
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06350 submit=0.55595 residual=0.11642
+WhisperNorm norm=0.17416
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.618 pack_ms=0.144 ioctl_ms=0.435 unpack_wait_ms=0.036
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06108 qkv=0.22237 head_copy=0.15796 head=2.70295 merge=0.21979 out=0.62249 residual=0.13221 tiles=18
+WhisperNorm norm=0.14354
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06250 submit=0.52528 residual=0.09625
+WhisperNorm norm=0.18304
+Whisper body_ms=48.952 host_attention_ms=14.651 register_attention_ms=12.597 register_ffn_ms=1.427 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.20 ms
+whisper_print_timings:   sample time =    88.81 ms /     1 runs (    88.81 ms per run)
+whisper_print_timings:   encode time =    72.31 ms /     1 runs (    72.31 ms per run)
+whisper_print_timings:   decode time =   597.23 ms /   219 runs (     2.73 ms per run)
+whisper_print_timings:   batchd time =     4.57 ms /     2 runs (     2.28 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   768.88 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.972 pack_ms=0.273 ioctl_ms=0.657 unpack_wait_ms=0.035
+WhisperLinear m=3000 k=240 n=384 projection=0.98006 gelu=0.41962
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.789 pack_ms=0.484 ioctl_ms=1.283 unpack_wait_ms=0.014
+WhisperLinear m=1500 k=1152 n=384 projection=1.79559 gelu=0.40299
+WhisperNorm norm=0.16800
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.532 pack_ms=0.180 ioctl_ms=1.299 unpack_wait_ms=0.045
+WhisperLinear m=1500 k=384 n=1152 projection=1.53556 bias_residual=0.18970
+WhisperTiles qk_avg=6.02211 softmax_avg=2.36837 av_avg=6.12986
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.654 pack_ms=0.159 ioctl_ms=0.450 unpack_wait_ms=0.038
+WhisperLinear m=1500 k=384 n=384 projection=0.66053 bias_residual=0.09012
+WhisperNorm norm=0.26816
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.974 pack_ms=0.159 ioctl_ms=1.728 unpack_wait_ms=0.079
+WhisperLinear m=1500 k=384 n=1536 projection=1.98088 gelu=1.39943
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.398 pack_ms=0.673 ioctl_ms=1.685 unpack_wait_ms=0.023
+WhisperLinear m=1500 k=1536 n=384 projection=2.40550 bias_residual=0.10391
+WhisperNorm norm=0.26625
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.635 pack_ms=0.137 ioctl_ms=0.449 unpack_wait_ms=0.044
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06937 qkv=0.23366 head_copy=0.17125 head=2.75262 merge=0.26941 out=0.64324 residual=0.12066 tiles=18
+WhisperNorm norm=0.27129
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.949 pack_ms=0.168 ioctl_ms=1.675 unpack_wait_ms=0.096
+WhisperLinear m=1500 k=384 n=1536 projection=1.95567 gelu=1.57585
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.272 pack_ms=0.585 ioctl_ms=1.654 unpack_wait_ms=0.021
+WhisperLinear m=1500 k=1536 n=384 projection=2.27987 bias_residual=0.09658
+WhisperNorm norm=0.13837
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.614 pack_ms=0.133 ioctl_ms=0.444 unpack_wait_ms=0.032
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.06233 qkv=0.22512 head_copy=0.18029 head=2.73991 merge=0.27641 out=0.61961 residual=0.13354 tiles=18
+WhisperNorm norm=0.14262
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06812 submit=0.50095 residual=0.09679
+WhisperNorm norm=0.30662
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.623 pack_ms=0.142 ioctl_ms=0.438 unpack_wait_ms=0.038
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06121 qkv=0.21095 head_copy=0.15991 head=2.70099 merge=0.21979 out=0.63116 residual=0.13721 tiles=18
+WhisperNorm norm=0.17158
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06217 submit=0.48816 residual=0.09696
+WhisperNorm norm=0.17287
+Whisper body_ms=50.709 host_attention_ms=14.679 register_attention_ms=12.629 register_ffn_ms=1.317 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.21 ms
+whisper_print_timings:   sample time =    88.84 ms /     1 runs (    88.84 ms per run)
+whisper_print_timings:   encode time =    65.33 ms /     1 runs (    65.33 ms per run)
+whisper_print_timings:   decode time =   588.34 ms /   219 runs (     2.69 ms per run)
+whisper_print_timings:   batchd time =     4.64 ms /     2 runs (     2.32 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   753.15 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.967 pack_ms=0.262 ioctl_ms=0.659 unpack_wait_ms=0.037
+WhisperLinear m=3000 k=240 n=384 projection=0.97457 gelu=0.42224
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.771 pack_ms=0.474 ioctl_ms=1.276 unpack_wait_ms=0.014
+WhisperLinear m=1500 k=1152 n=384 projection=1.77888 gelu=0.22000
+WhisperNorm norm=0.16270
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.522 pack_ms=0.174 ioctl_ms=1.293 unpack_wait_ms=0.046
+WhisperLinear m=1500 k=384 n=1152 projection=1.52560 bias_residual=0.11050
+WhisperTiles qk_avg=5.98493 softmax_avg=2.35786 av_avg=6.14354
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.649 pack_ms=0.158 ioctl_ms=0.451 unpack_wait_ms=0.034
+WhisperLinear m=1500 k=384 n=384 projection=0.65582 bias_residual=0.09162
+WhisperNorm norm=0.27149
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.971 pack_ms=0.181 ioctl_ms=1.711 unpack_wait_ms=0.070
+WhisperLinear m=1500 k=384 n=1536 projection=1.97876 gelu=0.81478
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.217 pack_ms=0.542 ioctl_ms=1.646 unpack_wait_ms=0.020
+WhisperLinear m=1500 k=1536 n=384 projection=2.22358 bias_residual=0.09329
+WhisperNorm norm=0.27220
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.628 pack_ms=0.144 ioctl_ms=0.443 unpack_wait_ms=0.036
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06992 qkv=0.22495 head_copy=0.18412 head=2.70716 merge=0.26391 out=0.63336 residual=0.12016 tiles=18
+WhisperNorm norm=0.26199
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.927 pack_ms=0.164 ioctl_ms=1.663 unpack_wait_ms=0.094
+WhisperLinear m=1500 k=384 n=1536 projection=1.93259 gelu=1.47664
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.277 pack_ms=0.593 ioctl_ms=1.653 unpack_wait_ms=0.021
+WhisperLinear m=1500 k=1536 n=384 projection=2.28696 bias_residual=0.10504
+WhisperNorm norm=0.26808
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.643 pack_ms=0.146 ioctl_ms=0.454 unpack_wait_ms=0.039
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.06708 qkv=0.23662 head_copy=0.18683 head=2.72849 merge=0.26945 out=0.65053 residual=0.13658 tiles=18
+WhisperNorm norm=0.29549
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06375 submit=0.52462 residual=0.11225
+WhisperNorm norm=0.20250
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.623 pack_ms=0.142 ioctl_ms=0.435 unpack_wait_ms=0.041
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06125 qkv=0.22237 head_copy=0.16354 head=2.72162 merge=0.22916 out=0.62811 residual=0.11850 tiles=18
+WhisperNorm norm=0.17975
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06379 submit=0.51674 residual=0.10254
+WhisperNorm norm=0.31049
+Whisper body_ms=49.903 host_attention_ms=14.659 register_attention_ms=12.634 register_ffn_ms=1.387 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.21 ms
+whisper_print_timings:   sample time =    88.86 ms /     1 runs (    88.86 ms per run)
+whisper_print_timings:   encode time =    64.62 ms /     1 runs (    64.62 ms per run)
+whisper_print_timings:   decode time =   589.49 ms /   219 runs (     2.69 ms per run)
+whisper_print_timings:   batchd time =     4.42 ms /     2 runs (     2.21 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   753.38 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.965 pack_ms=0.265 ioctl_ms=0.657 unpack_wait_ms=0.034
+WhisperLinear m=3000 k=240 n=384 projection=0.97311 gelu=0.80582
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.821 pack_ms=0.503 ioctl_ms=1.295 unpack_wait_ms=0.015
+WhisperLinear m=1500 k=1152 n=384 projection=1.82767 gelu=0.24149
+WhisperNorm norm=0.16621
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.526 pack_ms=0.183 ioctl_ms=1.293 unpack_wait_ms=0.042
+WhisperLinear m=1500 k=384 n=1152 projection=1.52972 bias_residual=0.19158
+WhisperTiles qk_avg=6.05876 softmax_avg=2.37430 av_avg=6.45996
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.662 pack_ms=0.160 ioctl_ms=0.458 unpack_wait_ms=0.038
+WhisperLinear m=1500 k=384 n=384 projection=0.66582 bias_residual=0.11700
+WhisperNorm norm=0.26620
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.948 pack_ms=0.164 ioctl_ms=1.698 unpack_wait_ms=0.077
+WhisperLinear m=1500 k=384 n=1536 projection=1.95771 gelu=0.79811
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.269 pack_ms=0.567 ioctl_ms=1.670 unpack_wait_ms=0.020
+WhisperLinear m=1500 k=1536 n=384 projection=2.27483 bias_residual=0.11033
+WhisperNorm norm=0.14187
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.657 pack_ms=0.151 ioctl_ms=0.462 unpack_wait_ms=0.039
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06650 qkv=0.22883 head_copy=0.17412 head=2.78191 merge=0.27708 out=0.66261 residual=0.13950 tiles=18
+WhisperNorm norm=0.28166
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.982 pack_ms=0.206 ioctl_ms=1.692 unpack_wait_ms=0.076
+WhisperLinear m=1500 k=384 n=1536 projection=1.99055 gelu=0.80019
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.333 pack_ms=0.569 ioctl_ms=1.674 unpack_wait_ms=0.022
+WhisperLinear m=1500 k=1536 n=384 projection=2.33937 bias_residual=0.12792
+WhisperNorm norm=0.26754
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.638 pack_ms=0.141 ioctl_ms=0.452 unpack_wait_ms=0.040
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.06271 qkv=0.22770 head_copy=0.17016 head=2.73057 merge=0.27912 out=0.64236 residual=0.13404 tiles=18
+WhisperNorm norm=0.13920
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06712 submit=0.52236 residual=0.11141
+WhisperNorm norm=0.14308
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.625 pack_ms=0.135 ioctl_ms=0.452 unpack_wait_ms=0.032
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06087 qkv=0.22458 head_copy=0.16675 head=2.75828 merge=0.23920 out=0.63161 residual=0.14087 tiles=18
+WhisperNorm norm=0.14275
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06241 submit=0.52032 residual=0.11137
+WhisperNorm norm=0.25458
+Whisper body_ms=51.208 host_attention_ms=16.022 register_attention_ms=12.811 register_ffn_ms=1.399 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.24 ms
+whisper_print_timings:   sample time =    88.83 ms /     1 runs (    88.83 ms per run)
+whisper_print_timings:   encode time =    65.96 ms /     1 runs (    65.96 ms per run)
+whisper_print_timings:   decode time =   592.49 ms /   219 runs (     2.71 ms per run)
+whisper_print_timings:   batchd time =     4.47 ms /     2 runs (     2.24 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   757.74 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.963 pack_ms=0.268 ioctl_ms=0.653 unpack_wait_ms=0.033
+WhisperLinear m=3000 k=240 n=384 projection=0.96940 gelu=0.78599
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.807 pack_ms=0.490 ioctl_ms=1.293 unpack_wait_ms=0.016
+WhisperLinear m=1500 k=1152 n=384 projection=1.81426 gelu=0.22508
+WhisperNorm norm=0.16412
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.572 pack_ms=0.187 ioctl_ms=1.324 unpack_wait_ms=0.053
+WhisperLinear m=1500 k=384 n=1152 projection=1.57955 bias_residual=0.20312
+WhisperTiles qk_avg=6.05690 softmax_avg=2.36192 av_avg=6.11712
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.659 pack_ms=0.169 ioctl_ms=0.450 unpack_wait_ms=0.036
+WhisperLinear m=1500 k=384 n=384 projection=0.66386 bias_residual=0.07337
+WhisperNorm norm=0.27112
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.959 pack_ms=0.159 ioctl_ms=1.717 unpack_wait_ms=0.075
+WhisperLinear m=1500 k=384 n=1536 projection=1.96771 gelu=1.41547
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.261 pack_ms=0.582 ioctl_ms=1.633 unpack_wait_ms=0.037
+WhisperLinear m=1500 k=1536 n=384 projection=2.26858 bias_residual=0.09279
+WhisperNorm norm=0.26725
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.648 pack_ms=0.164 ioctl_ms=0.444 unpack_wait_ms=0.034
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06679 qkv=0.22662 head_copy=0.16987 head=2.68470 merge=0.24624 out=0.65265 residual=0.13396 tiles=18
+WhisperNorm norm=0.14396
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.900 pack_ms=0.156 ioctl_ms=1.663 unpack_wait_ms=0.073
+WhisperLinear m=1500 k=384 n=1536 projection=1.90551 gelu=0.81219
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.192 pack_ms=0.532 ioctl_ms=1.629 unpack_wait_ms=0.021
+WhisperLinear m=1500 k=1536 n=384 projection=2.19992 bias_residual=0.09946
+WhisperNorm norm=0.24608
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.629 pack_ms=0.142 ioctl_ms=0.441 unpack_wait_ms=0.040
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.07250 qkv=0.22683 head_copy=0.17583 head=2.73991 merge=0.25966 out=0.63578 residual=0.11892 tiles=18
+WhisperNorm norm=0.20558
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06200 submit=0.52232 residual=0.09704
+WhisperNorm norm=0.16812
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.654 pack_ms=0.150 ioctl_ms=0.453 unpack_wait_ms=0.045
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.05975 qkv=0.20979 head_copy=0.17375 head=2.73658 merge=0.26320 out=0.65932 residual=0.13500 tiles=18
+WhisperNorm norm=0.14396
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06200 submit=0.51891 residual=0.11283
+WhisperNorm norm=0.14229
+Whisper body_ms=50.038 host_attention_ms=14.717 register_attention_ms=12.659 register_ffn_ms=1.379 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.22 ms
+whisper_print_timings:   sample time =    88.82 ms /     1 runs (    88.82 ms per run)
+whisper_print_timings:   encode time =    64.86 ms /     1 runs (    64.86 ms per run)
+whisper_print_timings:   decode time =   588.47 ms /   219 runs (     2.69 ms per run)
+whisper_print_timings:   batchd time =     4.45 ms /     2 runs (     2.23 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   752.61 ms
+KDM M=3000 K=256 N=384 submits=6 total_ms=0.961 pack_ms=0.267 ioctl_ms=0.652 unpack_wait_ms=0.034
+WhisperLinear m=3000 k=240 n=384 projection=0.96823 gelu=0.41933
+KDM M=1500 K=1152 N=384 submits=6 total_ms=1.780 pack_ms=0.471 ioctl_ms=1.285 unpack_wait_ms=0.016
+WhisperLinear m=1500 k=1152 n=384 projection=1.78572 gelu=0.39879
+WhisperNorm norm=0.16262
+KDM M=1500 K=384 N=1152 submits=6 total_ms=1.542 pack_ms=0.177 ioctl_ms=1.307 unpack_wait_ms=0.050
+WhisperLinear m=1500 k=384 n=1152 projection=1.54610 bias_residual=0.18979
+WhisperTiles qk_avg=6.03710 softmax_avg=2.35171 av_avg=6.17420
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.647 pack_ms=0.151 ioctl_ms=0.454 unpack_wait_ms=0.036
+WhisperLinear m=1500 k=384 n=384 projection=0.65241 bias_residual=0.06908
+WhisperNorm norm=0.27166
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.951 pack_ms=0.149 ioctl_ms=1.722 unpack_wait_ms=0.072
+WhisperLinear m=1500 k=384 n=1536 projection=1.95709 gelu=1.42681
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.163 pack_ms=0.534 ioctl_ms=1.601 unpack_wait_ms=0.020
+WhisperLinear m=1500 k=1536 n=384 projection=2.16971 bias_residual=0.09700
+WhisperNorm norm=0.18283
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.633 pack_ms=0.157 ioctl_ms=0.440 unpack_wait_ms=0.032
+WhisperRegister layer=1 d=384 kind=attention qkv_copy=0.06942 qkv=0.22487 head_copy=0.17537 head=2.68558 merge=0.25020 out=0.63795 residual=0.13508 tiles=18
+WhisperNorm norm=0.13871
+KDM M=1500 K=384 N=1536 submits=6 total_ms=1.892 pack_ms=0.168 ioctl_ms=1.644 unpack_wait_ms=0.072
+WhisperLinear m=1500 k=384 n=1536 projection=1.89663 gelu=0.80157
+KDM M=1500 K=1536 N=384 submits=6 total_ms=2.222 pack_ms=0.554 ioctl_ms=1.638 unpack_wait_ms=0.021
+WhisperLinear m=1500 k=1536 n=384 projection=2.23129 bias_residual=0.11567
+WhisperNorm norm=0.26704
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.617 pack_ms=0.143 ioctl_ms=0.438 unpack_wait_ms=0.033
+WhisperRegister layer=2 d=384 kind=attention qkv_copy=0.07029 qkv=0.22695 head_copy=0.17379 head=2.71378 merge=0.25191 out=0.62095 residual=0.13491 tiles=18
+WhisperNorm norm=0.26991
+WhisperRegister layer=2 d=384 kind=ffn copy=0.06266 submit=0.51099 residual=0.09571
+WhisperNorm norm=0.18287
+KDM M=1500 K=384 N=384 submits=3 total_ms=0.616 pack_ms=0.134 ioctl_ms=0.438 unpack_wait_ms=0.040
+WhisperRegister layer=3 d=384 kind=attention qkv_copy=0.06108 qkv=0.22345 head_copy=0.16191 head=2.70178 merge=0.20837 out=0.62032 residual=0.13354 tiles=18
+WhisperNorm norm=0.27408
+WhisperRegister layer=3 d=384 kind=ffn copy=0.06454 submit=0.51820 residual=0.11158
+WhisperNorm norm=0.14195
+Whisper body_ms=49.574 host_attention_ms=14.740 register_attention_ms=12.493 register_ffn_ms=1.370 apple_attention_ms=0.000 apple_ffn_ms=0.000
+
+whisper_print_timings:     load time =    38.37 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =     5.21 ms
+whisper_print_timings:   sample time =    88.79 ms /     1 runs (    88.79 ms per run)
+whisper_print_timings:   encode time =    66.36 ms /     1 runs (    66.36 ms per run)
+whisper_print_timings:   decode time =   593.57 ms /   219 runs (     2.71 ms per run)
+whisper_print_timings:   batchd time =     4.45 ms /     2 runs (     2.22 ms per run)
+whisper_print_timings:   prompt time =     0.00 ms /     1 runs (     0.00 ms per run)
+whisper_print_timings:    total time =   759.11 ms
+FreeANE dispatch: 7 completed submissions
+FreeANE native: 539 device submissions
+FreeANE attention: 21 completed blocks
+FreeANE segment FFN: 14 completed blocks
+init 58.49 vocab 51864
+history 0
+history 1 843
+history 2 843 523
+history 3 843 523 716
+history 4 843 523 716 314
+history 5 843 523 716 314 11
+history 6 843 523 716 314 11 2253
+history 7 843 523 716 314 11 2253 30
+history 8 843 523 716 314 11 2253 30 843
+history 9 843 523 716 314 11 2253 30 843 314
+history 10 843 523 716 314 11 2253 30 843 314 11
+history 11 843 523 716 314 11 2253 30 843 314 11 314
+history 12 843 523 716 314 11 2253 30 843 314 11 314 11
+history 13 843 523 716 314 11 2253 30 843 314 11 314 11 314
+history 14 843 523 716 314 11 2253 30 843 314 11 314 11 314 11
+history 15 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314
+history 16 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11
+history 17 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314
+history 18 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11
+history 19 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314
+history 20 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11
+history 21 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 22 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 23 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 24 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 25 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 26 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 27 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 28 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 29 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 30 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 31 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 32 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 33 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 34 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 35 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 36 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 37 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 38 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 39 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 40 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 41 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 42 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 43 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 44 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 45 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 46 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 47 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 48 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 49 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 50 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 51 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 52 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 53 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 54 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 55 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 56 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 57 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 58 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 59 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 60 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 61 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 62 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 63 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 64 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 65 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 66 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 67 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 68 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 69 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 70 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 71 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 72 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 73 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 74 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 75 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 76 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 77 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 78 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 79 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 80 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 81 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 82 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 83 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 84 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 85 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 86 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 87 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 88 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 89 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 90 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 91 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 92 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 93 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 94 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 95 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 96 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 97 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 98 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 99 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 100 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 101 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 102 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 103 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 104 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 105 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 106 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 107 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 108 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 109 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 110 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 111 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 112 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 113 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 114 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 115 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 116 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 117 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 118 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 119 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 120 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 121 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 122 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 123 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 124 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 125 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 126 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 127 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 128 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 129 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 130 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 131 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 132 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 133 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 134 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 135 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 136 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 137 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 138 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 139 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 140 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 141 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 142 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 143 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 144 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 145 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 146 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 147 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 148 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 149 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 150 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 151 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 152 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 153 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 154 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 155 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 156 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 157 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 158 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 159 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 160 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 161 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 162 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 163 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 164 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 165 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 166 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 167 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 168 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 169 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 170 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 171 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 172 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 173 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 174 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 175 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 176 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 177 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 178 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 179 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 180 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 181 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 182 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 183 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 184 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 185 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 186 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 187 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 188 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 189 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 190 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 191 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 192 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 193 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 194 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 195 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 196 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 197 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 198 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 199 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 200 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 201 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 202 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 203 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 204 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 205 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 206 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 207 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 208 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 209 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 210 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 211 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 212 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 213 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 214 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 215 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 216 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 217 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+history 218 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11
+history 219 843 523 716 314 11 2253 30 843 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314 11 314
+run 785.618  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 768.883  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 753.154  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 753.383  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 757.741  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 752.615  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,
+run 759.113  And so am I, America? And I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I,

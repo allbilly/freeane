@@ -1,13 +1,12 @@
 # Chained-head ERANGE — offline identification
 
-Device wedged (refcount 1); no hardware submissions were run for this
+Last capture ended wedged; no hardware submissions were run for this
 investigation. All evidence below is offline: FreeANE generators,
 the driver source, and the kernel IOMMU/DART source in `/home/asahi/linux`.
 
 ## Symptom
 
-Double-confirmed `--chain-head` (69 tasks) on both the Dec 21 and the
-Dec 29 (`3b11b3f`) drivers:
+Double-confirmed `--chain-head` (69 tasks) across multiple boots (driver selection corrected below):
 
 ```
 FreeANE register submit: Numerical result out of range
@@ -63,33 +62,6 @@ and 22 only) are correct; task offsets are monotonic. The only
 differences from the single-tile program are the tile-boundary
 header fields and the bank 6/7 tile offsets.
 
-## Candidates (unproven without a kernel log)
-
-1. **Driver drain masking (defensive, likely):** `ane_dart_faulted()`
-   reads the unmasked 64-bit DART error address, while the kernel
-   masks IOVAs with `dart_domain->mask` (ias = 32). The driver drain
-   does not mask before `ane_dart_scratch_slot`'s vm-window check, so
-   a fault IOVA with `addr_hi` set (or not an absolute IOVA) becomes
-   `-ERANGE` + wedge instead of a contained fault.
-2. **FreeANE tile-boundary header (candidate):** tile-first tasks
-   23 and 46 have `header[2] = 1024` where the single-tile first task
-   has `1032` (bit 3). The only other changes are the bank 6/7
-   tile offsets on locals 4/22.
-
-`dmesg` is not readable here (`Operation not permitted`), so the
-fault bank/status/IOVA are unknown. `--chain-head` stays hard-disabled
-in `scripts/ci_fused.py` until a reboot with sudo captures the kernel
-log for one double-confirmed attempt, or the drain masking is fixed
-and retested with a passing baseline gate.
-
-Prepared next step (verified offline, hardware blocked on sudo/reboot):
-`scripts/chained-head-capture.sh` — pre/post `sudo dmesg`, baseline gate
-(`0 bad of 18432`), hybrid `--strict` control, then exactly one
-diagnostic `--chain-head` attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`
-(the only exception to the hard-disable; `ci_fused` still sets both
-`FREEANE_H13G_CHAIN_HEAD` and `_CONFIRM`). Output lands in
-`docs/results/chained-head-capture-<timestamp>/`.
-
 ## Captured evidence (2026-12-30 00:47)
 
 Baseline gate passed (`0 bad of 18432`), hybrid `--strict` control passed
@@ -99,31 +71,73 @@ Baseline gate passed (`0 bad of 18432`), hybrid `--strict` control passed
 tm wedged: err=-34 finish=0x0 last_info=[0x3400000,0x5400000] (q4 nid=0x40 tasks=69)
 ```
 
-`err=-34` is `-ERANGE`, `finish=0x0` means no TM line completed, and
-`last_info` low byte is 0 (not `td_count-1 = 68`). The device wedged
-again; a reboot is required. The `DART drain failed` line was not in
-the diff, so the fault IOVA/status/bank are still not captured.
+`err=-34` is `-ERANGE`. Neither line reported the required final event
+`0x05400044` (NID 0x40, task 68). The last observed events do not
+identify the instruction or tile that caused the fault.
 
-## Decision: fix belongs in the driver drain
+## Second capture and driver identity correction (2026-12-30 01:13)
 
-`header[2]` bit 3 is a LogEvents mask and tile offsets are verified
-within mapped banks, so FreeANE's tile-boundary header is not the
-likely fault cause. The `-ERANGE` originates only in
-`ane_dart_drain_fault`, whose fault IOVA was read unmasked. Driver
-fix applied offline (`~/ane_driver/ane_dart.c`): mask the DART fault
-address to the T8020 32-bit IAS (`& 0xffffffff`), matching the kernel's
-`dart_domain->mask`. `make test` passes. Install + baseline gate +
-one diagnostic attempt (after reboot) is still required to prove it.
+The same wedge recurred after a passing baseline and hybrid control.
+The previous conclusion that IAS masking failed is withdrawn. The SHA
+checked after reboot belonged to a different file from the running module:
 
-## Second capture (2026-12-30 01:13, fixed driver)
+| Kernel 7.3.8+ location | SHA-256 prefix | GNU build ID |
+| --- | --- | --- |
+| `extra/ane.ko` (Dec 21, selected by `modinfo -n ane` and `modules.dep`) | `d14cb615` | `496a59e707d68e1bb6477d6da46b3610cf00cff8` |
+| `extra/ane/ane.ko` (matches local build) | `853972b2` | `7897ed7c35e3a3a2904971ef690d9f300ce12eda` |
 
-The masking fix was installed (SHA `853972b…`, differs from
-`b240785f…`), baseline passed, and the diagnostic attempt wedged
-identically: `err=-34 finish=0x0 last_info=[0x3400000,0x5400000]
-tasks=69`. **Masking is disproven** — the `-ERANGE` is not from
-`addr_hi`. Next step: `ane_dart_drain_fault` refuse path now logs at
-`dev_err` (`fault drain refused at %#llx: %d`, commit `8213e57`) so
-the next capture shows the fault IOVA and whether it is a
-`scratch_slot` range failure or an `iommu_map` PA failure. The device
-is wedged again; recover via unbind/bind, then reboot to install
-`8213e57`, baseline gate, one diagnostic attempt.
+`/sys/module/ane/notes/.note.gnu.build-id` matched the first row.
+Its `ane_dart_faulted` disassembly combines both address words and stores
+all 64 bits (`orr` at 0x2990, `str` at 0x2994). It lacks the `DART drain
+failed` format added by `3b11b3f`. This explains the missing log. Neither
+capture establishes that `6bcf2d0` ran. The ignored stream-15 NO_TTBR
+message was already in the pre-capture log; do not use it as the fault IOVA.
+
+## Verified driver capture (2026-12-30 01:40)
+
+`docs/results/chained-head-capture-20261230-0140/driver.txt` confirms
+the live build matched `e20a88d4…`. DART bank 0 reported `0x80000004`
+(T8020 NO_PTE), raw and masked IOVA `0x3e00`. The 16 KiB page starts at
+zero, below VM base `0x4000`. `stage=scratch_slot` refused it before
+mapping. Keep page zero protected. IAS masking cannot fix this fault.
+
+The old chain's only nonterminal tasks with `Bindings.te=0` were 22
+and 45. Their NextPointers were `0x3e00` and `0x7c00`. The first exactly
+matches the fault, consistent with fetching a relative offset without
+the BAR 0 base. The generator now sets bit 23 for every link instead
+of clearing it on every bank 7 output. Only bytes `0x3b22` and `0x7922`
+changed (XOR `0x80`). The regression test failed at task 22 before
+the change and passed after it.
+
+## Hardware validation (2026-12-30 01:44–01:45)
+
+After unbind/bind reclaimed eight mappings, the link fix allowed the
+chain to complete without a kernel fault. The 01:44 transcript failed:
+host FP16 pointers advanced by 65536 elements instead of 65536 bytes,
+skipping tile 1 and accessing beyond the allocation for tile 2.
+Using 32768 elements on both input and output fixed the transcript.
+
+`docs/results/chained-head-capture-20261230-0145/` records a clean
+baseline, empty kernel diff and strict pass for both paths. Chained
+encode/total was 64.47/148.83 ms versus 64.93/149.62 ms single-tile,
+both max NRMSE 0.3326%. Keep the default unchanged pending repeated
+performance measurements.
+
+## Next decisions
+
+1. For Whisper profiling, recover per [ane-recovery.md](ane-recovery.md),
+   gate, then use single-tile hybrid `--strict` with chaining disabled.
+   Stop on any fault. Keep this separate from the diagnostic session.
+2. The instrumented driver is installed. After recovery, verify the live build, then run only
+   `bash scripts/chained-head-capture.sh` for one gated attempt. Preserve
+   both dmesg snapshots. Never retry a failed submission.
+3. If drain still fails, compare the aligned IOVA and page size with the
+   actual VM window. Outside implicates `ane_dart_scratch_slot`; inside,
+   check `stage=reserve` vs `stage=iommu_map`. Compare `raw` and `iova`
+   in the first fault log to assess the IAS mask. Keep confinement intact. For a contained fault
+   (`-EIO`), stop as well: scratch data cannot validate output. Correlate
+   bank/status/IOVA with per-job mappings and offline task access ranges,
+   including strides and final bytes, before changing the generator.
+4. A clean run requires no DART fault, matching completion, and strict
+   numerical parity. Only then consider a separate gated performance study.
+   Masking can affect containment; it cannot explain the original bad access.

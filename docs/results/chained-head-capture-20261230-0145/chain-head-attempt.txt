@@ -1,0 +1,11 @@
+ggml-tiny.en-hybrid-chain-head cpu init ms 44.20
+cpu JFK: 25 rows, failed 0
+ggml-tiny.en-hybrid-chain-head registers init ms 58.82
+registers JFK: 25 rows, failed 0
+ggml-tiny.en-hybrid-chain-head registers init ms 67.04
+ggml-tiny.en-hybrid-chain-head cpu init ms 43.55
+ggml-tiny.en-hybrid-chain-head registers: total 148.83 ms, encode 64.47 ms, 1.85x CPU, max NRMSE 0.1630%
+ggml-tiny.en-hybrid-chain-head cpu: total 274.71 ms, encode 196.56 ms, 1.00x CPU, max NRMSE 0.0000%
+registers prefix: 8 rows, max 0.2098%, failed 0
+registers repeat: 47 rows, max 0.3326%, failed 0
+registers extra clips: 55 vectors, max NRMSE 0.3326%

@@ -4,18 +4,20 @@
 # baseline gate. Runs exactly one --chain-head attempt, then diffs
 # dmesg pre/post to capture fault bank/status/IOVA. Requires sudo
 # for dmesg (prompts for password once per capture).
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
+unset FREEANE_H13G_CHAIN_HEAD FREEANE_H13G_CHAIN_HEAD_CONFIRM FREEANE_CHAIN_HEAD_DIAGNOSTIC
 
 OUT="docs/results/chained-head-capture-$(date +%Y%m%d-%H%M)"
-mkdir -p "$OUT"
+mkdir "$OUT"
+bash scripts/check-ane-driver.sh | tee "$OUT/driver.txt"
 
 # 1. Pre-attempt dmesg snapshot.
 sudo dmesg > "$OUT/dmesg-pre.txt"
 
 # 2. Baseline gate: must be exactly 0 bad of 18432.
 FREEANE_CHAIN_SUBMIT_CONFIRM=1 build/chain_probe 1 --submit | tee "$OUT/baseline.txt"
-grep -q '0 bad of 18432' "$OUT/baseline.txt" || { echo "baseline gate failed; aborting"; exit 1; }
+grep -q 'output: 0 bad of 18432$' "$OUT/baseline.txt" || { echo "baseline gate failed; aborting"; exit 1; }
 
 # 3. Hybrid --strict control (single-tile). Must pass before the attempt.
 LD_LIBRARY_PATH="$PWD/.ci/blas/usr/lib64" OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 \
@@ -44,7 +46,8 @@ OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 ~/ane/.venv/bin/python scripts/ci_fused.p
   --blas .ci/fused-plugins/bin/libggml-blas.so \
   --registers --register-component hybrid --chain-head --strict \
   > "$OUT/chain-head-attempt.txt" 2>&1
-echo "chain-head attempt exit: $?"
+rc=$?
+echo "chain-head attempt exit: $rc"
 set -e
 
 # 5. Post-attempt dmesg snapshot and diff.
@@ -53,3 +56,4 @@ diff "$OUT/dmesg-pre.txt" "$OUT/dmesg-post.txt" > "$OUT/dmesg-diff.txt" || true
 grep -E 'tm wedged|iommu_map_sgtable|DART drain|DART fault|fault|ERANGE|Numerical|attention failed' \
   "$OUT/dmesg-diff.txt" > "$OUT/fault-evidence.txt" || true
 echo "Captured in $OUT/ (fault-evidence.txt, dmesg-diff.txt, chain-head-attempt.txt)."
+exit "$rc"
