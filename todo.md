@@ -4,11 +4,14 @@ Register field layouts are candidate-decoded and pending Asahi hardware
 proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
-Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `f65b8a9`): offline
-harness and encoder overrides are done and CTest-verified. Hardware
-submissions are blocked: `sudo -n true` returns
-`sudo: a password is required`, so no driver reload is possible and the
-baseline gate has not been re-run. No register mutation was submitted.
+Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `cbc263a`): offline
+harness and encoder overrides are done and CTest-verified; the baseline
+gate passed after reboot (0 bad of 18432) and `reg_probe` identity
+submit passed. Asahi hybrid measured 64.00/148.12 ms (strict pass,
+max 0.3326%); full registers measured 51.77/137.56 ms but fail strict
+on one repeat vector (0.9760%). `sudo -n true` still returns
+`sudo: a password is required`, so no driver reload is possible. No
+register mutation has been submitted.
 
 ## Prerequisites
 
@@ -57,9 +60,23 @@ baseline gate has not been re-run. No register mutation was submitted.
 
 ## Whisper speed parity (runtime, separate track)
 
+- [ ] Collect a detailed macOS `blocks` timing profile (not yet done).
+      Pulled evidence is only the detailed host-attention profile
+      (`docs/results/whisper-macos-tiny-host.csv`: encode 70.31, body
+      65.01, host attention 35.13) plus the `blocks` summary
+      28.94/83.72 ms in `docs/whisper-parity-plan.md`. The
+      host-attention profile is not enough: `blocks` moves attention
+      and late FFNs to ANE, changing the stage mix. Need a per-stage
+      `blocks` breakdown on an M1 macOS machine, same protocol as the
+      Asahi profile: ANE attention/FFN per block, host projections
+      (conv + FFN blocks 0–1), LayerNorm, GELU, bias/residual,
+      intermediate transfers, outside-body cross-K/V, decode, and
+      submission overhead, with `--strict` pass recorded. Until then,
+      Asahi fusion choices are guided only by the summary and the
+      host-attention profile.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Blocked on an M1 macOS
-      machine (Asahi hybrid already validated, 66.66/150.63 ms).
+      machine (Asahi hybrid already validated, 64.00/148.12 ms).
 - [ ] Pursue fewer intermediate materializations / accurate fusion
       across adjacent stages, preserving FP32-sensitive bias/residual
       placement. Blocked on the macOS `blocks` profile.
