@@ -186,8 +186,11 @@ def main():
     # Hard-disabled until offline investigation determines whether the
     # chained-head ERANGE fix belongs in FreeANE's bank allocation
     # (banks 6/7, 3x tile size) or in the driver (iommu_map_sgtable).
-    # The double confirmation alone did not prevent a wedge.
-    if args.chain_head:
+    # The double confirmation alone did not prevent a wedge. The only
+    # exception is a single diagnostic attempt via
+    # scripts/chained-head-capture.sh, which requires a passing
+    # baseline gate and a pre/post dmesg capture.
+    if args.chain_head and os.environ.get("FREEANE_CHAIN_HEAD_DIAGNOSTIC") != "1":
         parser.error("--chain-head is disabled until the chained-head ERANGE root cause is identified offline")
     if args.register_component and not args.registers:
         parser.error("--register-component requires --registers")

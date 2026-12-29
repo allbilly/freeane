@@ -81,3 +81,11 @@ fault bank/status/IOVA are unknown. `--chain-head` stays hard-disabled
 in `scripts/ci_fused.py` until a reboot with sudo captures the kernel
 log for one double-confirmed attempt, or the drain masking is fixed
 and retested with a passing baseline gate.
+
+Prepared next step (verified offline, hardware blocked on sudo/reboot):
+`scripts/chained-head-capture.sh` — pre/post `sudo dmesg`, baseline gate
+(`0 bad of 18432`), hybrid `--strict` control, then exactly one
+diagnostic `--chain-head` attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`
+(the only exception to the hard-disable; `ci_fused` still sets both
+`FREEANE_H13G_CHAIN_HEAD` and `_CONFIRM`). Output lands in
+`docs/results/chained-head-capture-<timestamp>/`.

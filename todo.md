@@ -211,7 +211,11 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       `-ERANGE` in `ane_dart_drain_fault`. Remaining candidates: driver
       drain IOVA masking (unmasked 64-bit error address) and FreeANE
       tile-first `header[2]` bit 3; fault bank/status/IOVA unknown
-      until a reboot with sudo captures `dmesg`.
+      until a reboot with sudo captures `dmesg`. Next step prepared:
+      `scripts/chained-head-capture.sh` (pre/post `sudo dmesg`,
+      baseline gate, hybrid `--strict` control, one diagnostic
+      `--chain-head` attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`);
+      blocked on user reboot + sudo password.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
