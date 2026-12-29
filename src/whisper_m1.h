@@ -55,21 +55,27 @@ inline void pack8_scaled(const float *x, int stride, float *dst, int k) {
         const float32x4_t s = vdupq_n_f32(0.125f);
         auto a = vmulq_f32(vld1q_f32(p),s), b = vmulq_f32(vld1q_f32(p+stride),s);
         auto c = vmulq_f32(vld1q_f32(p+2*stride),s), d = vmulq_f32(vld1q_f32(p+3*stride),s);
-        auto ab = vtrn1q_f32(a,b), ba = vtrn2q_f32(a,b);
-        auto cd = vtrn1q_f32(c,d), dc = vtrn2q_f32(c,d);
-        float *out = dst+j*8+i;
-        vst1q_f32(out,        vcombine_f32(vget_low_f32(ab),vget_low_f32(cd)));
-        vst1q_f32(out+8,     vcombine_f32(vget_low_f32(ba),vget_low_f32(dc)));
-        vst1q_f32(out+16,    vcombine_f32(vget_high_f32(ab),vget_high_f32(cd)));
-        vst1q_f32(out+24,    vcombine_f32(vget_high_f32(ba),vget_high_f32(dc)));
+        auto ac1 = vzip1q_f32(a,c), ac2 = vzip2q_f32(a,c);
+        auto bd1 = vzip1q_f32(b,d), bd2 = vzip2q_f32(b,d);
+        vst1q_f32(dst+j*8+i,     vzip1q_f32(ac1,bd1));
+        vst1q_f32(dst+(j+1)*8+i, vzip2q_f32(ac1,bd1));
+        vst1q_f32(dst+(j+2)*8+i, vzip1q_f32(ac2,bd2));
+        vst1q_f32(dst+(j+3)*8+i, vzip2q_f32(ac2,bd2));
     }
 }
 
 // Inputs are [time, Q|K|V, channel], q points to the head's first Q.
 inline void pack_kv(const float *q, int d, float *buf) {
     std::memset(buf+(padded-8)*head,0,8*head*sizeof(float));
-    for (int i=0;i<rows;i+=8)
+    // Full 8-row groups first; the last group holds only rows 1496-1499
+    // (rows 1500-1503 are padding and must stay zeroed), so write it scalar.
+    for (int i=0;i+8<=rows;i+=8)
         pack8_scaled(q+d+i*3*d, 3*d, buf+(i/8)*8*head, head);
+    for (int i=rows-(rows%8);i<rows;++i) {
+        const float *k = q+d+i*3*d;
+        for (int j=0;j<head;++j)
+            buf[(i/8)*8*head+j*8+i%8] = k[j]*0.125f;
+    }
     for (int i=0;i<rows;++i)
         for (int j=0;j<head;j+=8)
             std::memcpy(buf+padded*head+j*rows+i*8,q+2*d+i*3*d+j,8*sizeof(float));
