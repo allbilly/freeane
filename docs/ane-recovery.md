@@ -6,8 +6,11 @@ until reload; multi-pass linked TileDMA submissions are decode-only.
 
 This procedure is for Asahi Linux (kernel `7.3.8+`, T8103). It needs
 privileged access; on this machine `sudo -n true` returns
-`sudo: a password is required`, so the steps below have not been
-executed here and the installed driver is the previous version.
+`sudo: a password is required`, so sudo steps must be run by the user
+with a password. The unbind/bind recovery below was executed and
+proven on 2026-12-30 (see `Unbind/bind recovery`); the currently
+loaded driver is still the pre-fix build `b240785f…` (drain fix
+`6bcf2d0` is committed but not installed).
 
 ## Health check (no submission)
 
