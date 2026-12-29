@@ -48,16 +48,31 @@ inline void gemm(const float *a, const float *b, float *dst, int stride) {
     }
 }
 
+// Transpose eight rows into [col][row] layout, scaling by 0.125.
+inline void pack8_scaled(const float *x, int stride, float *dst, int k) {
+    for (int i=0;i<8;i+=4) for (int j=0;j<k;j+=4) {
+        const float *p = x+i*stride+j;
+        const float32x4_t s = vdupq_n_f32(0.125f);
+        auto a = vmulq_f32(vld1q_f32(p),s), b = vmulq_f32(vld1q_f32(p+stride),s);
+        auto c = vmulq_f32(vld1q_f32(p+2*stride),s), d = vmulq_f32(vld1q_f32(p+3*stride),s);
+        auto ab = vtrn1q_f32(a,b), ba = vtrn2q_f32(a,b);
+        auto cd = vtrn1q_f32(c,d), dc = vtrn2q_f32(c,d);
+        float *out = dst+j*8+i;
+        vst1q_f32(out,        vcombine_f32(vget_low_f32(ab),vget_low_f32(cd)));
+        vst1q_f32(out+8,     vcombine_f32(vget_low_f32(ba),vget_low_f32(dc)));
+        vst1q_f32(out+16,    vcombine_f32(vget_high_f32(ab),vget_high_f32(cd)));
+        vst1q_f32(out+24,    vcombine_f32(vget_high_f32(ba),vget_high_f32(dc)));
+    }
+}
+
 // Inputs are [time, Q|K|V, channel], q points to the head's first Q.
 inline void pack_kv(const float *q, int d, float *buf) {
     std::memset(buf+(padded-8)*head,0,8*head*sizeof(float));
-    for (int i=0;i<rows;++i) {
-        const float *k = q+d+i*3*d;
-        for (int j=0;j<head;++j)
-            buf[(i/8)*8*head+j*8+i%8] = k[j]*0.125f;
+    for (int i=0;i<rows;i+=8)
+        pack8_scaled(q+d+i*3*d, 3*d, buf+(i/8)*8*head, head);
+    for (int i=0;i<rows;++i)
         for (int j=0;j<head;j+=8)
-            std::memcpy(buf+padded*head+j*rows+i*8,k+d+j,8*sizeof(float));
-    }
+            std::memcpy(buf+padded*head+j*rows+i*8,q+2*d+i*3*d+j,8*sizeof(float));
 }
 
 inline void qk(const float *q, int stride, float *buf) {

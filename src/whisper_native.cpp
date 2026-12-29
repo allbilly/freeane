@@ -342,7 +342,8 @@ void attention_tiles(const Vec & qkv, int d, Vec & y, Vec & scratch) {
 }
 void attention(const Vec & qkv, int d, Vec & y, Vec & scratch) {
 #if defined(__aarch64__) && !defined(__APPLE__)
-    if (d == 384) return attention_tiles<true>(qkv,d,y,scratch);
+    if (d == 384 && !std::getenv("HOST_UNPACKED"))
+        return attention_tiles<true>(qkv,d,y,scratch);
 #endif
     attention_tiles<false>(qkv,d,y,scratch);
 }
