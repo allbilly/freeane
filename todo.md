@@ -19,8 +19,10 @@ baseline gate has not been re-run. No register mutation was submitted.
 - [x] Recovery procedure first: driver reload, reboot fallback,
       `/dev/accel` health check. Documented in `docs/ane-recovery.md`;
       execution still needs sudo.
-- [ ] Baseline gate: `chain_probe 1 --submit` passes exactly (`bad=0`)
-      before any mutation. Blocked until recovery is exercised.
+- [x] Baseline gate: `chain_probe 1 --submit` passes exactly (`bad=0`)
+      before any mutation. Passed 2026-12-29 on kernel `7.3.8+` at
+      FreeANE `7a1b9e1` (submit 0.068 ms, 0 bad of 18432, after reboot);
+      `reg_probe` identity submit also passed (guard ok).
 
 ## Register naming / hardware proof (mutation, not disassembly)
 
