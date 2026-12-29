@@ -89,3 +89,28 @@ diagnostic `--chain-head` attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`
 (the only exception to the hard-disable; `ci_fused` still sets both
 `FREEANE_H13G_CHAIN_HEAD` and `_CONFIRM`). Output lands in
 `docs/results/chained-head-capture-<timestamp>/`.
+
+## Captured evidence (2026-12-30 00:47)
+
+Baseline gate passed (`0 bad of 18432`), hybrid `--strict` control passed
+(encode 64.01 ms, max NRMSE 0.3326%). One diagnostic attempt failed with:
+
+```
+tm wedged: err=-34 finish=0x0 last_info=[0x3400000,0x5400000] (q4 nid=0x40 tasks=69)
+```
+
+`err=-34` is `-ERANGE`, `finish=0x0` means no TM line completed, and
+`last_info` low byte is 0 (not `td_count-1 = 68`). The device wedged
+again; a reboot is required. The `DART drain failed` line was not in
+the diff, so the fault IOVA/status/bank are still not captured.
+
+## Decision: fix belongs in the driver drain
+
+`header[2]` bit 3 is a LogEvents mask and tile offsets are verified
+within mapped banks, so FreeANE's tile-boundary header is not the
+likely fault cause. The `-ERANGE` originates only in
+`ane_dart_drain_fault`, whose fault IOVA was read unmasked. Driver
+fix applied offline (`~/ane_driver/ane_dart.c`): mask the DART fault
+address to the T8020 32-bit IAS (`& 0xffffffff`), matching the kernel's
+`dart_domain->mask`. `make test` passes. Install + baseline gate +
+one diagnostic attempt (after reboot) is still required to prove it.
