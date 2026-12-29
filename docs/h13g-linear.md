@@ -34,14 +34,14 @@ relative to 0x16c), consistent with the emitted packet. The markdown
 address 0x138a4 is outside that packet. KDMA cache hints follow the map;
 the H13 struct groups those bits differently.
 
-**Coverage limits.** In these two fixtures 21 distinct addresses have
-nonzero bits outside the decoded fields. Eight more nonzero words use
-inferred layouts. Remaining unknowns include Common padding
-and layout controls, KDMA prefix and tail,
-SrcDMA word 16, DstDMA control bits, PE PreScale's upper half,
-KernelCfg bit 16 and MACCfg bit 20. Keep those values unchanged until a
-controlled experiment establishes their roles. A zero unknown mask only
-means the observed set bits fit the map. It cannot validate field semantics.
+**Coverage limits.** The 21 fixture addresses have candidate field
+layouts (see the audit table below); the span/stride widths are
+candidate-decoded (L2 `[20:4]` 17-bit in 16 B units, TileDma
+`[31:6]` 26-bit in 64 B units). What remains is unwritten zero bits
+(no setter writes them), the planner patch-factorization rule, and
+hardware semantics/legality. Keep values unchanged until a controlled
+experiment establishes their roles. A zero unknown mask only means
+the observed set bits fit the map. It cannot validate field semantics.
 
 **Inferred second input.** Offline M1 FP16 `add` exports with two identical
 `[1,C,H,W]` operands show the same DMA strides in words 3–6 and 8–11.
@@ -51,9 +51,12 @@ at H=3 gives 320, 960, 61440, 61440. Compare `ane/examples/elementwise.py`.
 In broadcast `sub` with first operand `[1,64,1,65]`, changing the second
 operand from `[1,1,1,65]` to `[1,64,1,1]` changes L2 words 8–9 from
 144,144 to 16,1024 while words 3–4 stay 144,9216. A scalar gives
-16,16. These observations support a second input layout. The exact
-meaning of each outer span, secondary control bit and format field
-remains provisional. The decoder marks these entries `inferred`.
+16,16. These observations support a second input layout. The span
+and stride widths are candidate-decoded (L2 `[20:4]` 17-bit in 16 B
+units, TileDma `[31:6]` 26-bit in 64 B units); the exact meaning of
+each outer span, secondary control bit and format field is still
+candidate only, pending Asahi hardware proof. The decoder marks
+these entries `inferred`.
 
 ### H13 source audit: remaining nonzero unknown masks
 
@@ -65,7 +68,7 @@ The two fixtures above exercise the following 21 addresses:
 | 0004, 0018 | 1 | Common pad0/1. Constant 1 in all 477 Apple-compiler tasks and both FreeANE fixtures; no geometry dependence. Opaque constant. Zeroing failed in the reported convolution-path experiment. |
 | 0008 | 8 | ChCfg bit 3. Identified: set exactly when PE `second_src` is nonzero (66/477 tasks). Input/output format fields are always 2. |
 | 0020 | 2041 | Common pad2. Constant `0x2041` in all 477 tasks and both fixtures. Opaque constant. Zero tolerated in one experiment. |
-| 002c, 0030 | 9, 20 respectively | Undocumented words 11/12 (TD `0x154`/`0x158`, `ZinAneTd<7u>` `this+0x204`/`this+0x208`; `H13Program.cpp` names only `commonPad3 = 0x154`). FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. A full audit of the 16,058 oracle Common blocks refutes the earlier nibble/channel-flag reading: `0x002c != 0` iff PE PreScale `0x8808 != 0` (1,541/1,541), and `0x0030 != 0` only inside that set (942). Values are task-role dependent, not a function of `(H, W, Cin, Cout)` alone; `0x0030` decomposes as a high byte `0–6 << 8` plus a low byte. No width/height-code formula or lookup table exists in any searched source. `H13Program.cpp` hard-codes `commonPad3 = 4` only in its synthetic `binaryTask`. |
+| 002c, 0030 | 9, 20 respectively | Words 11/12 (TD `0x154`/`0x158`; `H13Program.cpp` names only `commonPad3 = 0x154`). FreeANE sets `0x002c=9` only on input/output stages (height 32) and `0x0030=0x20` only on the output stage. Candidate decoding (see below, from offline HWX captures and MIL compilation experiments; pending Asahi hardware proof) decodes `0x002c` low byte as `PatchWidth [3:0]` + `PatchHeight [7:4]` and `0x0030` bits `[10:0]` as PE Src1/Src2 broadcast, transpose and output C-to-W flags. Bits `[31:8]` of `0x002c` and `[31:11]` of `0x0030` have no candidate meaning (see mask/shift definitions below); their hardware meaning is unproven pending Asahi proof. A full audit of the 16,058 oracle Common blocks refutes the earlier nibble/channel-flag reading: `0x002c != 0` iff PE PreScale `0x8808 != 0` (1,541/1,541), and `0x0030 != 0` only inside that set (942). `H13Program.cpp` hard-codes `commonPad3 = 4` only in its synthetic `binaryTask`. |
 | 0034 | 1, 21, 31 | Common configuration bits 0, 4 and 5. Bits 4–5 are the PreScale/second-source mode: 0 exactly when the `0x8808` upper half is 0 (4,541 tasks); 1 is PE-enabled single-source (212); 2 is PE-disabled with upper present (374); 3 always has a second source (1,384, PE `second_src` 2 or 3). Bit 0 is set in 476/477 tasks. |
 | 8808 | 3c000000 | PE PreScale upper half. Identified as a second FP16 coefficient: `0x3c00` (1.0), `0x3000` (0.125), `0x29b9` (0.044708), `0x304b` (0.134155) and `0x3800` (0.5) match the MIL constants for softmax, GELU and GELU derivative. The lower half is 0 in all Apple tasks. |
 | c800, c804 | 10000, 100000 respectively | KernelCfg bit 16 and MACCfg bit 20. Bit 16 is set exactly when KBindings `kernel0=3` with `enabled0=1` (228 tasks; 7 exceptions use coefficient banks 1/6/7). Bit 20 is set in 475/477 tasks and absent only when the MAC word is entirely 0. |
@@ -87,6 +90,163 @@ template-replay, not a geometry encoder, so `0x002c`/`0x0030` values are baked
 into oracle templates; the width-code formula still needs either more varied
 templates or a working baseline submission. Do not mutate those words on
 hardware without a fresh driver-reload plan.
+
+### Candidate field definitions for Common `0x0028`/`0x002c`/`0x0030` (pending Asahi proof)
+
+These are candidate findings from offline HWX captures and MIL
+compilation experiments only. They are not proven hardware
+semantics and are not claims about any compiler internals. Each
+definition below must be proved by Asahi hardware mutation before
+it is treated as fact (see “Asahi hardware proof plan”).
+
+Offset map (from capture layout): TD `0x150` = Common `0x0028`;
+TD `0x154` = Common `0x002c`; TD `0x158` = Common `0x0030`.
+
+Candidate decoding:
+
+- Common `0x002c` (TD `0x154`): low byte as two 4-bit raw
+  exponents — width `[3:0]`, height `[7:4]` (e.g. `0x44` = 16×16,
+  `0x09` = 512×1, `0x35` = 32×8). Bits `[31:8]` have no candidate
+  meaning. This is a patch-size word, not a TileOverlap word.
+  TileOverlap belongs to Common `0x0028`: TileHeight `[14:0]`,
+  TileOverlap `[20:16]`, PadTop `[25:21]`, PadBottom `[30:26]`.
+  The stride-mod-128 / `H`-threshold switch observed in fuzzing is
+  therefore in the L2 stride choice, not in `0x002c`.
+- Common `0x0030` (TD `0x158`): candidate PE broadcast/transpose
+  flags. Src1 broadcast `[3:0]` (axis 4 W → bit 0, axis 3 H → bit 1,
+  axis 1 D → bit 2, axis 2 C → bit 3); Src2 broadcast `[7:4]`
+  (axis 4 W → bit 4 `0x10`, axis 3 H → bit 5 `0x20`, axis 1 D →
+  bit 6 `0x40`, axis 2 C → bit 7 `0x80`); Src1 transpose bit 8,
+  Src2 transpose bit 9, output C-to-W bit 10. Differential MIL
+  fuzzing (2,120 tasks) confirms the low byte at TD `0x158`: W/H/C
+  broadcasts give `0x10`/`0x20`/`0x80`, additive (`0x30`, `0x90`,
+  `0xA0`, `0xB0`); conv bias finals are always `0x30` (H+W) for all
+  Cin/Cout. `0x400` = output C-to-W, `0x200` = Src2 transpose,
+  `0x501` = C-to-W | Src1 transpose | Src1 W-broadcast. Bits
+  `[31:11]` have no candidate meaning and are 0 in all observed
+  captures.
+- Common `0x0034` (TD `0x15c`): candidate `Pow2Log2` fields
+  `[21:19]`, `[10:8]`, `[13:11]`, `[17:15]`, plus source-routing,
+  small-source, task-type and output-transpose flags. These are
+  capture correlations only.
+
+The fuzz rule `clamp(ceil_log2(stride/2), 4, 9)` for the `0x002c`
+low nibble is an empirical approximation, not a proven formula.
+The L2 stride mod-128 / `H`-threshold switching is consistent with
+a bank-conflict cost sweep (bank width 16, 8 banks, first minimum
+over `stride += bank_width * step`, indexed by
+`(stride / bank_width) % num_banks`) — a performance optimizer, not
+a proven correctness constraint. The exact patch factorization rule
+(why 16×16 vs 8×32 vs 64×4) remains unexplained.
+
+### Mask-and-shift definitions (candidate decoding, pending Asahi proof)
+
+Portable masks/shifts only — no C bitfield ABI assumptions. These
+are candidate decoding from offline HWX captures and MIL compilation
+experiments only; they are not proven hardware semantics. Bits
+outside the candidate fields have no candidate meaning and are
+pending Asahi hardware proof. `scripts/h13g_decode.py` decodes these
+words the same way, flagging `unknown` only when such a bit is nonzero.
+
+```c
+// Common 0x0028 (TD +0x150)
+#define H13_COMMON_0028_TILE_HEIGHT_SHIFT        0u
+#define H13_COMMON_0028_TILE_HEIGHT_MASK         0x00007FFFu // [14:0]  candidate tile height, pending Asahi proof
+#define H13_COMMON_0028_TILE_OVERLAP_SHIFT       16u
+#define H13_COMMON_0028_TILE_OVERLAP_MASK        0x001F0000u // [20:16] candidate tile overlap, pending Asahi proof
+#define H13_COMMON_0028_PAD_TOP_SHIFT            21u
+#define H13_COMMON_0028_PAD_TOP_MASK             0x03E00000u // [25:21] candidate pad top, pending Asahi proof
+#define H13_COMMON_0028_PAD_BOTTOM_SHIFT        26u
+#define H13_COMMON_0028_PAD_BOTTOM_MASK         0x7C000000u // [30:26] candidate pad bottom, pending Asahi proof
+#define H13_COMMON_0028_OTHER_MASK              0x80008000u // [15], [31] no candidate meaning; pending Asahi proof
+
+// Common 0x002c (TD +0x154)
+#define H13_COMMON_002C_PATCH_WIDTH_EXP_SHIFT    0u
+#define H13_COMMON_002C_PATCH_WIDTH_EXP_MASK     0x0000000Fu // [3:0]   candidate raw width exponent, pending Asahi proof
+#define H13_COMMON_002C_PATCH_HEIGHT_EXP_SHIFT   4u
+#define H13_COMMON_002C_PATCH_HEIGHT_EXP_MASK    0x000000F0u // [7:4]   candidate raw height exponent, pending Asahi proof
+#define H13_COMMON_002C_OTHER_MASK               0xFFFFFF00u // [31:8]  no candidate meaning; pending Asahi proof
+
+// Common 0x0030 (TD +0x158)
+#define H13_COMMON_0030_SRC1_BCAST_SHIFT         0u
+#define H13_COMMON_0030_SRC1_BCAST_MASK          0x0000000Fu // [3:0]   candidate Src1 broadcast, pending Asahi proof
+#define H13_COMMON_0030_SRC1_BCAST_W             (1u << 0)   // 0x001   axis 4 (W)
+#define H13_COMMON_0030_SRC1_BCAST_H             (1u << 1)   // 0x002   axis 3 (H)
+#define H13_COMMON_0030_SRC1_BCAST_D             (1u << 2)   // 0x004   axis 1 (D)
+#define H13_COMMON_0030_SRC1_BCAST_C             (1u << 3)   // 0x008   axis 2 (C)
+#define H13_COMMON_0030_SRC2_BCAST_SHIFT         4u
+#define H13_COMMON_0030_SRC2_BCAST_MASK          0x000000F0u // [7:4]   candidate Src2 broadcast, pending Asahi proof
+#define H13_COMMON_0030_SRC2_BCAST_W             (1u << 4)   // 0x010   axis 4 (W)
+#define H13_COMMON_0030_SRC2_BCAST_H             (1u << 5)   // 0x020   axis 3 (H)
+#define H13_COMMON_0030_SRC2_BCAST_D             (1u << 6)   // 0x040   axis 1 (D)
+#define H13_COMMON_0030_SRC2_BCAST_C             (1u << 7)   // 0x080   axis 2 (C)
+#define H13_COMMON_0030_SRC1_TRANSPOSE           (1u << 8)   // 0x100   candidate Src1 transpose, pending Asahi proof
+#define H13_COMMON_0030_SRC2_TRANSPOSE           (1u << 9)   // 0x200   candidate Src2 transpose, pending Asahi proof
+#define H13_COMMON_0030_OUT_C_TO_W               (1u << 10)  // 0x400   candidate output C-to-W, pending Asahi proof
+#define H13_COMMON_0030_OTHER_MASK               0xFFFFF800u // [31:11] no candidate meaning; pending Asahi proof
+```
+
+PE coefficient FP16 check: `0x3a62` is exponent 14, mantissa
+`0x262` (610), value `(1 + 610/1024) * 2^-1 = 0.7978515625`
+(`sqrt(2/pi)`, the GELU tanh prefactor) — not `0.044715` (that is
+`0x29b9`).
+
+L2 stride correction: `0x480c` is Src1 **channel** stride and
+`0x4810` is Src1 **row** stride (allbilly `m1_register_map.md`).
+In the pinned Orion softmax captures, forward task `0x600` emits
+`0x002c=0x44` (16×16) and backward task `0x200` emits `0x002c=0x35`
+(8×32) with identical `0x480c=64`/`0x4810=768`, tile height and PE
+mode. Swapping `0x480c` for `0x4810` therefore cannot fix a
+`0x002c` rule — the factorization is planner-chosen. The GELU
+`0x400` (`0x44`) vs `0xb00` (`0x09`) split is consistent with, not
+proof of, a dual/single-source patch cap: `0x8800[19:18]=2` on
+both tasks, and zero L2 Src2 strides do not prove Src2 is unused.
+
+Hardware semantics are still unproven: these are candidate findings
+from offline HWX captures and MIL compilation experiments only,
+pending Asahi hardware proof. The controlled mutation experiment
+(stride 288, H=2 vs H=4, generated A/B and forced cross-swaps C/D,
+all other words unchanged, guarded buffers, submission timeout,
+known recovery) has not been run — no accessible Asahi hardware and
+no authorized driver reload in this environment. Do not mutate
+`0x002c`/`0x0030` on hardware without that plan.
+
+### Asahi hardware proof plan (not yet run)
+
+Arbitrary registers exist offline only: `h13g::linear`/`h13g::chain`
+generate and decode-validate programs, and `chain_probe --submit`
+submits single-pass only (multi-pass is decode-only after a T8103
+DART fault) with an exact FP16 oracle (weights 0.5, inputs 1.0/1.5,
+NaN canary). The 2026-12-28 baseline itself failed on kernel
+`7.3.8+` and wedged the ANE; no mutation until a fresh baseline
+passes.
+
+1. **Prerequisites.** Authorized Asahi access (dual-boot M1 Linux
+   or remote M1 Linux runner) plus sudo driver reload; record kernel
+   and FreeANE commit. Establish recovery (driver reload, reboot
+   fallback, `/dev/ane` health check) first. Baseline gate:
+   `chain_probe 1 --submit` must pass exactly (`bad=0`).
+2. **Mutation harness (offline first).** Generalize `chain_probe`
+   into a `reg_probe`: generate via `h13g::linear`, apply one-word
+   overrides, re-decode and refuse on structural change, oversized
+   guarded buffers with canaries, submission timeout with watchdog.
+   Prove the round-trip in CTest before any submission.
+3. **Per-register proofs.** `0x002c` patch exponents and `0x0028`
+   TileHeight/Overlap/Pads on the exact-dot chain program;
+   `0x0030` bits `[10:0]` on dumped Whisper QKV/FFN register
+   programs (two-source PE); `0x4824` on the chain program; the
+   stride-288 H=2/H=4 A/B/C/D cross-swap after extending
+   `h13g::linear` with patch-exponent/L2-stride overrides.
+   Interpret: correct + same latency = redundant; correct +
+   different latency = scheduling; incorrect = functional dependency;
+   fault = invalid. Guard against out-of-bounds DMA.
+4. **Validation ladder.** Decode-only CI → exact baseline → single
+   word mutations → Whisper zero-mel smoke → JFK `--strict`
+   native vs registers → full 7-clip strict gates. Log kernel,
+   commit and dump hashes per run.
+5. **Promotion.** Only promote a register from “candidate” to
+   “hardware-proven” after step 4 passes; FreeANE hardcodes stay
+   until then.
 
 Online cross-checks:
 

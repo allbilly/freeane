@@ -33,6 +33,9 @@ READ_CONFIG = "enable:1 _:3 cache:4 reuse:4 no_reuse:4 dependency:4"
 def strides(names, shift=6):
     return [word(n, f"_:{shift} units_{1 << shift}B:{32-shift}") for n in names.split()]
 
+def l2_strides(names):
+    return [word(n, "_:4 units_16B:17 _:11") for n in names.split()]
+
 
 def reserved(start, count):
     return [word(f"Undocumented[{i}]") for i in range(start, start+count)]
@@ -40,48 +43,55 @@ def reserved(start, count):
 
 BLOCKS = {
     0: ("Common", [
-        word("InDim", DIM), word("Pad0"), word("Channels", "input:2 _:2 output:2"),
+        word("InDim", DIM), word("Din", "din:15 _:17"), word("Channels", "input:2 _:2 output:2"),
         word("Cin", "channels:17"), word("Cout", "channels:17"), word("OutDim", DIM),
-        word("Pad1"), word("Conv", "kw:5 kh:5 ocg_size:3 sx:2 sy:2 px:5 py:5 _:1 ox:2 oy:2"),
-        word("Pad2"), word("Groups", "count:13 _:1 unicast:1 elem_mult:1 unicast_cin:16"),
-        word("Tile", "height:16"), *reserved(11, 2),
-        word("Config", "_:2 small_src:1 _:5 sh_pref:3 _:1 sh_min:3 _:1 sh_max:3 active_ne:3 switch_in:1 _:1 switch_out:1 _:1 acc_double:1"),
+        word("Dout", "dout:15 _:17"), word("Conv", "kw:5 kh:5 ocg_size:3 sx:2 sy:2 px:5 py:5 _:1 ox:2 oy:2"),
+        word("Conv3d", "kd:5 _:1 sz:2 pz:4 _:1 oz:2 _:17"), word("Groups", "count:13 _:1 unicast:1 elem_mult:1 unicast_cin:16"),
+        word("Tile", "height:15 _:1 overlap:5 pad_top:5 pad_bottom:5 _:1"),
+        word("PatchExp", "patch_w_exp:4 patch_h_exp:4 _:24"),
+        word("PEFlags", "src1_bcast_w:1 src1_bcast_h:1 src1_bcast_d:1 src1_bcast_c:1 src2_bcast_w:1 src2_bcast_h:1 src2_bcast_d:1 src2_bcast_c:1 src1_transpose:1 src2_transpose:1 out_c_to_w:1 _:21"),
+        word("Config", "_:2 small_src:1 _:1 task_type:2 _:2 sh_pref:3 _:1 sh_min:3 _:1 sh_max:3 active_ne:3 switch_in:1 _:1 switch_out:1 _:1 acc_double:1"),
         word("TaskInfo", "id:16 queue:4 nid:8"), word("DPE", "category:4"),
     ]),
     0x4800: ("L2", [
         word("Config", "input_relu:1 padding:2"),
         word("Source", "type:2 dependent:2" + ALIAS),
-        *strides("SourceBase SourceChannelStride SourceRowStride", 4),
-        *strides("SourceSpanA SourceSpanB SecondBase SecondChannelStride SecondRowStride SecondSpanA SecondSpanB", 4),
+        *l2_strides("SourceBase SourceChannelStride SourceRowStride"),
+        *l2_strides("SourceSpanA SourceSpanB SecondBase SecondChannelStride SecondRowStride SecondSpanA SecondSpanB"),
         word("Result", "type:2 buffer_mode:2" + ALIAS),
-        *strides("ResultBase ResultChannelStride ResultRowStride ResultSpanA ResultSpanB", 4),
+        *l2_strides("ResultBase ResultChannelStride ResultRowStride ResultSpanA ResultSpanB"),
     ]),
     0x8800: ("PE", [
         word("Config", "_:1 enable:1 op:3 relu:1 condition:1 _:9 first_src:1 _:1 second_src:2"),
-        word("BiasScale", "bias:16 scale:16"), word("PreScale", "scale:16"),
+        word("BiasScale", "bias:16 scale:16"), word("PreScale", "epsilon:16 prescale:16"),
         word("FinalScale", "bits:32"),
     ]),
     0xc800: ("NE", [
-        word("Kernel", "format:2 palette:1 _:1 palette_bits:4 sparse:1 _:1 group_reuse:1"),
-        word("MAC", "op:4 kernel_mode:1 bias_mode:1 _:1 matrix_bias:1 _:1 binary_point:4 _:1 post_scale_mode:1 _:1 nonlinear:2"),
+        word("Kernel", "format:2 palette:1 _:1 palette_bits:4 sparse:1 _:1 group_reuse:1 _:5 alignment:1 _:15"),
+        word("MAC", "op:4 kernel_mode:1 bias_mode:1 _:1 matrix_bias:1 _:1 binary_point:4 _:1 post_scale_mode:1 _:1 nonlinear:2 _:2 arg_output:3 _:9"),
         word("MatrixVectorBias", "bias:16"), word("AccBias", "bias:16 shift:5"),
         word("PostScale", "scale:16 right_shift:5"),
     ]),
     0x13800: ("SrcDMA", [
         word("Config", READ_CONFIG), word("SecondConfig", READ_CONFIG),
         *strides("Base Row Plane Depth Group SecondBase SecondRow SecondPlane SecondDepth SecondGroup"),
-        *reserved(12, 2), word("Format", SRC_FMT), word("SecondFormat", SRC_FMT), *reserved(16, 4),
+        *reserved(12, 2), word("Format", SRC_FMT), word("SecondFormat", SRC_FMT),
+        word("Src1Compressed", "present:1 _:7 comp_info:6 _:2 no_metadata:1 _:15"), *reserved(17, 3),
         *[word(f"PixelOffset[{i}]", "offset:16") for i in range(4)], *reserved(24, 4),
     ]),
     0x17800: ("DstDMA", [
-        word("Config", "enable:1 _:3 cache:4 _:16 l2_buffer:1 bypass_eow:1"),
+        word("Config", "enable:1 _:3 _:2 cache_hint:4 _:14 l2_buffer:1 bypass_eow:1 fifo:1 _:5"),
         *strides("Base Row Plane Depth Group"), word("Format", DST_FMT),
     ]),
     0x1f800: ("KDMA", [
-        *reserved(0, 2),
+        word("Pad0", "_:4 group_reuse:1 sparse:1 lane0_enable:1 _:25"), *reserved(1, 1),
         *[word(f"Config[{i}]", "enable:1 _:3 crh:2 cache:4 _:17 prefetch:1") for i in range(16)],
         *strides(" ".join(f"{n}[{i}]" for n in ("Base", "Size") for i in range(16))),
-        *reserved(50, 12),
+        word("BiasEnable", "enable:1 _:31"), word("PostScaleEnable", "enable:1 _:31"),
+        word("PaletteEnable", "enable:1 _:31"), word("NonlinearEnable", "enable:1 _:31"),
+        *reserved(54, 4),
+        word("BiasOffset", "_:6 offset:26"), word("PostScaleOffset", "_:6 offset:26"),
+        word("PaletteOffset", "_:6 offset:26"), word("NonlinearOffset", "_:6 offset:26"),
     ]),
 }
 REGS = {base+4*i: (block+"."+name, spec)
