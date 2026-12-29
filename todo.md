@@ -203,7 +203,15 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       is identified offline. `--chain-head` is hard-disabled in
       `scripts/ci_fused.py` (parser error, exit 2) until the fix is
       proven to belong in FreeANE's bank allocation or in the driver;
-      the double confirmation alone did not prevent a wedge.
+      the double confirmation alone did not prevent a wedge. Offline
+      identification (`docs/chained-head-erange.md`): the 192 KiB
+      mapping hypothesis is rejected (`ane_check_sizes` passes for 69
+      tasks, reserve/vm span ample, mapping failure would not wedge);
+      the wedge proves a TM-run DART fault followed by a drain
+      `-ERANGE` in `ane_dart_drain_fault`. Remaining candidates: driver
+      drain IOVA masking (unmasked 64-bit error address) and FreeANE
+      tile-first `header[2]` bit 3; fault bank/status/IOVA unknown
+      until a reboot with sudo captures `dmesg`.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
