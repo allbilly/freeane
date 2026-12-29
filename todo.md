@@ -171,6 +171,13 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       1.1239%. The suspected loss is FP16 Q/K ports in the qkv/head
       programs vs FP32 host Q/K; regenerating the head program is
       high-risk and not started.
+- [x] Defensive fix (offline): Linux register-construction failure now
+      falls through to host attention instead of `nullptr` →
+      `aneforge: compile failed`; chained head requires both
+      `FREEANE_H13G_CHAIN_HEAD=1` and
+      `FREEANE_H13G_CHAIN_HEAD_CONFIRM=1`. HW compile check passes;
+      ORACLE CTests 18/18. The driver ERANGE itself is still
+      unexplained (installed driver differs from `~/ane_driver`).
 - [ ] Validate the opt-in chained head on Asahi before enabling it by
       default: `FREEANE_H13G_CHAIN_HEAD=1` / `ci_fused.py --chain-head`
       loads a 69-task head (three tiles, separate 64 KiB query/result

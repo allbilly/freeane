@@ -70,6 +70,7 @@ def graph_env(args, mode, env):
         env["ANEFORGE_DYLIB"] = str(args.dispatch.resolve(strict=True))
         if mode == "registers" and getattr(args, "chain_head", False):
             env["FREEANE_H13G_CHAIN_HEAD"] = "1"
+            env["FREEANE_H13G_CHAIN_HEAD_CONFIRM"] = "1"
         if mode == "registers" and getattr(args, "register_component", None):
             env["FREEANE_NATIVE_GRAPH"] = "register-" + args.register_component
         elif mode in ("selective", "attention", "blocks", "registers"):

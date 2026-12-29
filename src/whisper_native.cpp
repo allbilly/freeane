@@ -476,8 +476,13 @@ struct freeane_encoder {
             (automatic && programs::default_knots && default_blocks(m,d,layers))) {
             check(d == 384 && layers == 4);
             // The first attention block is sensitive to half rounding.
-            build(true,true,1);
-            return;
+            try {
+                build(true,true,1);
+                return;
+            } catch (const std::exception & ex) {
+                blocks.clear();
+                std::fprintf(stderr,"FreeANE: register construction failed (%s); using host attention\n",ex.what());
+            }
         }
 #else
         if (mode && !std::strcmp(mode,"register-hybrid"))
@@ -487,8 +492,13 @@ struct freeane_encoder {
                      !std::strcmp(mode,"register-attention"))) {
 #ifdef FREEANE_H13G_SEGMENTS
             check(d==384 || d==512);
-            build(std::strcmp(mode,"register-ffn")!=0,std::strcmp(mode,"register-attention")!=0);
-            return;
+            try {
+                build(std::strcmp(mode,"register-ffn")!=0,std::strcmp(mode,"register-attention")!=0);
+                return;
+            } catch (const std::exception & ex) {
+                blocks.clear();
+                std::fprintf(stderr,"FreeANE: register construction failed (%s); using host attention\n",ex.what());
+            }
 #else
             throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
 #endif
@@ -498,9 +508,14 @@ struct freeane_encoder {
 #ifdef FREEANE_H13G_SEGMENTS
             check(d == 384 && layers == 4);
             const int first_ffn = !std::strcmp(mode,"register-hybrid-ffn1") ? 1 : 0;
-            for (int i=0;i<layers;++i)
-                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i>=1,i>=first_ffn);
-            return;
+            try {
+                for (int i=0;i<layers;++i)
+                    blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i>=1,i>=first_ffn);
+                return;
+            } catch (const std::exception & ex) {
+                blocks.clear();
+                std::fprintf(stderr,"FreeANE: register construction failed (%s); using host attention\n",ex.what());
+            }
 #else
             throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
 #endif
@@ -508,9 +523,14 @@ struct freeane_encoder {
         if (mode && !std::strcmp(mode,"register-first")) {
 #ifdef FREEANE_H13G_SEGMENTS
             check(d == 384 && layers == 4);
-            for (int i=0;i<layers;++i)
-                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i==0,false);
-            return;
+            try {
+                for (int i=0;i<layers;++i)
+                    blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i==0,false);
+                return;
+            } catch (const std::exception & ex) {
+                blocks.clear();
+                std::fprintf(stderr,"FreeANE: register construction failed (%s); using host attention\n",ex.what());
+            }
 #else
             throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
 #endif

@@ -145,7 +145,11 @@ struct RegisterAttention {
         qkv.allocate(4,d*S*2);
         qkv.allocate(5,3*d*3008);
         const char *chain = std::getenv("FREEANE_H13G_CHAIN_HEAD");
-        if (chain && !std::strcmp(chain,"1")) tiles_per_run = h13g::head_tiles;
+        const char *confirm = std::getenv("FREEANE_H13G_CHAIN_HEAD_CONFIRM");
+        // The 69-task chained head wedged the driver on 2026-12-29; require
+        // a second explicit confirmation before any multi-tile submission.
+        if (chain && !std::strcmp(chain,"1") && confirm && !std::strcmp(confirm,"1"))
+            tiles_per_run = h13g::head_tiles;
         const auto program = h13g::head_program(tiles_per_run > 1);
         head.build_bytes(program.command.data(),program.command.size(),program.data.data(),
                          program.data.size(),h13g::head_tasks*tiles_per_run,
