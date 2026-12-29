@@ -389,10 +389,19 @@ decoder difference, not ANE work.
 
 ## T8103 register segments (Asahi)
 
+For an experimental timing comparison, repeat the Tiny hybrid
+`ci_fused.py --registers --register-component hybrid --strict` invocation
+with `--chain-head`. This selects `FREEANE_H13G_CHAIN_HEAD=1` and checks
+that each register attention layer loaded a 69-task head. Three query
+tiles share K/V and scratch space, with separate 64 KiB query and result
+ranges per tile. This schedules six head submissions per Tiny register
+attention layer instead of 18. Scratch reuse across tiles, accuracy and
+speed require Asahi validation. Leave this option off for the baseline.
+
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
 ANE driver, Git, CMake, a C++17 compiler, and OpenBLAS development files.
-The register programs are committed in `src/h13g_programs.inc` and generated
-by `src/h13g_segments.cpp` (verified by the `h13g-segments-cpp` CTest), so
+QKV and FFN use `src/h13g_programs.inc`; `src/h13g_segments.cpp` generates
+the attention head at load time (verified by the `h13g-segments-cpp` CTest), so
 the build needs no Python or NumPy; Python is only used by the test harness.
 
 For a fresh whisper.cpp checkout, run the first three commands once.

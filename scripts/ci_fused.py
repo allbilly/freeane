@@ -68,6 +68,8 @@ def graph_env(args, mode, env):
     elif mode in ("native", "selective", "attention", "blocks", "registers", "reference"):
         env["ANEFORGE_ENCODER"] = str(args.encoder.resolve(strict=True))
         env["ANEFORGE_DYLIB"] = str(args.dispatch.resolve(strict=True))
+        if mode == "registers" and getattr(args, "chain_head", False):
+            env["FREEANE_H13G_CHAIN_HEAD"] = "1"
         if mode == "registers" and getattr(args, "register_component", None):
             env["FREEANE_NATIVE_GRAPH"] = "register-" + args.register_component
         elif mode in ("selective", "attention", "blocks", "registers"):
@@ -84,7 +86,7 @@ def within_budget(candidate, reference):
                1.05 * statistics.median(row[i] for row in reference) for i in (0, 1))
 
 
-def check_attention(log, layers, runs, ffn=False, component=None):
+def check_attention(log, layers, runs, ffn=False, component=None, chain_head=False):
     if component == "ffn" and "FreeANE attention:" in log:
         raise RuntimeError("unexpected device attention execution")
     if component == "attention" and "FreeANE segment FFN:" in log:
@@ -92,6 +94,8 @@ def check_attention(log, layers, runs, ffn=False, component=None):
     attention_blocks = layers - (component == "hybrid") if component != "first" else 1
     if component in ("hybrid-ffn1", "hybrid-ffn0"):
         attention_blocks = layers - 1
+    if chain_head and len(set(re.findall(r"^FreeANE chained head: layer=(\d+) tasks=69$", log, re.M))) != attention_blocks:
+        raise RuntimeError("missing chained head programs")
     if component != "ffn" and not re.search(rf"^FreeANE attention: {attention_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device attention execution")
     ffn_blocks = {"hybrid-ffn1": layers - 1, "hybrid-ffn0": layers}.get(component, layers - 2)
@@ -136,7 +140,7 @@ def check_variants(args, audio, out, candidate):
                     counts.append(len(a))
                 else:
                     if mode in ("attention", "blocks", "registers"):
-                        check_attention(log, args.layers, 1, mode != "attention", args.register_component)
+                        check_attention(log, args.layers, 1, mode != "attention", args.register_component, args.chain_head)
                     evidence = {"ffn": r"FreeANE FFN: (1|3) completed submissions",
                                 "attention": r"FreeANE native: [1-9]\d* device submissions",
                                 "blocks": r"FreeANE native: [1-9]\d* device submissions",
@@ -165,6 +169,7 @@ def main():
     native.add_argument("--attention", action="store_true", help="test per-block macOS device attention")
     native.add_argument("--blocks", action="store_true", help="test macOS device attention and late FFN segments")
     native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
+    parser.add_argument("--chain-head", action="store_true", help="experimental T8103 three-tile head submission")
     parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0"),
                         help="select isolated segments or Tiny hybrid with --registers")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
@@ -177,6 +182,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all selected FreeANE fusion modes to pass")
     parser.add_argument("--host-attention", action="store_true", help="force host attention with --native, including on M1 macOS")
     args = parser.parse_args()
+    if args.chain_head and (not args.registers or args.register_component == "ffn"):
+        parser.error("--chain-head requires register attention")
     if args.register_component and not args.registers:
         parser.error("--register-component requires --registers")
     if args.host_attention and not args.native:
@@ -228,6 +235,8 @@ def main():
     times = {m: [] for m in modes}
     errors = {m: [] for m in modes}
     args.prefix = prefix = args.model.stem + (f"-{args.register_component}" if args.register_component else "")
+    if args.chain_head:
+        args.prefix = prefix = prefix + "-chain-head"
     count = 10 if args.parity else 7
     for turn in (1, -1):
         for mode in list(modes)[::turn]:
@@ -264,7 +273,7 @@ def main():
                 evidence["native"] = rf"FreeANE dispatch: {count} completed submissions\s+FreeANE native: [1-9]\d* device submissions"
                 evidence["registers"] = evidence["blocks"] = evidence["attention"] = evidence["native"]
                 if mode in ("attention", "blocks", "registers"):
-                    check_attention(log, args.layers, count, mode != "attention", args.register_component)
+                    check_attention(log, args.layers, count, mode != "attention", args.register_component, args.chain_head)
                 evidence["reference"] = evidence["selective"] = evidence["graph"]
                 if mode in ("graph", "selective", "reference") and (f"FreeANE dispatch: {count} completed submissions" not in log or
                         (mode == "selective" and "FreeANE selective graph loaded" not in log)):

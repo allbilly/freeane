@@ -35,6 +35,7 @@ freeane_weight * whisper_prepare_window(freeane_device *,int,int,const uint16_t 
 #endif
 #ifdef FREEANE_H13G_SEGMENTS
 #include "ane_linux.h"
+#include "h13g_segments.h"
 int h13g_segment_fd(freeane_device *);
 bool h13g_segment_submit(freeane_device *, h13g::submit);
 #endif

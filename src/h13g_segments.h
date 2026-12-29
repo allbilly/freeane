@@ -36,5 +36,7 @@ SegmentProgram ffn_program(int d, const std::vector<uint16_t> &up,
                            const std::vector<uint16_t> &down,
                            const std::vector<uint16_t> &knots);
 // Attention head program (500 queries, 1500 keys, 64 channels).
-SegmentProgram head_program();
+constexpr int head_tasks = 23, head_tiles = 3, head_tile_bytes = 64 * 1024;
+// Experimental: concatenate three tiles with separate query and output ranges.
+SegmentProgram head_program(bool chain_tiles = false);
 }

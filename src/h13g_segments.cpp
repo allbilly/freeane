@@ -4,6 +4,7 @@
 // constants follow scripts/h13g_regs.py / ~/ane/examples `reg` style.
 #include "h13g_segments.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -431,7 +432,7 @@ struct HeadTask {
 Word port_bank(Word bank) { return bank ? 32 | bank : 0; }
 } // namespace
 
-SegmentProgram head_program() {
+static void append_head_tile(std::vector<HeadTask> &tasks, int tile_index) {
     constexpr int frames = 1500, queries = 500, channels = 64, padded = 1504;
     constexpr int row = 1008, pitch = 3008, tile = 256;
     const int score = row * padded;
@@ -439,7 +440,8 @@ SegmentProgram head_program() {
     const int key_span = padded * 144;
     const int qbase = score + row;
     const int exp_span = frames * tile;
-    std::vector<HeadTask> tasks;
+    const int first_task = static_cast<int>(tasks.size());
+    const Word tile_offset = tile_index * head_tile_bytes;
 
     auto emit = [&](int width, int cin, int cout, Word config, const HeadSrc *src,
                     const std::vector<HeadL2> &l2, Word control, int cycles,
@@ -474,7 +476,8 @@ SegmentProgram head_program() {
                 source[1] = 0x13900; source[15] = 0x2030;
             }
             int j = second ? 7 : 2;
-            source[j] = src->base; source[j + 1] = src->step;
+            source[j] = src->base + (read == 6 ? tile_offset : 0);
+            source[j + 1] = src->step;
             source[j + 2] = src->step; source[j + 3] = src->span; source[j + 4] = src->span;
         }
         std::vector<Word> memory(18, 0);
@@ -483,14 +486,14 @@ SegmentProgram head_program() {
                       memory.begin() + entry.pos);
         std::vector<Word> dest = dst ? *dst
             : std::vector<Word>{0xc0, 0, 0, 0, 0, 0, 1 << 24};
+        if (write == 7) dest[1] += tile_offset;
         auto dma = kernel_dma(offset, static_cast<Word>(stride * engines), engines);
         if (kernel == 1 && engines > 1) {
             auto at = dma.begin() + 19;
-            dma.erase(at, dma.begin() + std::min<size_t>(35, dma.size()));
-            dma.insert(at, 16, offset);
+            std::fill_n(at, 16, offset);
         }
         std::vector<Word> body;
-        if (dependency >= 0) body.push_back(static_cast<Word>(dependency));
+        if (dependency >= 0) body.push_back(static_cast<Word>(first_task + dependency));
         body.insert(body.end(), dma.begin(), dma.end());
         for (auto [address, block] : std::vector<std::pair<Word, std::vector<Word>>>{
                  {COMMON, common}, {SRC_DMA, source}, {L2, memory},
@@ -501,7 +504,7 @@ SegmentProgram head_program() {
         int bl = 0;
         for (int v = engines; v; v >>= 1) ++bl;
         Word bindings = port_bank(read) | (port_bank(second) << 6) |
-                       (port_bank(write) << 12) | (i != 22 ? (1 << 23) : 0) |
+                       (port_bank(write) << 12) | (write != 7 ? (1 << 23) : 0) |
                        static_cast<Word>(bl) << 24;
         tasks.push_back({std::vector<Word>{
             static_cast<Word>(i) | (i ? (1 << 24) : 0), static_cast<Word>(cycles),
@@ -632,6 +635,14 @@ SegmentProgram head_program() {
              0x21009000, 32, 8, 0, 7, &dst, 0, HALF_ONE, nullptr,
              0, 3, 0, static_cast<Word>(frames * 16), 3, 0, 0, 0xfff800);
     }
+    if (tasks.size() != size_t(first_task + head_tasks))
+        throw std::logic_error("unexpected H13G head task count");
+}
+
+SegmentProgram head_program(bool chain_tiles) {
+    std::vector<HeadTask> tasks;
+    for (int i = 0; i < (chain_tiles ? head_tiles : 1); ++i)
+        append_head_tile(tasks, i);
     tasks[0].header[2] |= 8;
     auto &last = tasks.back();
     last.header[0] |= 1 << 25;
