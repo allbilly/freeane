@@ -32,7 +32,11 @@ for each model on **both** encode and wall time, confirmed in another
 reversed round. This run implies roughly 17.00/37.37 ms encode and
 79.59/136.32 ms wall for tiny/base. Recompute against contemporaneous
 controls. Report p90 and cold initialization separately. A single fast
-sample or a faster decoder cannot qualify an encoder.
+sample or a faster decoder cannot qualify an encoder. Note:
+`scripts/ci_fused.py --parity` only enforces the 5% bound against the
+`reference` (generated-graph) run in a single round — it does not pick
+the fastest fused median or require a reversed round, so the full
+criterion still needs manual comparison.
 
 ## Where the time goes
 

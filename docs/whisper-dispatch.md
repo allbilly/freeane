@@ -136,6 +136,10 @@ decoder is unchanged. No inference-time search is performed.
 |---|---:|---:|---:|
 | CPU + BLAS paired with automatic | 193.81 | 271.92 | 0 |
 | Automatic hybrid | 66.66 | 150.63 | 113 |
+
+The CPU paired baseline was measured in the same run but is not recorded
+in the linked CSV (its `mode` values are only `auto`, `host` and
+`hybrid`); the three FreeANE rows are CSV medians over warm windows.
 | Explicit `register-hybrid` | 67.56 | 156.32 | 113 |
 | Forced host attention | 111.81 | 202.36 | 96 |
 
@@ -178,9 +182,12 @@ plugin separately. Times in ms; initialization excluded.
 Updated native passed the strict 0.5% logit gate on JFK, prefix and repeat
 (25/8/47 vectors; maxima 0.1224%/0.2167%/0.3308%). With no ggml BLAS
 plugin, the updated path measured 169.64 ms encode and 258.46 ms wall.
-One separate profiled CLI run recorded 31.58 ms across 18 projections,
-including 23.03 ms in 120 synchronous ioctls. These are host-attention
-results only; register segments remain experimental.
+One separate pre-packing profiled CLI run recorded 31.58 ms across 18
+projections, including 23.03 ms in 120 synchronous ioctls (the packed
+path below reduces this to 96 submissions). These are host-attention
+results only; the full `registers` mode remains unqualified — the
+hybrid path (register attention blocks 1–3, register FFN blocks 2–3)
+passes `--strict`, see the hybrid capture above.
 
 ### Matched host-attention profiles
 
@@ -458,8 +465,9 @@ enables the dump when `FREEANE_PROFILE=1` or `FREEANE_DUMP=1`.
 `register-attention` and `register-ffn` isolate individual components
 (`--register-component attention` or `ffn`). The experimental `registers`
 mode moves all four attention blocks and the two late FFNs to the ANE.
-It measured 55.23 ms encode with fitted knots, but one repeat vector
-failed at 0.9760% NRMSE. It is excluded from automatic selection.
+In the 2026-12-29 run it measured 51.77 ms encode / 137.56 ms wall with
+fitted knots (see `todo.md`), but one repeat vector failed at 0.9760%
+NRMSE. It is excluded from automatic selection.
 No HWX, Apple compiler, replay plan, external
 `ane` source tree or macOS build products are needed.
 

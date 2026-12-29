@@ -43,6 +43,35 @@ reboot) and the baseline gate re-passes.
       FreeANE `7a1b9e1` (submit 0.068 ms, 0 bad of 18432, after reboot);
       `reg_probe` identity submit also passed (guard ok).
 
+## Offline work completed (no hardware submissions)
+
+- [x] ORACLE simulation CTest build: 18/18 pass
+      (`cmake -DFREEANE_BACKEND=ORACLE -DFREEANE_H13G_SEGMENTS=ON`,
+      `ctest --test-dir .ci/oracle`). The 4 `hardware-*` tests in the
+      HW build need a live driver and are not run while wedged.
+- [x] `reg_probe` offline ladder (decode-only, simulation build):
+      `0x002c` input/output (incl. `0x26`/`0x36` patch-cap values),
+      `0x0028` input, `0x0030` input (`0x1`, `0x200`), L2 `0x4824`
+      matrix/output all re-decode as single-word changes; `0x0028`
+      on the output task is refused as structural; `--submit` is
+      blocked in the non-HW build (exit 2). No field is promoted:
+      hardware proof still requires the ladder on Asahi.
+- [x] Docs audit applied: `whisper-dispatch.md` (stale
+      "register segments remain experimental", CPU row absent from
+      linked CSV, pre-packing 120-submission annotation, `55.23 ms`
+      replaced by the 2026-12-29 `51.77/137.56 ms` run),
+      `decode.md` split shares corrected to the patch's 70/50/40%
+      host rule, `performance.md` KernelDMA threshold corrected
+      `M > 8` → `M > 32`, `whisper-parity-plan.md` clarified that
+      `--parity` checks only the graph reference in one round.
+- [x] Offline FP16 Q/K precision simulation (NumPy, unit-normal
+      activations): median Q·K dot error 0.03%, p99 1.8% (near-
+      cancellation amplification); median softmax-probability error
+      0.05%. The head program's score scaling is not visible in the
+      decoded tasks (all `HALF_ONE`), so the register-attention
+      precision loss cannot be localized offline; hardware proof
+      still required. No hardware experiment was run.
+
 ## Register naming / hardware proof (mutation, not disassembly)
 
 - [x] Build `reg_probe` offline first: single-word overrides,

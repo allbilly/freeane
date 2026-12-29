@@ -250,7 +250,7 @@ reuse the same buffers, so `--submit` cannot verify distinct batches.
 
 #### KernelDMA + cached BO results and future optimizations
 
-Switching multi-row calls (`M > 8`) to the single-task 16-engine KernelDMA
+Switching multi-row calls (`M > 32`) to the single-task 16-engine KernelDMA
 schedule (`h13g::kernel`, BAR 3 weights, `<= 40 KiB/engine` safe slice cap,
 single-BO double-buffering via `dst[1]` offset, row-outer NEON unpack) and
 fixing `ane_driver` to map coherent GEM BOs cacheable (`MT_NORMAL`,

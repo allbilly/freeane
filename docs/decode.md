@@ -135,11 +135,13 @@ on the same host and driver measured:
 Matched before/after comparisons measured 85.98 to 90.87 tok/s for pure ANE
 1T QKV (+5.7%) and 99.15 to 140.07 tok/s for hybrid 1T QKV (+41.3%). The
 CPU-only 4T reference was 94.74–108.32 tok/s across runs, so hybrid is about
-1.30–1.48× CPU. Device jobs in hybrid mode fell from 15,738 to 3,999 because
-sub-1M-element projections (O, QKV and down) run entirely on the NEON host
-path, the vocabulary head keeps one 16,384-row ANE tile with 32,768 CPU rows,
-and gate+up splits 75% CPU / 25% ANE. All modes still matched the eight-token
-greedy completion.
+1.30–1.48× CPU. Device jobs in hybrid mode fell from 15,738 to 3,999 because the `auto`
+split in `scripts/llama-m1-decode.patch` moves part of every single-row
+projection with `k` in {576, 1536} and `n >= 512` to NEON host workers:
+the host share is 70% for `n <= 960` (O and down), 50% for `n <= 4096`
+(gate+up combined), and 40% for `n > 4096` (the 49,152-row vocabulary
+head), rounded down to a multiple of 32 rows. All modes still matched the
+eight-token greedy completion.
 
 After building the patched adapter above, with the updated `ane_driver`
 already loaded, run as the benchmark user:
