@@ -192,10 +192,15 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       (69 tasks)`) and wedges the driver — subsequent hybrid encoder
       construction fails at BO init. Host query/result offsets were
       fixed offline to the generator's `tile*65536` layout
-      (`src/whisper_h13g.inc`, commit `5d7ceb5`), but re-validation
-      requires driver recovery first (sudo reload or reboot; see
-      `docs/ane-recovery.md`). No further chained-head submissions
-      until recovered and the baseline gate re-passes.
+      (`src/whisper_h13g.inc`, commit `5d7ceb5`). The new driver
+      (`3b11b3f`) was installed and the baseline gate re-passed
+      (`0 bad of 18432`) and hybrid `--strict` passed, but the
+      double-confirmed chained-head retest returned the same ERANGE
+      and wedged the device again. The ERANGE is driver-version
+      independent; unproven hypothesis: 192 KiB banks 6/7 (vs 64 KiB
+      single-tile) trigger `iommu_map_sgtable` `-ERANGE` at submit.
+      No further chained-head submissions until the ERANGE root cause
+      is identified offline.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
