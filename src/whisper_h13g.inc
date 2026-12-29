@@ -183,7 +183,7 @@ struct RegisterAttention {
             for (int t=0;t<S;t+=500*tiles_per_run) {
                 for (int tile=0;tile<tiles_per_run;++tile)
                     for (int j=0;j<H;++j)
-                        std::memcpy(head.port(6)+512*(tile*H+j),q+1504*j+t+500*tile,1000);
+                        std::memcpy(head.port(6)+tile*h13g::head_tile_bytes+512*j,q+1504*j+t+500*tile,1000);
 #ifdef FREEANE_WHISPER_PROFILE
                 head_copy += Ms(Clock::now()-stage_begin).count();
                 stage_begin = Clock::now();
@@ -196,7 +196,7 @@ struct RegisterAttention {
                 // Interleave four channels while widening the tile to FP32.
                 for (int tile=0;tile<tiles_per_run;++tile)
                 for (int j=0;j<H;j+=4) for (int i=0;i<500;i+=4) {
-                    const auto * p = head.port(7)+512*(tile*H+j)+i;
+                    const auto * p = head.port(7)+tile*h13g::head_tile_bytes+512*j+i;
                     auto a = vtrn_f16(vld1_f16(p),vld1_f16(p+512));
                     auto b = vtrn_f16(vld1_f16(p+1024),vld1_f16(p+1536));
                     float * dst = merged.data()+(t+500*tile+i)*d+h+j;
