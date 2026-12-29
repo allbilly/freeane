@@ -530,7 +530,10 @@ are runtime inputs, not baked). The 12 submissions per window are
 than 12 because matmul programs are shared at two row caps. The
 manifest is
 [whisper-all-mil-hwx-manifest.tsv](results/whisper-all-mil-hwx-manifest.tsv);
-the HWX binaries themselves stay in gitignored `.ci/`. The dump is
+the decoded text for every task (candidate Common/L2 fields via
+`scripts/decode_hwx_all.py`) is committed under
+`results/whisper-all-mil-hwx-decoded/`. The HWX binaries themselves
+stay in gitignored `.ci/`. The dump is
 diagnostic only; normal inference needs neither the env var nor the
 tool. Exporting to `h13g` gives an Asahi-relevant reference; the
 in-memory execution path is unchanged and hardware-unvalidated for
