@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 #include <dlfcn.h>
+#include <cstdlib>
 #include <sys/stat.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -138,7 +139,11 @@ struct program {
         NSError * error = nil;
         // The system retains compiled weighted graphs across processes. On a
         // miss, stage the MIL and weights and retry through the compiler.
-        if (blob && [model loadWithQoS:21 options:@{} error:&error]) {
+        // FREEANE_MIL_DUMP_DIR forces staging (even on a cache hit) and
+        // copies model.mil/weights.bin there for offline ANECCompile HWX
+        // export; diagnostic only, no effect on execution otherwise.
+        const char * dump_dir = std::getenv("FREEANE_MIL_DUMP_DIR");
+        if (blob && !dump_dir && [model loadWithQoS:21 options:@{} error:&error]) {
             loaded = true;
             return true;
         }
@@ -148,6 +153,16 @@ struct program {
             ![model compileWithQoS:21 options:@{} error:&error] || ![model loadWithQoS:21 options:@{} error:&error]) {
             NSLog(@"FreeANE compile/load: %@", error);
             return false;
+        }
+        if (dump_dir && *dump_dir) {
+            NSString * dest = [NSString stringWithUTF8String:dump_dir];
+            dest = [dest stringByAppendingPathComponent:key];
+            [[NSFileManager defaultManager] createDirectoryAtPath:dest withIntermediateDirectories:YES attributes:nil error:nil];
+            [[NSFileManager defaultManager] copyItemAtPath:[path stringByAppendingPathComponent:@"model.mil"]
+                toPath:[dest stringByAppendingPathComponent:@"model.mil"] error:nil];
+            if (blob)
+                [[NSFileManager defaultManager] copyItemAtPath:[path stringByAppendingPathComponent:@"weights.bin"]
+                    toPath:[dest stringByAppendingPathComponent:@"weights.bin"] error:nil];
         }
         loaded = true;
         return true;

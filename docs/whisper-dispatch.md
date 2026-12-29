@@ -495,6 +495,37 @@ python3 scripts/ci_fused.py --blocks --strict \
   --encoder .ci/native-bundle
 ```
 
+### HWX reference export for segment MIL
+
+The in-memory `_ANEInMemoryModel` path already invokes Apple's
+compiler (`compileWithQoS`) but exposes no HWX bytes. For a reference
+HWX of the exact segment MIL, set `FREEANE_MIL_DUMP_DIR` when running
+`fused-bench` directly ( `scripts/ci_fused.py` strips `FREEANE_*` env
+vars): `program::compile` then forces staging and copies
+`model.mil`/`weights.bin` per `hexStringIdentifier`. The single-input
+`tensor<fp16,[1,1,1500,d]> x` programs are the attention/FFN segments.
+Export each with the MIL-direct `ANECCompile` tool (the form used by
+the Whisper captures in `~/ane`; freedomtan's `coreml_to_ane_hwx`
+instead goes mlmodel → espresso `net.plist` → `ANECCompile(h13)`):
+
+```sh
+clang++ -std=c++17 -fobjc-arc -O2 scripts/anecompiler_hwx_dump.mm \
+    -framework Foundation -framework CoreFoundation -lobjc \
+    -o .ci/anecompiler_hwx_dump
+FREEANE_MIL_DUMP_DIR=$PWD/.ci/segment-mil-dump \
+FREEANE_NATIVE_GRAPH=blocks ANEFORGE_ENCODER=$PWD/.ci/blocks-index \
+ANEFORGE_DYLIB=$PWD/.ci/blocks-profile/libfreeane-whisper-native.dylib \
+GGML_BACKEND_PATH=$PWD/.ci/fused-plugins/bin/libggml-blas.so \
+.ci/fused-w/bin/fused-bench "$MODEL" 0 1 .ci/trace-dump < .ci/jfk.pcm
+.ci/anecompiler_hwx_dump .ci/segment-mil-dump/<hex> .ci/segment-hwx/attention-1 [h13g]
+python3 scripts/h13_common_decode.py .ci/segment-hwx/attention-1/model.hwx
+```
+
+Verified on M1 tiny.en: 6 segment programs (4 attention, 2 FFN) export
+to distinct HWX files (attention 1,523,712 bytes, FFN 2,441,216 bytes)
+decodable by `scripts/h13_common_decode.py`. The dump is diagnostic
+only; normal inference needs neither the env var nor the tool.
+
 ### Experimental full graph and validation
 
 `FREEANE_NATIVE_GRAPH=selective` builds a second experimental full graph on
