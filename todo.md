@@ -4,13 +4,20 @@ Register field layouts are candidate-decoded and pending Asahi hardware
 proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
-Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `8e678e5`): offline
+Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `13eed6b` on
+`perf/whisper-native`, ahead of origin by 9; `git push --dry-run` still
+fails on GitHub username/auth, so the branch is not pushed): offline
 harness and encoder overrides are done and CTest-verified. The Python
 segment generators are now ported to `src/h13g_segments.cpp` (C++
 `qkv_program`/`ffn_program`/`head_program`/`fitted_knots`), verified
 byte-identical to committed `src/h13g_programs.inc` by the
 `h13g-segments-cpp` CTest; the build needs no Python or NumPy. The
-baseline
+attention head is generated at load time; the experimental
+`head_program(true)` chains three 500-query tiles into one 69-task
+submission (`FREEANE_H13G_CHAIN_HEAD=1` / `ci_fused.py --chain-head`),
+verified offline by the `h13g-head-chain` CTest but not on Asahi
+hardware. The default remains single-tile. All 16 CTests pass in
+`.ci/test-review`. The baseline
 gate passed after reboot (0 bad of 18432) and `reg_probe` identity
 submit passed. Asahi hybrid measured 64.00/148.12 ms (strict pass,
 max 0.3326%); full registers measured 51.77/137.56 ms but fail strict
@@ -98,27 +105,6 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
 # (no --register flag in whisper_profile.py for that parse path).
 ```
 
-macOS (needed, not run):
-
-1. Build the native library with `-DFREEANE_WHISPER_PROFILE=ON`.
-   `build_fused.sh` only applies `FREEANE_PROFILE=1` in the Linux
-   `native`/`registers` case; on Darwin pass the CMake option
-   directly (or extend `build_fused.sh`).
-2. `python3 scripts/prepare_native.py <ggml-tiny.en.bin> .ci/native-bundle`
-   then `ci_fused.py --blocks --strict` and `--native --host-attention
-   --strict`, pinned/loaded consistently with the Asahi runs and
-   `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS` recorded.
-3. Add stage timers for the `__APPLE__` `attn_graph`/`mlp_graph`
-   paths in `src/whisper_native.cpp` (currently only `body_ms` +
-   `WhisperLinear` + `whisper_print_timings` are emitted there);
-   `whisper_profile.py` `parse()` requires host/softmax/GELU stages
-   that `blocks` does not produce. Parse with the same two-log
-   `--csv` protocol and record `--strict` pass/fail.
-4. Compare in one table against the Asahi hybrid/registers numbers
-   above (encode, wall, body, outside body, outside encode, decode,
-   per-block attention/FFN, host projections, GELU, LayerNorm,
-   bias/residual, remainder).
-
 - [x] Collect a detailed macOS `blocks` timing profile. Done
       2026-12-29 on M1: `apple_attention_ms`/`apple_ffn_ms` timers
       added to the `__APPLE__` segment paths and parsed by
@@ -153,6 +139,16 @@ macOS (needed, not run):
       1.1239%. The suspected loss is FP16 Q/K ports in the qkv/head
       programs vs FP32 host Q/K; regenerating the head program is
       high-risk and not started.
+- [ ] Validate the opt-in chained head on Asahi before enabling it by
+      default: `FREEANE_H13G_CHAIN_HEAD=1` / `ci_fused.py --chain-head`
+      loads a 69-task head (three tiles, separate 64 KiB query/result
+      ranges) and reduces head submissions from 18 to 6 per Tiny
+      register attention layer. Offline `h13g-head-chain` verifies
+      task IDs, dependencies, query/output offsets and 256-byte
+      alignment; scratch reuse across tiles, accuracy and speed are
+      still unvalidated on hardware. Do not use it for the baseline
+      until `--registers --register-component hybrid --strict` passes
+      with it.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
