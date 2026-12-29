@@ -200,7 +200,10 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       independent; unproven hypothesis: 192 KiB banks 6/7 (vs 64 KiB
       single-tile) trigger `iommu_map_sgtable` `-ERANGE` at submit.
       No further chained-head submissions until the ERANGE root cause
-      is identified offline.
+      is identified offline. `--chain-head` is hard-disabled in
+      `scripts/ci_fused.py` (parser error, exit 2) until the fix is
+      proven to belong in FreeANE's bank allocation or in the driver;
+      the double confirmation alone did not prevent a wedge.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments

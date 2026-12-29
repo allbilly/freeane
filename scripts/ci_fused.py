@@ -170,7 +170,7 @@ def main():
     native.add_argument("--attention", action="store_true", help="test per-block macOS device attention")
     native.add_argument("--blocks", action="store_true", help="test macOS device attention and late FFN segments")
     native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
-    parser.add_argument("--chain-head", action="store_true", help="experimental T8103 three-tile head submission")
+    parser.add_argument("--chain-head", action="store_true", help="DISABLED: experimental T8103 three-tile head submission (69-task ERANGE wedges the driver)")
     parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0"),
                         help="select isolated segments or Tiny hybrid with --registers")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
@@ -183,8 +183,12 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all selected FreeANE fusion modes to pass")
     parser.add_argument("--host-attention", action="store_true", help="force host attention with --native, including on M1 macOS")
     args = parser.parse_args()
-    if args.chain_head and (not args.registers or args.register_component == "ffn"):
-        parser.error("--chain-head requires register attention")
+    # Hard-disabled until offline investigation determines whether the
+    # chained-head ERANGE fix belongs in FreeANE's bank allocation
+    # (banks 6/7, 3x tile size) or in the driver (iommu_map_sgtable).
+    # The double confirmation alone did not prevent a wedge.
+    if args.chain_head:
+        parser.error("--chain-head is disabled until the chained-head ERANGE root cause is identified offline")
     if args.register_component and not args.registers:
         parser.error("--register-component requires --registers")
     if args.host_attention and not args.native:
