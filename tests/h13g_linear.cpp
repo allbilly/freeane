@@ -1,5 +1,6 @@
 #include "../src/h13g_linear.h"
 #include <cstdio>
+#include <cstring>
 
 int main(int argc, char **) {
     if (argc == 2) {
@@ -28,4 +29,25 @@ int main(int argc, char **) {
             return 1;
         }
     }
+    // Overrides change exactly the documented words: Common 0x002c on
+    // input/output (2 words) and L2 0x4824 on output (1 word).
+    h13g::LinearOverrides overrides;
+    overrides.patch_exponents = true;
+    overrides.patch_exponents_value = 0x44;
+    overrides.l2_stride_4824 = true;
+    overrides.l2_stride_4824_value = 0x120;
+    const auto plain = h13g::linear(576, 576);
+    const auto tuned = h13g::linear(576, 576, overrides);
+    int changed = 0;
+    for (size_t i = 0; i < plain.size(); i += 4) {
+        uint32_t a = 0, b = 0;
+        std::memcpy(&a, plain.data() + i, 4);
+        std::memcpy(&b, tuned.data() + i, 4);
+        if (a != b) ++changed;
+    }
+    if (changed != 3) {
+        std::fprintf(stderr, "override changed %d words, expected 3\n", changed);
+        return 1;
+    }
+    return 0;
 }

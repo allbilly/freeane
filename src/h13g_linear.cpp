@@ -104,7 +104,8 @@ void coefficients(Task &task, Stage s, const Layout &layout) {
         tail[8+i] = minBuffer;
     }
 }
-void geometry(Task &task, Stage s, const Layout &layout) {
+void geometry(Task &task, Stage s, const Layout &layout,
+             const LinearOverrides &overrides = {}) {
     auto r = task.packet(common, 16);
     const word height = s == output ? rows : 1;
     r[0] = r[5] = (s == input ? layout.k : layout.n) | (height<<16);
@@ -118,12 +119,15 @@ void geometry(Task &task, Stage s, const Layout &layout) {
     r[9] = 1 | (s == bias ? 1<<14 : 0) | (1<<16);
     r[10] = height;
     r[11] = s == input || s == output ? 9 : 0;
+    if (overrides.patch_exponents && (s == input || s == output))
+        r[11] = overrides.patch_exponents_value;
     r[12] = s == output ? rows : 0;
     r[13] = 1 | (s == matrix ? 2<<19 : s == input ? 0x20 : s == output ? 0x30 : 0);
     r[14] = s == matrix || s == bias ? 1<<20 : 0;
 }
 
-void memory(Task &task, Stage s, const Layout &layout) {
+void memory(Task &task, Stage s, const Layout &layout,
+            const LinearOverrides &overrides = {}) {
     auto src = task.packet(srcDMA, 28);
     src[0] = s == output ? sourceIdle : sourceRead;
     src[1] = sourceIdle;
@@ -164,6 +168,8 @@ void memory(Task &task, Stage s, const Layout &layout) {
         l[13] = workspace;
         break;
     }
+    if (overrides.l2_stride_4824 && s == output)
+        l[9] = overrides.l2_stride_4824_value;
 }
 
 void computeAndStore(Task &task, Stage s, const Layout &layout) {
@@ -191,14 +197,14 @@ void computeAndStore(Task &task, Stage s, const Layout &layout) {
 }
 } // namespace
 
-static Encoded encode(word n, word k) {
+static Encoded encode(word n, word k, const LinearOverrides &overrides = {}) {
     const Layout layout(n, k);
     Task tasks[4];
     for (Stage s : {input, matrix, bias, output}) {
         header(tasks[s], s);
         coefficients(tasks[s], s, layout);
-        geometry(tasks[s], s, layout);
-        memory(tasks[s], s, layout);
+        geometry(tasks[s], s, layout, overrides);
+        memory(tasks[s], s, layout, overrides);
         computeAndStore(tasks[s], s, layout);
     }
     Encoded out = {};
@@ -223,6 +229,10 @@ static Encoded encode(word n, word k) {
 
 Program linear(word n, word k) {
     return encode(n, k).bytes;
+}
+
+Program linear(word n, word k, const LinearOverrides &overrides) {
+    return encode(n, k, overrides).bytes;
 }
 
 std::vector<uint8_t> chain(word n, word k, int passes) {
