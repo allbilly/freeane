@@ -89,10 +89,13 @@ def check_attention(log, layers, runs, ffn=False, component=None):
         raise RuntimeError("unexpected device attention execution")
     if component == "attention" and "FreeANE segment FFN:" in log:
         raise RuntimeError("unexpected device FFN execution")
-    attention_blocks = layers - (component == "hybrid")
+    attention_blocks = layers - (component == "hybrid") if component != "first" else 1
+    if component in ("hybrid-ffn1", "hybrid-ffn0"):
+        attention_blocks = layers - 1
     if component != "ffn" and not re.search(rf"^FreeANE attention: {attention_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device attention execution")
-    if ffn and component != "attention" and not re.search(rf"^FreeANE segment FFN: {(layers-2)*runs} completed blocks$", log, re.M):
+    ffn_blocks = {"hybrid-ffn1": layers - 1, "hybrid-ffn0": layers}.get(component, layers - 2)
+    if ffn and component not in ("attention", "first") and not re.search(rf"^FreeANE segment FFN: {ffn_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device FFN execution")
 
 
@@ -162,7 +165,7 @@ def main():
     native.add_argument("--attention", action="store_true", help="test per-block macOS device attention")
     native.add_argument("--blocks", action="store_true", help="test macOS device attention and late FFN segments")
     native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
-    parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid"),
+    parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0"),
                         help="select isolated segments or Tiny hybrid with --registers")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
     parser.add_argument("--clip", action="append", type=Path, default=[], help="extra untimed validation WAV")

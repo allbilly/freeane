@@ -491,6 +491,28 @@ struct freeane_encoder {
             throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
 #endif
         }
+        if (mode && (!std::strcmp(mode,"register-hybrid-ffn1") ||
+                     !std::strcmp(mode,"register-hybrid-ffn0"))) {
+#ifdef FREEANE_H13G_SEGMENTS
+            check(d == 384 && layers == 4);
+            const int first_ffn = !std::strcmp(mode,"register-hybrid-ffn1") ? 1 : 0;
+            for (int i=0;i<layers;++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i>=1,i>=first_ffn);
+            return;
+#else
+            throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
+#endif
+        }
+        if (mode && !std::strcmp(mode,"register-first")) {
+#ifdef FREEANE_H13G_SEGMENTS
+            check(d == 384 && layers == 4);
+            for (int i=0;i<layers;++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,i==0,false);
+            return;
+#else
+            throw std::runtime_error("register segments require FREEANE_H13G_SEGMENTS");
+#endif
+        }
 #endif
         build(false,false);
     }
