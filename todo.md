@@ -4,9 +4,9 @@ Register field layouts are candidate-decoded and pending Asahi hardware
 proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
-Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `13eed6b` on
-`perf/whisper-native`, ahead of origin by 9; `git push --dry-run` still
-fails on GitHub username/auth, so the branch is not pushed): offline
+Status as of 2026-12-29 (kernel `7.3.8+`, branch
+`perf/whisper-native`; `git push --dry-run` still fails on GitHub
+username/auth, so the branch is not pushed): offline
 harness and encoder overrides are done and CTest-verified. The Python
 segment generators are now ported to `src/h13g_segments.cpp` (C++
 `qkv_program`/`ffn_program`/`head_program`/`fitted_knots`), verified
