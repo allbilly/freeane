@@ -309,6 +309,40 @@ previous capture. macOS has no `kdm_*` fields: projections use
 `whisper_window_run`, not KernelDMA. Keep profiled timings separate
 from uninstrumented comparisons.
 
+### M1 macOS blocks profile
+
+The [capture](results/whisper-macos-tiny-blocks.csv) uses
+`FREEANE_WHISPER_PROFILE=ON` (`.ci/blocks-profile`, `.ci/blocks-index`),
+`OMP_NUM_THREADS=4`/`OPENBLAS_NUM_THREADS=4`, and `--blocks --strict`
+with the four extra clips; maximum NRMSE 0.4098% (121 extra vectors).
+`apple_attention_ms`/`apple_ffn_ms` are timed around the `attn_graph`/
+`mlp_graph` segment runs in `src/whisper_native.cpp` and parsed by
+`scripts/whisper_profile.py --blocks`. Medians/p90 over ten warm windows:
+
+| Stage (ms) | Median | p90 |
+|---|---:|---:|
+| `whisper_full` wall | 83.23 | 84.23 |
+| whisper.cpp encode | 28.66 | 29.12 |
+| FreeANE encoder body | 23.72 | 24.27 |
+| Apple attention segments (4) | 9.59 | 9.89 |
+| Apple FFN segments (blocks 2-3) | 2.81 | 3.03 |
+| 6 host projections (convolutions, FFN blocks 0-1) | 6.63 | 6.86 |
+| GELU including bias | 2.34 | 2.52 |
+| LayerNorm | 1.17 | 1.19 |
+| Body remainder | 0.85 | 0.97 |
+| Encode outside body | 4.86 | 5.02 |
+| Wall outside encode | 54.46 | 55.72 |
+
+A host-attention control with the same profiled build measured
+wall 125.60 / encode 69.34 / body 64.24 / host attention 35.76 ms
+(maximum NRMSE 0.2882%), matching the earlier host capture. The
+dominant remaining body cost in `blocks` is the Apple attention
+segments (9.59 ms); the host FFN blocks 0-1 projections and GELU
+(6.63 + 2.34 ms) are the next candidates. Asahi hybrid, by contrast,
+measured 64.00/148.12 ms encode/wall in its own run, so macOS `blocks`
+is faster end-to-end; the profiles are not directly comparable in
+absolute terms across machines.
+
 ## T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103

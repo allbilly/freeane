@@ -114,20 +114,16 @@ macOS (needed, not run):
    per-block attention/FFN, host projections, GELU, LayerNorm,
    bias/residual, remainder).
 
-- [ ] Collect a detailed macOS `blocks` timing profile (not yet done).
-      Pulled evidence is only the detailed host-attention profile
-      (`docs/results/whisper-macos-tiny-host.csv`: encode 70.31, body
-      65.01, host attention 35.13) plus the `blocks` summary
-      28.94/83.72 ms in `docs/whisper-parity-plan.md`. The
-      host-attention profile is not enough: `blocks` moves attention
-      and late FFNs to ANE, changing the stage mix. Need a per-stage
-      `blocks` breakdown on an M1 macOS machine, same protocol as the
-      Asahi profile: ANE attention/FFN per block, host projections
-      (conv + FFN blocks 0–1), LayerNorm, GELU, bias/residual,
-      intermediate transfers, outside-body cross-K/V, decode, and
-      submission overhead, with `--strict` pass recorded. Until then,
-      Asahi fusion choices are guided only by the summary and the
-      host-attention profile.
+- [x] Collect a detailed macOS `blocks` timing profile. Done
+      2026-12-29 on M1: `apple_attention_ms`/`apple_ffn_ms` timers
+      added to the `__APPLE__` segment paths and parsed by
+      `scripts/whisper_profile.py --blocks`; capture is
+      `docs/results/whisper-macos-tiny-blocks.csv` (wall 83.23,
+      encode 28.66, body 23.72, Apple attention 9.59, Apple FFN
+      2.81, 6 host projections 6.63, GELU 2.34, LayerNorm 1.17,
+      `--blocks --strict` max NRMSE 0.4098% over JFK + 4 extra
+      clips). Host-attention control with the same build: wall
+      125.60, encode 69.34, body 64.24, host attention 35.76.
 - [x] Host-attention acceleration tested on Asahi — no gain; do not
       chase it. macOS host attention is faster: 35.13 ms total for
       4 blocks (8.78 ms/block; QK 2.11 + softmax 2.74 + AV 1.45
@@ -153,11 +149,14 @@ macOS (needed, not run):
       programs vs FP32 host Q/K; regenerating the head program is
       high-risk and not started.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
-      normalization, and per-program overhead. Blocked on an M1 macOS
-      machine (Asahi hybrid already validated, 64.00/148.12 ms).
+      normalization, and per-program overhead. Profile now collected
+      (see above); reduction still open. Apple attention segments
+      (9.59 ms) dominate body, then host FFN blocks 0-1 projections
+      and GELU (6.63 + 2.34 ms).
 - [ ] Pursue fewer intermediate materializations / accurate fusion
       across adjacent stages, preserving FP32-sensitive bias/residual
-      placement. Blocked on the macOS `blocks` profile.
+      placement. Unblocked: the macOS `blocks` profile is collected;
+      fusion experiments still need `--strict` + 5% gates.
 - [ ] Validate on additional independent real speech (not just JFK /
       synthetic clips). Blocked on the 7-clip strict gate setup.
 - [ ] Gate: `python3 .ci/matched.py` + `--strict` (0.5% NRMSE,

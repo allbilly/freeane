@@ -530,7 +530,8 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     if (!e || !mel || !y || nx != 240000 || ny != size_t(S*e->d)) return 0;
 #ifdef FREEANE_WHISPER_PROFILE
     const auto begin = Clock::now();
-    Clock::duration host_attention{}, register_attention{}, register_ffn{};
+    Clock::duration host_attention{}, register_attention{}, register_ffn{},
+                    apple_attention{}, apple_ffn{};
 #endif
     Vec x, r, norm, qkv, scores, hidden;
     {
@@ -554,7 +555,13 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         }
 #ifdef __APPLE__
         else {
+#ifdef FREEANE_WHISPER_PROFILE
+            const auto start = Clock::now();
+#endif
             b.attn_graph.run(e->dev.get(),norm,x);
+#ifdef FREEANE_WHISPER_PROFILE
+            apple_attention += Clock::now()-start;
+#endif
             ++e->attention_runs;
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
@@ -576,7 +583,13 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
         }
 #ifdef __APPLE__
         else {
+#ifdef FREEANE_WHISPER_PROFILE
+            const auto start = Clock::now();
+#endif
             b.mlp_graph.run(e->dev.get(),norm,x);
+#ifdef FREEANE_WHISPER_PROFILE
+            apple_ffn += Clock::now()-start;
+#endif
             ++e->ffn_runs;
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
@@ -595,9 +608,10 @@ int freeane_encoder_run(freeane_encoder * e, const float * mel, size_t nx, float
     e->final_norm.run(x,norm);
     std::copy(norm.begin(),norm.end(),y);
 #ifdef FREEANE_WHISPER_PROFILE
-    std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f register_attention_ms=%.3f register_ffn_ms=%.3f\n",
+    std::fprintf(stderr,"Whisper body_ms=%.3f host_attention_ms=%.3f register_attention_ms=%.3f register_ffn_ms=%.3f apple_attention_ms=%.3f apple_ffn_ms=%.3f\n",
                  Ms(Clock::now()-begin).count(),Ms(host_attention).count(),
-                  Ms(register_attention).count(),Ms(register_ffn).count());
+                  Ms(register_attention).count(),Ms(register_ffn).count(),
+                  Ms(apple_attention).count(),Ms(apple_ffn).count());
 #endif
     return 1;
 } catch (...) { return 0; }

@@ -98,14 +98,65 @@ def parse_register(path):
     return rows
 
 
+def parse_blocks(path):
+    """Parse paired macOS --blocks ci_fused logs into per-window rows.
+
+    Blocks fuse attention in every layer and FFN in layers >= 2, so host
+    attention, softmax, QK and AV stages are absent; instead the Apple
+    segment times (apple_attention_ms/apple_ffn_ms) and the remaining
+    host projections (convolutions and FFN blocks 0-1) are required.
+    """
+    text = path.read_text()
+    wall = [float(x) for x in re.findall(r"^run ([\d.]+) ", text, re.M)]
+    submissions = re.search(r"FreeANE native: (\d+) device submissions", text)
+    if len(wall) != 7 or not submissions or "FreeANE dispatch: 7 completed submissions" not in text:
+        raise ValueError(f"{path}: expected seven completed blocks runs")
+    rows = []
+    row = Counter()
+    for line in text.splitlines():
+        tag = line.partition(" ")[0]
+        if tag == "WhisperLinear":
+            fields = dict(re.findall(r"(\w+)=([\d.]+)", line))
+            row["projections"] += 1
+            shape = "x".join(fields[k] for k in ("m", "k", "n"))
+            row["linear_"+shape] += float(fields["projection"])
+            for k, v in fields.items():
+                if k.lower() not in ("m", "k", "n"):
+                    row[k] += float(v)
+        elif tag in ("WhisperNorm", "Whisper"):
+            for k, v in dict(re.findall(r"(\w+)=([\d.]+)", line)).items():
+                row[k] += float(v)
+        match = re.search(r"whisper_print_timings:\s+(\w+) time\s*=\s*([\d.]+) ms", line)
+        if match and match[1] != "total":
+            row[match[1]] = float(match[2])
+        if match and match[1] == "total":
+            if not row.get("body_ms") or not row.get("apple_attention_ms") or not row.get("apple_ffn_ms") or row["projections"] < 6 or not all(
+                    row[k] > 0 for k in ("encode", "gelu", "bias_residual", "norm")):
+                raise ValueError(f"{path}: missing profiled blocks stages")
+            row["wall"] = wall[len(rows)]
+            row["outside_body"] = row["encode"] - row["body_ms"]
+            row["outside_encode"] = row["wall"] - row["encode"]
+            row["body_other"] = row["body_ms"] - sum(row[k] for k in
+                ("projection", "apple_attention_ms", "apple_ffn_ms", "gelu", "bias_residual", "norm"))
+            rows.append(dict(row))
+            row = Counter()
+    if len(rows) != 7 or any(r.keys() != rows[0].keys() for r in rows):
+        raise ValueError(f"{path}: incomplete blocks timings")
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs=2, type=Path)
     parser.add_argument("--csv", required=True, type=Path)
     parser.add_argument("--register", action="store_true",
                         help="parse register/hybrid logs instead of host-attention logs")
+    parser.add_argument("--blocks", action="store_true",
+                        help="parse macOS --blocks logs instead of host-attention logs")
     args = parser.parse_args()
-    runs = [parse_register(p) if args.register else parse(p) for p in args.logs]
+    if args.register and args.blocks:
+        parser.error("--register and --blocks are mutually exclusive")
+    runs = [(parse_blocks(p) if args.blocks else parse_register(p) if args.register else parse(p)) for p in args.logs]
     keys = sorted(runs[0][0])
     if keys != sorted(runs[1][0]) or args.logs[0].samefile(args.logs[1]):
         parser.error("expected distinct rounds with matching fields")

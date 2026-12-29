@@ -29,6 +29,11 @@ case "$mode" in
         ;;
     *) echo "expected experimental, dispatch, native or registers" >&2; exit 2 ;;
 esac
+if [[ $(uname) == Darwin && "${FREEANE_PROFILE:-}" == 1 ]]; then
+    # macOS dispatch/experimental builds have no Linux native/registers
+    # case above; profile the native library used as --dispatch.
+    options+=(-DFREEANE_WHISPER_PROFILE=ON)
+fi
 prefix="$PWD/.ci/fused-install"
 build=.ci/fused-w
 cmake -S . -B "$runtime" "${options[@]}" \
