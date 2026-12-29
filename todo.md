@@ -4,14 +4,15 @@ Register field layouts are candidate-decoded and pending Asahi hardware
 proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
-Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `cbc263a`): offline
+Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `8e678e5`): offline
 harness and encoder overrides are done and CTest-verified; the baseline
 gate passed after reboot (0 bad of 18432) and `reg_probe` identity
 submit passed. Asahi hybrid measured 64.00/148.12 ms (strict pass,
 max 0.3326%); full registers measured 51.77/137.56 ms but fail strict
-on one repeat vector (0.9760%). `sudo -n true` still returns
-`sudo: a password is required`, so no driver reload is possible. No
-register mutation has been submitted.
+on one repeat vector (0.9760%). Host-attention acceleration was
+tested and rejected (see Whisper speed parity below). `sudo -n true`
+still returns `sudo: a password is required`, so no driver reload is
+possible. No register mutation has been submitted.
 
 ## Prerequisites
 
@@ -74,6 +75,25 @@ register mutation has been submitted.
       submission overhead, with `--strict` pass recorded. Until then,
       Asahi fusion choices are guided only by the summary and the
       host-attention profile.
+- [x] Host-attention acceleration tested on Asahi — no gain; do not
+      chase it. Packed NEON attention_tiles is 14.54 ms per block
+      (QK 6.03 + softmax 2.36 + AV 6.15), already faster per block than
+      the macOS host path (25.19 ms per block-equivalent). The unpacked
+      BLAS path (`HOST_UNPACKED`, tile 100 + `cblas_sgemm`) is slower
+      (host attention 79.01 vs 64.44 ms) and vectorizing the `pack_kv`
+      K-transpose (`pack8_scaled`) leaves QK unchanged (6.03 ms) with
+      identical strict maxima. Remaining body gap vs macOS `blocks`
+      is register head submit (11.77 ms for 4 blocks) + host
+      projections (conv + FFN blocks 0–1, 11.07 ms) + register out
+      (2.57 ms), not host attention.
+- [ ] Fix register-attention precision so full registers passes
+      `--strict` (currently fails only the repeat clip, 0.9760%, 1
+      vector; register-first alone passes borderline at 0.4991%).
+      Diagnostic modes show FFN register must stay at blocks 2–3:
+      `hybrid-ffn1` fails repeat at 0.5613% and `hybrid-ffn0` at
+      1.1239%. The suspected loss is FP16 Q/K ports in the qkv/head
+      programs vs FP32 host Q/K; regenerating the head program is
+      high-risk and not started.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Blocked on an M1 macOS
       machine (Asahi hybrid already validated, 64.00/148.12 ms).
