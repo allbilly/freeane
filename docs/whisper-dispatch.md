@@ -521,10 +521,20 @@ GGML_BACKEND_PATH=$PWD/.ci/fused-plugins/bin/libggml-blas.so \
 python3 scripts/h13_common_decode.py .ci/segment-hwx/attention-1/model.hwx
 ```
 
-Verified on M1 tiny.en: 6 segment programs (4 attention, 2 FFN) export
-to distinct HWX files (attention 1,523,712 bytes, FFN 2,441,216 bytes)
-decodable by `scripts/h13_common_decode.py`. The dump is diagnostic
-only; normal inference needs neither the env var nor the tool.
+Verified on M1 tiny.en: all 14 staged programs export to distinct
+HWX files decodable by `scripts/h13_common_decode.py` — 6 segments
+(4 attention at 1,523,712 bytes, 2 FFN at 2,441,216 bytes, weights
+baked in) plus 8 matmul window programs (49,152–81,920 bytes; weights
+are runtime inputs, not baked). The 12 submissions per window are
+6 segment runs plus 6 window runs; the 14 staged programs are more
+than 12 because matmul programs are shared at two row caps. The
+manifest is
+[whisper-all-mil-hwx-manifest.tsv](results/whisper-all-mil-hwx-manifest.tsv);
+the HWX binaries themselves stay in gitignored `.ci/`. The dump is
+diagnostic only; normal inference needs neither the env var nor the
+tool. Exporting to `h13g` gives an Asahi-relevant reference; the
+in-memory execution path is unchanged and hardware-unvalidated for
+any replay of these HWX files.
 
 ### Experimental full graph and validation
 
