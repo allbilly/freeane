@@ -33,8 +33,14 @@ READ_CONFIG = "enable:1 _:3 cache:4 reuse:4 no_reuse:4 dependency:4"
 def strides(names, shift=6):
     return [word(n, f"_:{shift} units_{1 << shift}B:{32-shift}") for n in names.split()]
 
+def signed_strides(names, shift=6):
+    return [word(n, f"_:{shift} signed_units_{1 << shift}B:{32-shift}") for n in names.split()]
+
 def l2_strides(names):
     return [word(n, "_:4 units_16B:17 _:11") for n in names.split()]
+
+def signed_l2_strides(names):
+    return [word(n, "_:4 signed_units_16B:17 _:11") for n in names.split()]
 
 
 def reserved(start, count):
@@ -56,8 +62,8 @@ BLOCKS = {
     0x4800: ("L2", [
         word("Config", "input_relu:1 padding:2"),
         word("Source", "type:2 dependent:2" + ALIAS),
-        *l2_strides("SourceBase SourceChannelStride SourceRowStride"),
-        *l2_strides("SourceSpanA SourceSpanB SecondBase SecondChannelStride SecondRowStride SecondSpanA SecondSpanB"),
+        *signed_l2_strides("SourceBase SourceChannelStride SourceRowStride"),
+        *signed_l2_strides("SourceSpanA SourceSpanB SecondBase SecondChannelStride SecondRowStride SecondSpanA SecondSpanB"),
         word("Result", "type:2 buffer_mode:2" + ALIAS),
         *l2_strides("ResultBase ResultChannelStride ResultRowStride ResultSpanA ResultSpanB"),
     ]),
@@ -74,14 +80,14 @@ BLOCKS = {
     ]),
     0x13800: ("SrcDMA", [
         word("Config", READ_CONFIG), word("SecondConfig", READ_CONFIG),
-        *strides("Base Row Plane Depth Group SecondBase SecondRow SecondPlane SecondDepth SecondGroup"),
+        *signed_strides("Base Row Plane Depth Group SecondBase SecondRow SecondPlane SecondDepth SecondGroup"),
         *reserved(12, 2), word("Format", SRC_FMT), word("SecondFormat", SRC_FMT),
         word("Src1Compressed", "present:1 _:7 comp_info:6 _:2 no_metadata:1 _:15"), *reserved(17, 3),
         *[word(f"PixelOffset[{i}]", "offset:16") for i in range(4)], *reserved(24, 4),
     ]),
     0x17800: ("DstDMA", [
         word("Config", "enable:1 _:3 _:2 cache_hint:4 _:14 l2_buffer:1 bypass_eow:1 fifo:1 _:5"),
-        *strides("Base Row Plane Depth Group"), word("Format", DST_FMT),
+        *signed_strides("Base Row Plane Depth Group"), word("Format", DST_FMT),
     ]),
     0x1f800: ("KDMA", [
         word("Pad0", "_:4 group_reuse:1 sparse:1 lane0_enable:1 _:25"), *reserved(1, 1),
@@ -112,7 +118,12 @@ def unpack(desc, value):
         width = int(width)
         mask = (1 << width)-1
         if key != "_":
-            fields[key] = (value >> shift) & mask
+            field = (value >> shift) & mask
+            if key.startswith("signed_"):
+                if field & (1 << (width - 1)):
+                    field -= 1 << width
+                key = key[len("signed_"):]
+            fields[key] = field
             known |= mask << shift
         shift += width
     assert shift <= 32
