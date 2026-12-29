@@ -390,9 +390,10 @@ decoder difference, not ANE work.
 ## T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
-ANE driver, Git, CMake, a C++17 compiler, OpenBLAS development files,
-Python 3 and NumPy installed. The Linux native library generates register
-programs locally at build time.
+ANE driver, Git, CMake, a C++17 compiler, and OpenBLAS development files.
+The register programs are committed in `src/h13g_programs.inc` and generated
+by `src/h13g_segments.cpp` (verified by the `h13g-segments-cpp` CTest), so
+the build needs no Python or NumPy; Python is only used by the test harness.
 
 For a fresh whisper.cpp checkout, run the first three commands once.
 Skip them if you already patched the pinned checkout above. Set the two

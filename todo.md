@@ -5,7 +5,12 @@ proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
 Status as of 2026-12-29 (kernel `7.3.8+`, FreeANE `8e678e5`): offline
-harness and encoder overrides are done and CTest-verified; the baseline
+harness and encoder overrides are done and CTest-verified. The Python
+segment generators are now ported to `src/h13g_segments.cpp` (C++
+`qkv_program`/`ffn_program`/`head_program`/`fitted_knots`), verified
+byte-identical to committed `src/h13g_programs.inc` by the
+`h13g-segments-cpp` CTest; the build needs no Python or NumPy. The
+baseline
 gate passed after reboot (0 bad of 18432) and `reg_probe` identity
 submit passed. Asahi hybrid measured 64.00/148.12 ms (strict pass,
 max 0.3326%); full registers measured 51.77/137.56 ms but fail strict

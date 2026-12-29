@@ -15,7 +15,8 @@ assert task["header"][8]["fields"]["read0"] == 5
 assert task["header"][9]["fields"]["kernel0"] == 3
 reg = {v["name"]: v for v in task["registers"].values()}
 assert reg["NE.MAC"]["fields"]["binary_point"] == 14
-assert reg["NE.MAC"]["unknown"] == 1 << 20
+assert reg["NE.MAC"]["fields"]["arg_output"] == 1
+assert reg["NE.MAC"]["unknown"] == 0
 assert reg["SrcDMA.Format"]["fields"]["mem_fmt"] == 2
 assert reg["SrcDMA.SecondConfig"]["raw"] == 0x8880
 assert reg["SrcDMA.SecondConfig"]["inferred"]

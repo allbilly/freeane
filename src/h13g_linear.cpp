@@ -41,6 +41,7 @@ constexpr word srcLoc = 1u<<28, dstLoc = 1u<<29;
 constexpr word tse = 1u<<15, tsr = 1u<<12, spl = 1u<<11;
 constexpr word enable = 1u<<5, eon = 1u<<25;
 constexpr word outputEvents = 0x422, outputDebugEvents = 0xfff86a;
+constexpr word inputEvent = 0x408, inputDebugEvents = 0xfff868, matrixEvent = 0xfff800;
 enum Stage : word { input, matrix, bias, output };
 struct Encoded { Program bytes; word sizes[4] = {}; };
 
@@ -62,8 +63,8 @@ void header(Task &task, Stage s) {
     auto &h = task.words;
     h[0] = s | (s == input ? 0 : lnid) | (s == output ? eon : 0);
     h[1] = s == input ? 1 : s == matrix ? 19 : 0; // ExeCycles
-    h[2] = s == input ? 0x408 : s == output ? outputEvents : 0x400;
-    h[4] = s == input ? 0xfff868 : s == matrix ? 0xfff800 : s == output ? outputDebugEvents : 0;
+    h[2] = s == input ? inputEvent : s == output ? outputEvents : 0x400;
+    h[4] = s == input ? inputDebugEvents : s == matrix ? matrixEvent : s == output ? outputDebugEvents : 0;
     switch (s) {
     case input:
         h[6] = srcLoc | dstLoc | tse | tsr | spl;

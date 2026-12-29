@@ -318,10 +318,13 @@ are excluded from runtime defaults.
 
 ## Whisper register segments
 
-`scripts/h13g_segments.py` generates the fixed-shape commands at build
-time. `src/whisper_h13g.inc` packs each layer's GGML tensors at startup.
-`scripts/h13g_ffn.py` also provides an independent NumPy packer. Neither
-the build nor inference reads Apple command bytes. The reference for
+`src/h13g_segments.cpp` generates the fixed-shape commands; the output is
+committed as `src/h13g_programs.inc` and verified byte-identical by the
+`h13g-segments-cpp` CTest. `src/whisper_h13g.inc` packs each layer's GGML
+tensors at startup. The Python scripts (`scripts/h13g_ffn.py`,
+`scripts/h13g_head.py`, `scripts/h13g_segments.py`) are retained only as
+regeneration reference. Neither the build nor inference reads Apple
+command bytes. The reference for
 register definitions is `allbilly/ane` (`experimental/m1_register_map.md`
 and the H13G examples). The schedule, event masks, DMA format combinations,
 L2 mode words, unknown bits and cycle hints are specific to observed H13G
@@ -347,7 +350,7 @@ receives a 128-byte nonlinear prefix per expansion slice, then groups of
 bias and input-major weights. The contraction omits the output bias;
 the host adds it after the residual.
 
-`scripts/h13g_head.py` uses BAR 2 for four zero keys, 3 for workspace,
+The head generator in `src/h13g_segments.cpp` uses BAR 2 for four zero keys, 3 for workspace,
 4/5/6 for V/K/Q and 7 for output. The first four tasks prepare dynamic
 K and V coefficients. Thirteen score products cover 1504 channels in
 reverse order, scaling by 1/8. Five tasks implement max, subtraction
@@ -361,11 +364,11 @@ activations and convolution activations remain on the host.
 
 The default GELU knots fit the piecewise linear interpolant to tanh GELU
 by least squares over 65,537 uniformly spaced points on [-4,4]. Knot spacing
-is 0.25. No audio or model data enters the fit. Configure a fresh build with
-`-DFREEANE_GELU_KNOTS=/absolute/path/to/fitted.npy` for a 33-value
-`scripts/gelu_lut.py --export` result. Only the 66 knot bytes starting at
-offset 8 change in each prefix. This differs from the macOS `blocks`
-activation; its accuracy results do not transfer.
+is 0.25. No audio or model data enters the fit. The fit is computed in
+`src/h13g_segments.cpp` (`fitted_knots`); to use custom knots, pass them to
+`ffn_program`/`gelu_table` instead of rebuilding. Only the 66 knot bytes
+starting at offset 8 change in each prefix. This differs from the macOS
+`blocks` activation; its accuracy results do not transfer.
 
 Offline checks compared all five programs against isolated compiler
 probes after BAR relocation. With unscaled layer-zero weights and the
@@ -374,7 +377,8 @@ on tiny.en and base.en. The tile tables also matched. With V scaling
 and tanh knots enabled, a local mock transport compared the six C++
 command/weight buffers against NumPy under ASan/UBSan. Run
 `python3 tests/h13g_segments_test.py` for the portable command digests,
-DMA range, lane and knot tests. These checks do not simulate ANE math,
+DMA range, lane and knot tests (`python3 tests/h13g_segments_test.py` and
+the `h13g-segments-cpp` CTest). These checks do not simulate ANE math,
 validate the Linux driver or measure speed. Full-encoder single-submission
 generation remains open; register field layouts are candidate-decoded
 (see above) pending Asahi hardware proof.
