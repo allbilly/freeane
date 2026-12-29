@@ -343,6 +343,50 @@ measured 64.00/148.12 ms encode/wall in its own run, so macOS `blocks`
 is faster end-to-end; the profiles are not directly comparable in
 absolute terms across machines.
 
+### macOS `blocks` vs Asahi (recorded captures)
+
+Warm medians (warmups excluded). The Asahi hybrid stage CSV is not
+committed: only the summary capture
+[whisper-asahi-tiny-hybrid.csv](results/whisper-asahi-tiny-hybrid.csv)
+and the detailed host/packed profiles are. Stage figures for the
+Asahi hybrid quoted below come from `todo.md`'s uncommitted detailed
+run and are not CSV medians.
+
+| Tiny.en JFK | Wall | Encode | Body | Outside body | Wall − encode |
+|---|---:|---:|---:|---:|---:|
+| macOS `blocks` (this capture) | 83.23 | 28.66 | 23.72 | 4.85 | 54.46 |
+| Asahi hybrid, automatic | 150.63 | 66.66 | — | — | 83.92 |
+| Asahi host-attention forced | 202.36 | 111.81 | — | — | 87.55 |
+
+macOS `blocks` is 2.33× faster on encode and 1.81× on wall than the
+Asahi hybrid, but the machines, OS, CPU cores and BLAS differ, so
+encode/body are the ANE-relevant comparison; wall includes CPU
+decode. Body breakdown where a stage CSV exists:
+
+| Stage (ms) | macOS `blocks` | macOS host | Asahi packed host |
+|---|---:|---:|---:|
+| Body | 23.72 | 65.01 | 102.85 |
+| Device attention | 9.59 (Apple segments) | — | — |
+| Host attention | — | 35.13 | 62.84 |
+| Projections | 6.63 (6 calls) | 17.59 (18 calls) | 28.25 (18 calls; 22.26 ioctl) |
+| GELU / bias-residual / LayerNorm | 2.34 / 0.28 / 1.17 | 6.89 / 1.73 / 1.37 | 5.70 / 1.46 / 2.21 |
+| Body remainder | 0.85 | 1.39 | 2.37 |
+| Encode outside body | 4.85 | 5.19 | 14.70 |
+| Decode | 39.73 | 41.45 | 64.39 |
+
+Per-block attention: macOS Apple segments 2.40 ms/block (9.59/4),
+macOS host 8.78 ms/block, Asahi packed host 15.71 ms/block
+(QK 6.09 + softmax 2.35 + AV 6.12 per block; `*_avg` are worker-mean
+sums over 4 blocks and do not add to the enclosing attention time).
+Asahi register attention was recorded at 4.4 ms/block in `todo.md`
+(uncommitted detailed run), between the macOS segment and host
+paths. macOS `blocks` keeps only six host projections (convolutions
+and FFN blocks 0-1) because segments absorb QKV/output and late
+FFNs; Asahi hybrid's recorded host projections (conv + FFN blocks
+0-1, 11.07 ms) play the analogous role. Decode dominates
+Asahi's wall outside encode (64.39 ms vs macOS 39.73 ms) — a CPU
+decoder difference, not ANE work.
+
 ## T8103 register segments (Asahi)
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
