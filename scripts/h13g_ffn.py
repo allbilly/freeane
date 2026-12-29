@@ -5,6 +5,8 @@ import struct
 
 import numpy as np
 
+from scripts.h13g_regs import COMMON, DST_DMA, HALF_ONE, KDMA, KDMA_BIAS_TAIL, L2, NE, PE, SRC_DMA
+
 
 def packet(address, words):
     return [(len(words)-1) << 26 | address, *words]
@@ -37,12 +39,12 @@ def kernel_dma(offset, size, engines=16):
     cache, minimum = 2 << 6, 64
     tail = [cache]*4 + [0]*4 + [minimum]*4
     if not size:
-        return packet(0x1f800, [0, 0]+[cache]*16) + packet(0x1f8c8, tail)
+        return packet(KDMA, [0, 0]+[cache]*16) + packet(KDMA_BIAS_TAIL, tail)
     stride = size//engines
     bases = [offset + i*stride for i in range(engines)] + [0]*(16-engines)
     config = [cache | int(i < engines) for i in range(16)]
     sizes = [stride]*engines + [minimum]*(16-engines)
-    return packet(0x1f800, [minimum, 0]+config+bases+sizes+tail)
+    return packet(KDMA, [minimum, 0]+config+bases+sizes+tail)
 
 
 def generate(up, bias, down, knots):
@@ -90,7 +92,7 @@ def projections(d, ffn, qkv):
         src = [0]*28
         src[1], src[16] = 0x8880, 1 << 8
         l2 = [0]*18
-        scale = 0x3c00
+        scale = HALF_ONE  # float16(1.0)
         ne = [0x82, 1 << 20 | 14 << 9, 0, 0, scale]
         read, write = 3, 3
         if first:
@@ -141,8 +143,8 @@ def projections(d, ffn, qkv):
                   0x68 if first else 0xfff86a if last else 0xfff800, 0, control,
                   0 if last else len(commands)+(512 if first else 768), binding, 33 if data else 0]
         words = header + kernel_dma(len(weights), len(data))
-        for base, values in ((0, common), (0x13800, src), (0x4800, l2),
-                             (0x8800, [0]*4), (0xc800, ne), (0x17800, dst)):
+        for base, values in ((COMMON, common), (SRC_DMA, src), (L2, l2),
+                             (PE, [0]*4), (NE, ne), (DST_DMA, dst)):
             words.extend(packet(base, values))
         commands.extend(struct.pack(f"<{len(words)}I", *words))
         if not last:

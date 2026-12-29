@@ -90,7 +90,7 @@ if(FREEANE_WHISPER_NATIVE)
             add_custom_command(OUTPUT "${programs}"
                 COMMAND "${Python3_EXECUTABLE}" -m scripts.h13g_segments "${programs}" ${FREEANE_GELU_KNOTS}
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                DEPENDS scripts/h13g_segments.py scripts/h13g_ffn.py scripts/h13g_head.py
+                DEPENDS scripts/h13g_segments.py scripts/h13g_ffn.py scripts/h13g_head.py scripts/h13g_regs.py
                         CMakeLists.txt ${FREEANE_GELU_KNOTS} VERBATIM)
             target_sources(freeane-whisper-native PRIVATE "${programs}")
             target_include_directories(freeane-whisper-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

@@ -4,6 +4,7 @@ import struct
 import numpy as np
 
 from scripts.h13g_ffn import kernel_dma, packet
+from scripts.h13g_regs import COMMON, DST_DMA, HALF_ONE, FLOAT_ONE, L2, NE, PE, SRC_DMA
 
 
 def softmax_tables():
@@ -29,7 +30,7 @@ def generate():
     tasks = []
 
     def emit(width, cin, cout, config, src, l2, control, cycles, engines=0,
-             read=0, write=0, dst=None, mac=12, scale=0x3c00, planar=None,
+             read=0, write=0, dst=None, mac=12, scale=HALF_ONE, planar=None,
              unicast=0, kernel=0, offset=0, stride=0, dependency=None,
              second=0, category=0, event=0xfff800):
         i = len(tasks)
@@ -45,7 +46,7 @@ def generate():
             common[11:13], common[14] = [op, flags], 0
             if flags:
                 common[2] |= 8
-            pe = [mode, factor << 16, 0x3c00 << 16, 0x3f800000]
+            pe = [mode, factor << 16, HALF_ONE << 16, FLOAT_ONE]
             ne = [0x80, 1 << 20, 0, 0, 0]
         source = [0]*28
         source[0], source[1], source[14], source[16] = 0x8880, 0x8880, 1 << 24, 256
@@ -64,8 +65,8 @@ def generate():
         if kernel == 1 and engines > 1:
             dma[19:35] = [offset]*16  # shared exponential table
         body = ([] if dependency is None else [dependency]) + dma
-        for address, block in ((0, common), (0x13800, source), (0x4800, memory),
-                               (0x8800, pe), (0xc800, ne), (0x17800, dest)):
+        for address, block in ((COMMON, common), (SRC_DMA, source), (L2, memory),
+                               (PE, pe), (NE, ne), (DST_DMA, dest)):
             body += packet(address, block)
         def port(bank):
             return 32 | bank if bank else 0
@@ -76,7 +77,7 @@ def generate():
 
     # Pad four keys for the eight-channel KDMA interleave, transpose K,
     # and stage V as dynamic coefficients before reusing the scratch range.
-    identity = (9, 0, 0, 0x3c00)
+    identity = (9, 0, 0, HALF_ONE)
     linear = 0x1002031
     interleaved = 0x8302031
     emit(64, 4, 4, 0x21, (0x33881, 0, 512, 512, 0x4002031),
@@ -126,7 +127,7 @@ def generate():
     emit(queries, frames, frames, 0x32, (0x8881, values, 8000, 1504000, 0x8000001),
          {1:[0x1000870, 0, row, row, row], 7:[probs+row, tile, *([exp_span]*3)],
           12:[0x140, row, row, probs, probs]},
-         1 << 28, 21, second=3, planar=(7, 8, 2 << 18 | 4, 0x3c00))
+         1 << 28, 21, second=3, planar=(7, 8, 2 << 18 | 4, HALF_ONE))
     emit(queries, frames, channels, 0x180001, None,
          {1:[0x108, row, row, probs, probs], 12:[0x14a, probs+row+exp_span]},
          0x21009000, 32, 8, write=7, kernel=3, stride=frames*16, dependency=3, mac=0,
