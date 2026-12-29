@@ -61,6 +61,59 @@ possible. No register mutation has been submitted.
 
 ## Whisper speed parity (runtime, separate track)
 
+### Detailed profile steps
+
+Asahi (run 2026-12-29, strict pass/fail as recorded above):
+
+```bash
+# Profiled native build: OpenMP OpenBLAS variant for the ggml plugin
+# (serial libopenblas.so inflates CPU encode ~394 vs 194 ms).
+LD_LIBRARY_PATH=$PWD/.ci/blas/usr/lib64 \
+FREEANE_PROFILE=1 \
+FREEANE_WHISPER_BLAS=$PWD/.ci/blas/usr/lib64/libopenblaso.so \
+bash scripts/build_fused.sh .ci/whisper native
+~/ane/.venv/bin/python scripts/prepare_native.py \
+    .ci/whisper-ci-mnt/models/ggml-tiny.en.bin .ci/native-bundle
+# Hybrid (qualified) and host-attention control:
+LD_LIBRARY_PATH=$PWD/.ci/blas/usr/lib64 OPENBLAS_NUM_THREADS=4 \
+OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
+~/ane/.venv/bin/python scripts/ci_fused.py \
+  --binary .ci/fused-w/bin/fused-bench \
+  --audio .ci/whisper/samples/jfk.wav \
+  --model .ci/whisper-ci-mnt/models/ggml-tiny.en.bin \
+  --encoder .ci/native-bundle \
+  --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
+  --blas .ci/fused-plugins/bin/libggml-blas.so \
+  --registers --register-component hybrid --strict
+~/ane/.venv/bin/python scripts/whisper_profile.py \
+  .ci/results/ggml-tiny.en-hybrid-native-registers-1.log \
+  .ci/results/ggml-tiny.en-hybrid-native-registers--1.log \
+  --register --csv hybrid-profile.csv
+# Host-attention control: same command with --native --host-attention
+# (no --register flag in whisper_profile.py for that parse path).
+```
+
+macOS (needed, not run):
+
+1. Build the native library with `-DFREEANE_WHISPER_PROFILE=ON`.
+   `build_fused.sh` only applies `FREEANE_PROFILE=1` in the Linux
+   `native`/`registers` case; on Darwin pass the CMake option
+   directly (or extend `build_fused.sh`).
+2. `python3 scripts/prepare_native.py <ggml-tiny.en.bin> .ci/native-bundle`
+   then `ci_fused.py --blocks --strict` and `--native --host-attention
+   --strict`, pinned/loaded consistently with the Asahi runs and
+   `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS` recorded.
+3. Add stage timers for the `__APPLE__` `attn_graph`/`mlp_graph`
+   paths in `src/whisper_native.cpp` (currently only `body_ms` +
+   `WhisperLinear` + `whisper_print_timings` are emitted there);
+   `whisper_profile.py` `parse()` requires host/softmax/GELU stages
+   that `blocks` does not produce. Parse with the same two-log
+   `--csv` protocol and record `--strict` pass/fail.
+4. Compare in one table against the Asahi hybrid/registers numbers
+   above (encode, wall, body, outside body, outside encode, decode,
+   per-block attention/FFN, host projections, GELU, LayerNorm,
+   bias/residual, remainder).
+
 - [ ] Collect a detailed macOS `blocks` timing profile (not yet done).
       Pulled evidence is only the detailed host-attention profile
       (`docs/results/whisper-macos-tiny-host.csv`: encode 70.31, body
