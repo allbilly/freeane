@@ -24,7 +24,10 @@ max 0.3326%); full registers measured 51.77/137.56 ms but fail strict
 on one repeat vector (0.9760%). Host-attention acceleration was
 tested and rejected (see Whisper speed parity below). `sudo -n true`
 still returns `sudo: a password is required`, so no driver reload is
-possible. No register mutation has been submitted.
+possible. No register mutation has been submitted. On 2026-12-29 the
+opt-in chained-head hardware attempt wedged the driver (see below);
+all hardware submissions are stopped until recovery (sudo reload or
+reboot) and the baseline gate re-passes.
 
 ## Prerequisites
 
@@ -148,7 +151,15 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       alignment; scratch reuse across tiles, accuracy and speed are
       still unvalidated on hardware. Do not use it for the baseline
       until `--registers --register-component hybrid --strict` passes
-      with it.
+      with it. Hardware attempt 2026-12-29: the 69-task submit returns
+      `Numerical result out of range` (`FreeANE: attention failed
+      (69 tasks)`) and wedges the driver — subsequent hybrid encoder
+      construction fails at BO init. Host query/result offsets were
+      fixed offline to the generator's `tile*65536` layout
+      (`src/whisper_h13g.inc`, commit `5d7ceb5`), but re-validation
+      requires driver recovery first (sudo reload or reboot; see
+      `docs/ane-recovery.md`). No further chained-head submissions
+      until recovered and the baseline gate re-passes.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
