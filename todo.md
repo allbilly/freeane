@@ -76,16 +76,21 @@ possible. No register mutation has been submitted.
       Asahi fusion choices are guided only by the summary and the
       host-attention profile.
 - [x] Host-attention acceleration tested on Asahi — no gain; do not
-      chase it. Packed NEON attention_tiles is 14.54 ms per block
-      (QK 6.03 + softmax 2.36 + AV 6.15), already faster per block than
-      the macOS host path (25.19 ms per block-equivalent). The unpacked
-      BLAS path (`HOST_UNPACKED`, tile 100 + `cblas_sgemm`) is slower
-      (host attention 79.01 vs 64.44 ms) and vectorizing the `pack_kv`
-      K-transpose (`pack8_scaled`) leaves QK unchanged (6.03 ms) with
-      identical strict maxima. Remaining body gap vs macOS `blocks`
-      is register head submit (11.77 ms for 4 blocks) + host
-      projections (conv + FFN blocks 0–1, 11.07 ms) + register out
-      (2.57 ms), not host attention.
+      chase it. macOS host attention is faster: 35.13 ms total for
+      4 blocks (8.78 ms/block; QK 2.11 + softmax 2.74 + AV 1.45
+      per block) vs Asahi packed NEON 65.58 ms total (16.39 ms/block;
+      QK 6.09 + softmax 2.36 + AV 6.12). The CSV `qk_avg`/`av_avg`
+      values are summed over all 4 blocks by `whisper_profile.py`,
+      so Asahi's per-block sub-timings must not be compared against
+      those totals directly. The unpacked BLAS path (`HOST_UNPACKED`,
+      tile 100 + `cblas_sgemm`) is slower on Asahi (host attention
+      79.01 vs 64.44 ms) and vectorizing the `pack_kv` K-transpose
+      (`pack8_scaled`) leaves QK unchanged (6.03 ms) with identical
+      strict maxima. Asahi register attention (4.4 ms/block) beats
+      both host paths but fails `--strict` on the repeat clip;
+      remaining body gap vs macOS `blocks` is register head submit
+      (11.77 ms for 4 blocks) + host projections (conv + FFN blocks
+      0–1, 11.07 ms) + register out (2.57 ms).
 - [ ] Fix register-attention precision so full registers passes
       `--strict` (currently fails only the repeat clip, 0.9760%, 1
       vector; register-first alone passes borderline at 0.4991%).
