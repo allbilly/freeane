@@ -394,6 +394,24 @@ dominant remaining body cost in `blocks` is the Apple attention
 segments (9.59 ms); the host FFN blocks 0-1 projections and GELU
 (6.63 + 2.34 ms) are the next candidates.
 
+The Asahi parity work (`301f8bc`) also moved three host helpers
+from Linux-only to shared ARM64 code in `src/whisper_native.cpp`:
+the `convolve` duplicate-window dedup (mel padding), the NEON final
+scale/bias loop in `Norm::run`, and the NEON position add. The
+channel-major FFN, cross-KV offload and decoder/mel/sampling
+changes stay Linux/upstream-only. Re-measured on M1 2026-12-30
+with the same `--blocks --strict` protocol (capture
+[hostneon](results/whisper-macos-tiny-blocks-hostneon.csv)): strict
+passed with maxima unchanged (JFK 0.3839%, extra clips 0.4098%),
+and the dedup truncated the convolution work (conv1
+3000 → 1105 rows, conv2 1500 → 554 rows). Encode moved
+28.03 → 27.79 ms and body 23.06 → 22.97 ms in the first paired run,
+but wall (82.03 → 79.18 ms) is dominated by decode/outside-encode
+CPU variance — a repeat run under system load measured 199.08 /
+41.18 ms with identical strict maxima. Do not read the wall delta
+as an encoder gain; the host changes are correctness-preserving
+and at most neutral on this capture.
+
 ### macOS `blocks` vs Asahi (recorded captures)
 
 Each stage is the median of ten measured windows excluding warmups.

@@ -256,17 +256,18 @@ struct Norm {
 #endif
             const float inv = 1/std::sqrt(variance/d+1e-5f);
             float * dst = y.data()+i*d;
-#if defined(__aarch64__) && !defined(__APPLE__)
-            const auto vmean = vdupq_n_f32(mean), vinv = vdupq_n_f32(inv);
-            for (int j=0;j<d;j+=8) {
-                auto diff0 = vsubq_f32(vld1q_f32(a+j),   vmean);
-                auto diff1 = vsubq_f32(vld1q_f32(a+j+4), vmean);
-                vst1q_f32(dst+j,   vfmaq_f32(vld1q_f32(bias.data()+j),   vmulq_f32(diff0, vinv), vld1q_f32(scale.data()+j)));
-                vst1q_f32(dst+j+4, vfmaq_f32(vld1q_f32(bias.data()+j+4), vmulq_f32(diff1, vinv), vld1q_f32(scale.data()+j+4)));
-            }
-#else
-            for (int j=0;j<d;++j) dst[j] = (a[j]-mean)*inv*scale[j]+bias[j];
+#if defined(__aarch64__)
+            if (d % 8 == 0) {
+                const auto vmean = vdupq_n_f32(mean), vinv = vdupq_n_f32(inv);
+                for (int j=0;j<d;j+=8) {
+                    auto diff0 = vsubq_f32(vld1q_f32(a+j),   vmean);
+                    auto diff1 = vsubq_f32(vld1q_f32(a+j+4), vmean);
+                    vst1q_f32(dst+j,   vfmaq_f32(vld1q_f32(bias.data()+j),   vmulq_f32(diff0, vinv), vld1q_f32(scale.data()+j)));
+                    vst1q_f32(dst+j+4, vfmaq_f32(vld1q_f32(bias.data()+j+4), vmulq_f32(diff1, vinv), vld1q_f32(scale.data()+j+4)));
+                }
+            } else
 #endif
+            for (int j=0;j<d;++j) dst[j] = (a[j]-mean)*inv*scale[j]+bias[j];
           }
         });
 #ifdef FREEANE_WHISPER_PROFILE
@@ -537,11 +538,9 @@ void windows(const float * x, int rows, int d, int stride, bool channel_major, V
 void convolve(const Linear &op, Vec & input, Vec &output) {
     const int rows = int(input.size()/op.k);
     int last = rows-2;
-#if defined(__linux__)
     while (last > 0 && !std::memcmp(input.data()+(last-1)*op.k,
                                     input.data()+last*op.k,op.k*sizeof(float)))
         --last;
-#endif
     if (last == rows-2) {
         op.run(input,output,true);
         return;
@@ -690,12 +689,13 @@ int freeane_encoder_run_cross(freeane_encoder * e, const float * mel, size_t nx,
     }
     workers([&](int id) {
         const size_t i0 = (id*ny/4)&~size_t(3), i1 = id==3 ? ny : (((id+1)*ny/4)&~size_t(3));
-#if defined(__aarch64__) && !defined(__APPLE__)
-        for (size_t i=i0;i<i1;i+=4)
-            vst1q_f32(x.data()+i, vaddq_f32(vld1q_f32(x.data()+i), vld1q_f32(e->positions.data()+i)));
-#else
-        for (size_t i=i0;i<i1;++i) x[i] += e->positions[i];
+#if defined(__aarch64__)
+        if (ny % 4 == 0) {
+            for (size_t i=i0;i<i1;i+=4)
+                vst1q_f32(x.data()+i, vaddq_f32(vld1q_f32(x.data()+i), vld1q_f32(e->positions.data()+i)));
+        } else
 #endif
+        for (size_t i=i0;i<i1;++i) x[i] += e->positions[i];
     });
     for (const auto & b : e->blocks) {
         b.self.run(x,norm);

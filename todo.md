@@ -140,6 +140,16 @@ python3 scripts/whisper_profile.py \
       passed the [01:45 diagnostic](docs/chained-head-erange.md).
 - [ ] Profile chained heads before considering automatic selection.
       Keep the single-tile default and diagnostic guard in place.
+- [x] Transfer portable Asahi host lessons to macOS `blocks` (done
+      2026-12-30): `convolve` duplicate-window dedup, NEON `Norm`
+      final loop, and NEON position add are now shared ARM64 code
+      in `src/whisper_native.cpp`. `--blocks --strict` passes with
+      maxima unchanged (JFK 0.3839%, extra clips 0.4098%); dedup
+      truncates conv1 3000 → 1105 rows and conv2 1500 → 554 rows.
+      Encode 28.03 → 27.79 ms / body 23.06 → 22.97 ms in the first
+      paired run; wall gain is decode/outside-encode CPU variance
+      (repeat run 199.08/41.18 ms under load, same maxima). Channel-
+      major FFN, cross-KV and decoder/mel/sampling stay Linux-only.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
