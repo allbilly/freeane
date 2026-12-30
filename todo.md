@@ -70,11 +70,16 @@ python3 scripts/whisper_profile.py \
 - [ ] Profile chained heads before considering automatic selection.
       Keep the single-tile default and diagnostic guard in place.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
-      normalization, and per-program overhead. Captures are in
-      `docs/results/whisper-macos-tiny-blocks*.csv` (latest:
-      `whisper-macos-tiny-blocks-windowneon.csv`); reduction still
-      open. Apple attention segments (9.51 ms) dominate body, then
-      host FFN blocks 0-1 projections and GELU (5.78 + 1.87 ms).
+      normalization, and per-program overhead. Latest capture
+      `docs/results/whisper-macos-tiny-blocks-windowneon.csv`
+      (encode 27.49, body 22.52, projections 5.78, GELU 1.87,
+      LayerNorm 1.33 ms) after exact-cap window plans and NEON
+      residuals. GELU is already NEON (`whisper_gelu`) and LayerNorm
+      already uses vDSP moments + NEON final loop, so no further
+      safe host win was found; remaining per-program overhead is
+      inside Apple-compiled segments (opaque). Apple attention
+      segments (9.51 ms) dominate body, then host FFN blocks 0-1
+      projections and GELU (5.78 + 1.87 ms).
 - [ ] Pursue fewer intermediate materializations / accurate fusion
       across adjacent stages, preserving FP32-sensitive bias/residual
       placement. Unblocked: the macOS `blocks` profile is collected;
