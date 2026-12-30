@@ -11,10 +11,12 @@ distinguishes the automatic hybrid from the optimized register run.
 The chained-head wedge was resolved. Follow the [recovery procedure](docs/ane-recovery.md)
 and check the baseline before each hardware experiment.
 
-## Speculative decoding
+## Speculative decoding (deferred)
 
-- [ ] Test a broader prompt set before selecting a verification width.
-      Evaluate a learned draft with its matching target separately.
+Deferred: no small-LLM speculative decoder exists in the current
+work; do not pursue prompt-set width selection or learned-draft
+evaluation until a suitable draft/target pair is available. See
+`docs/m1-speculation.md`.
 
 ## Prerequisites
 
