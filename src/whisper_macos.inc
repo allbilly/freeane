@@ -49,7 +49,7 @@ static freeane_encoder * bind_encoder(int state, NSString * mel, NSString * pos,
     }
 } catch (...) { return nullptr; }
 
-#ifdef FREEANE_WHISPER
+#ifdef FREEANE_WHISPER_MIL
 freeane_encoder * freeane_encoder_open(const char * dir, int state, int layers) try {
     if (!dir || !*dir || !((state == 384 && layers == 4) || (state == 512 && layers == 6) ||
                            (state == 768 && layers == 12))) return nullptr;
@@ -184,7 +184,7 @@ bool whisper_segment_run(whisper_segment * a, freeane_device * dev, const float 
 void whisper_segment_free(whisper_segment * a) { delete a; }
 #endif
 
-#ifdef FREEANE_WHISPER
+#ifdef FREEANE_WHISPER_MIL
 struct freeane_ffn {
     program net;
     id request = nil;

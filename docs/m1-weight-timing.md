@@ -347,6 +347,9 @@ slowdown to the interval after `0x05400000` and shows it is strongly
 nonlinear in weight bytes above 64 MiB, consistent with the split
 measurements. It does not identify the hardware mechanism.
 
+The commands below run in the external `silicon/` tree with its own
+`.venv`; neither is part of this repository:
+
 ```sh
 .venv/bin/python -m silicon.tm_calibrate analyze-calibration silicon/m1_tm_calibration.json
 .venv/bin/python -m silicon.tm_calibrate analyze-attribution silicon/m1_tm_attribution.json
@@ -575,7 +578,7 @@ For the counter half of the holdout, use the [T8103 decode](https://github.com/a
   controls.
 
 E1 is wired to `SWEEP_SHAPES` on the uncapped runtime only and can be captured
-and analyzed as:
+and analyzed as (again, in the external `silicon/` tree, not this repo):
 
 ```sh
 .venv/bin/python -m silicon.tm_calibrate capture-sweep > sweep.json

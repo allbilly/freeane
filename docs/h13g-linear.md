@@ -89,8 +89,10 @@ which is unavailable here. The H13 compiler source (`mil-hwx-compiler`) is
 template-replay, not a geometry encoder, so `0x002c`/`0x0030` values are baked
 into oracle templates. Targeted MIL experiments now confirm the candidate
 `0x002c` rule empirically (`lo` from `0x480c`, `hi` capped by task type 3);
-it is still pending hardware proof. Do not mutate those words on
-hardware without a fresh driver-reload plan.
+it is still pending hardware proof. This 2026-12-28 framing is historical:
+unbind/bind recovery and later baseline passes supersede the reload-only
+path (see `docs/ane-recovery.md`). Do not mutate those words on hardware
+without the baseline gate and a recovery plan.
 
 ### Candidate field definitions for Common `0x0028`/`0x002c`/`0x0030` (pending Asahi proof)
 
@@ -218,26 +220,30 @@ known recovery) has not been run — no accessible Asahi hardware and
 no authorized driver reload in this environment. Do not mutate
 `0x002c`/`0x0030` on hardware without that plan.
 
-### Asahi hardware proof plan (not yet run)
+### Asahi hardware proof plan (partially done; remaining proofs open)
 
 Arbitrary registers exist offline only: `h13g::linear`/`h13g::chain`
 generate and decode-validate programs, and `chain_probe --submit`
 submits single-pass only (multi-pass is decode-only after a T8103
 DART fault) with an exact FP16 oracle (weights 0.5, inputs 1.0/1.5,
 NaN canary). The 2026-12-28 baseline itself failed on kernel
-`7.3.8+` and wedged the ANE; no mutation until a fresh baseline
-passes.
+`7.3.8+` and wedged the ANE; later baseline passes and unbind/bind
+recovery supersede that state (see `docs/ane-recovery.md`). No
+mutation until a fresh baseline passes.
 
 1. **Prerequisites.** Authorized Asahi access (dual-boot M1 Linux
-   or remote M1 Linux runner) plus sudo driver reload; record kernel
-   and FreeANE commit. Establish recovery (driver reload, reboot
-   fallback, `/dev/ane` health check) first. Baseline gate:
-   `chain_probe 1 --submit` must pass exactly (`bad=0`).
-2. **Mutation harness (offline first).** Generalize `chain_probe`
-   into a `reg_probe`: generate via `h13g::linear`, apply one-word
-   overrides, re-decode and refuse on structural change, oversized
-   guarded buffers with canaries, submission timeout with watchdog.
-   Prove the round-trip in CTest before any submission.
+   or remote M1 Linux runner); record kernel and FreeANE commit.
+   Establish recovery first: platform unbind/bind for a wedge,
+   reboot fallback, `/dev/accel/accel0` health check. Baseline gate:
+   `FREEANE_CHAIN_SUBMIT_CONFIRM=1 build/chain_probe 1 --submit` must
+   pass exactly (`bad=0`). A changed `reg_probe --submit` additionally
+   requires `FREEANE_REG_BASELINE_OK=1`.
+2. **Mutation harness (done offline).** `reg_probe` generates via
+   `h13g::linear`, applies one-word overrides, re-decodes and refuses
+   on structural change, uses guarded buffers with canaries and a
+   submission timeout/watchdog, and proves the round-trip in CTest.
+   Its offline ladder is done; hardware submission of individual
+   mutations remains open.
 3. **Per-register proofs.** `0x002c` patch exponents and `0x0028`
    TileHeight/Overlap/Pads on the exact-dot chain program;
    `0x0030` bits `[10:0]` on dumped Whisper QKV/FFN register
@@ -383,8 +389,9 @@ validate the Linux driver or measure speed. Full-encoder single-submission
 generation remains open; register field layouts are candidate-decoded
 (see above) pending Asahi hardware proof.
 
-Diagnostics are opt-in. Build with `FREEANE_PROFILE=1` (see
-`scripts/build_fused.sh`) to log `WhisperRegister` stage times for QKV,
+Diagnostics are opt-in. `FREEANE_PROFILE=1` is not a CMake option; only
+`scripts/build_fused.sh` translates it to `-DFREEANE_WHISPER_PROFILE`
+and `-DFREEANE_KDM_PROFILE` to log `WhisperRegister` stage times for QKV,
 head tiles, output projection and FFN. Set `FREEANE_H13G_DUMP_DIR` to
 dump the exact BAR 0 payload, bootstrap and a manifest once per program
 at startup. These files are for offline decoding and debugging only; the

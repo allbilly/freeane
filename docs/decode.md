@@ -1,5 +1,8 @@
 # SmolLM2 decode on the base M1
 
+See [M1 speculative decoding and transformer scheduling](m1-speculation.md)
+for the paired greedy and prompt-lookup benchmark.
+
 ![M1 projection throughput and cost per token](decode-m1.png)
 
 The Asahi runtime uses one four-task TileDMA submission per weight tile
@@ -241,7 +244,9 @@ above with `-t 1 -C f0 --cpu-strict 1` and `OMP_WAIT_POLICY=PASSIVE`.
 After the full integration build, run `bash scripts/decode_wait.sh --current`
 for a new profile and a forced ANE one-thread generation benchmark. The
 script requires the cached model and uses `~/ane.lock`. `--compare` also
-needs permission to write the ANE module parameters using `sudo -n tee`.
+first runs `sudo -n -v` to cache credentials, then writes the ANE module
+parameters using `sudo -n tee`; it does not work non-interactively without
+that prompt.
 It compares sleep and busy poll, plus 25/50/100 µs initial spin budgets if
 the loaded driver exposes `poll_spin_us`. It records the starting settings,
 restores them on normal or trapped exit, and never reloads the module.

@@ -10,7 +10,10 @@ for repeated calls. The library requires no Python or third-party ANE SDK.
 | macOS | Apple silicon and Command Line Tools. The experimental backend uses Apple's private `AppleNeuralEngine.framework` and is unsuitable for the Mac App Store. |
 
 The optional [Whisper dispatch libraries](docs/whisper-dispatch.md) work with
-the existing whisper.cpp encoder interface. Both remain experimental.
+the existing whisper.cpp encoder interface. On Asahi, the
+[Tiny.en register path](docs/whisper-dispatch.md#m1-asahi-tinyen-validation)
+passed all 80 decoder checks on JFK, its prefix and a repeated clip.
+Select `registers` explicitly; Tiny.en defaults to hybrid in segment builds.
 
 ## Build and run
 
@@ -115,6 +118,15 @@ reference measured 94.74–108.32 tokens/s. Hybrid decode requires the
 [split-decode adapter](https://github.com/allbilly/llama.cpp/tree/freeane-fea/split-decode)
 and explicit opt-in. See [benchmark settings and historical results](docs/performance.md)
 and the [decode experiments](docs/decode.md).
+
+An opt-in [prompt lookup experiment](docs/m1-speculation.md) measured
+1.09× greedy throughput on each of two short prompts at verification
+width 4. The repetitive control reached 3.90×. This test uses SmolLM2
+and a separate harness from the 128-token generation benchmark above.
+
+For host-side profiling of FreeANE runs, see
+[Coreglass](docs/coreglass.md): a read-only observer and ANE busy-time
+specification, not a driver or baseline gate.
 
 ### M1 matrix throughput
 

@@ -61,9 +61,12 @@ Record `uname -r`, the FreeANE commit, and the driver commit for every
 run. A changed `reg_probe --submit` additionally requires
 `FREEANE_REG_BASELINE_OK=1`, attesting this gate passed.
 
-## Reload (sudo required)
+## Reload (sudo required, legacy/unpinned only)
 
-Only for an unpinned module after resolving duplicate files. Stop ANE clients first, then:
+Prefer the staged install above (`scripts/repair-ane-driver.sh`) and
+unbind/bind recovery below; this legacy path rebuilds in the external
+`~/ane_driver` tree. Only for an unpinned module after resolving
+duplicate files. Stop ANE clients first, then:
 
 ```bash
 sudo modprobe -r -i ane

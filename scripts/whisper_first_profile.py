@@ -24,7 +24,7 @@ def capture(pcm, mode, tmp):
     if not gate.rstrip().endswith("output: 0 bad of 18432"):
         raise RuntimeError("baseline failed")
     result = subprocess.run([base/"fused-w/bin/fused-bench",
-                             base/"whisper-ci-mnt/models/ggml-tiny.en.bin",
+                             Path.home()/".cache/freeane/models/ggml-tiny.en.bin",
                              "0", "1", tmp/"logits"], env=env, input=pcm,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     blocks = 3 if mode == "register-hybrid" else 4

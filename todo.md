@@ -4,44 +4,38 @@ Register field layouts are candidate-decoded and pending Asahi hardware
 proof (see `docs/h13g-linear.md`). Hardware semantics are unproven
 until mutation tests pass. Keep all unwritten bits `0` in production.
 
-Status as of 2026-12-29 (kernel `7.3.8+`, branch
-`perf/whisper-native`; `git push --dry-run` still fails on GitHub
-username/auth, so the branch is not pushed): offline
-harness and encoder overrides are done and CTest-verified. The Python
-segment generators are now ported to `src/h13g_segments.cpp` (C++
-`qkv_program`/`ffn_program`/`head_program`/`fitted_knots`), verified
-byte-identical to committed `src/h13g_programs.inc` by the
-`h13g-segments-cpp` CTest; the build needs no Python or NumPy. The
-attention head is generated at load time; the experimental
-`head_program(true)` chains three 500-query tiles into one 69-task
-submission (`FREEANE_H13G_CHAIN_HEAD=1` / `ci_fused.py --chain-head`),
-verified offline by the `h13g-head-chain` CTest but not on Asahi
-hardware. The default remains single-tile. All 16 CTests pass in
-`.ci/test-review`. The baseline
-gate passed after reboot (0 bad of 18432) and `reg_probe` identity
-submit passed. Asahi hybrid measured 64.00/148.12 ms (strict pass,
-max 0.3326%); full registers measured 51.77/137.56 ms but fail strict
-on one repeat vector (0.9760%). Host-attention acceleration was
-tested and rejected (see Whisper speed parity below). `sudo -n true`
-still returns `sudo: a password is required`, so no driver reload is
-possible. No register mutation has been submitted. On 2026-12-29 the
-opt-in chained-head hardware attempt wedged the driver (see below);
-all hardware submissions are stopped until recovery (sudo reload or
-reboot) and the baseline gate re-passes.
+Status as of 2026-12-30 (kernel `7.3.8+`): the explicit Tiny.en register
+path passed 80/80 strict vectors and the native build passed 24/24 CTests.
+The [Whisper guide](docs/whisper-dispatch.md#m1-asahi-tinyen-validation)
+distinguishes the automatic hybrid from the optimized register run.
+The chained-head wedge was resolved. Follow the [recovery procedure](docs/ane-recovery.md)
+and check the baseline before each hardware experiment.
+
+## Speculative decoding
+
+- [x] Compare greedy and prompt lookup on SmolLM2 and inspect the five
+      Apple HWX programs. See [paired results](docs/m1-speculation.md).
+- [ ] Test a broader prompt set before selecting a verification width.
+      Evaluate a learned draft with its matching target separately.
 
 ## Prerequisites
 
 - [ ] Authorized Asahi M1 Linux access (dual-boot or remote runner)
-      plus sudo driver reload; record kernel and FreeANE commit.
-      Access present (`/dev/accel/accel0`, `apple,t8103-ane`); sudo
-      still blocked.
-- [x] Recovery procedure first: driver reload, reboot fallback,
+      plus a privileged recovery path; record kernel and FreeANE commit.
+      Access present (`/dev/accel/accel0`, `apple,t8103-ane`). A wedge is
+      recovered by platform unbind/bind (proven 2026-12-30, no reboot);
+      `modprobe -r` fails on refcount 1, and installing a new `.ko` still
+      needs a reboot. Unbind/bind and new-module installs need sudo, which
+      requires a password on this machine.
+- [x] Recovery procedure first: unbind/bind recovery, reboot fallback,
       `/dev/accel` health check. Documented in `docs/ane-recovery.md`;
       execution still needs sudo.
 - [x] Baseline gate: `chain_probe 1 --submit` passes exactly (`bad=0`)
       before any mutation. Passed 2026-12-29 on kernel `7.3.8+` at
       FreeANE `7a1b9e1` (submit 0.068 ms, 0 bad of 18432, after reboot);
-      `reg_probe` identity submit also passed (guard ok).
+      later passes on the installed instrumented `8213e57` driver after
+      unbind/bind recovery. `reg_probe` identity submit also passed
+      (guard ok). See `docs/ane-recovery.md`.
 
 ## Offline work completed (no hardware submissions)
 
@@ -57,9 +51,9 @@ reboot) and the baseline gate re-passes.
       blocked in the non-HW build (exit 2). No field is promoted:
       hardware proof still requires the ladder on Asahi.
 - [x] Docs audit applied: `whisper-dispatch.md` (stale
-      "register segments remain experimental", CPU row absent from
-      linked CSV, pre-packing 120-submission annotation, `55.23 ms`
-      replaced by the 2026-12-29 `51.77/137.56 ms` run),
+      "register segments remain experimental" wording and the superseded
+      `55.23 ms` / `51.77/137.56 ms` figures removed; current status is
+      the 80/80 strict result in the header above),
       `decode.md` split shares corrected to the patch's 70/50/40%
       host rule, `performance.md` KernelDMA threshold corrected
       `M > 8` → `M > 32`, `whisper-parity-plan.md` clarified that
@@ -107,34 +101,15 @@ reboot) and the baseline gate re-passes.
 
 ### Detailed profile steps
 
-Asahi (run 2026-12-29, strict pass/fail as recorded above):
+Use the [Tiny.en build and benchmark](docs/whisper-dispatch.md#m1-asahi-tinyen-validation)
+with `FREEANE_PROFILE=1` set at build time. For the explicit `registers`
+run, extract both rounds with:
 
 ```bash
-# Profiled native build: OpenMP OpenBLAS variant for the ggml plugin
-# (serial libopenblas.so inflates CPU encode ~394 vs 194 ms).
-LD_LIBRARY_PATH=$PWD/.ci/blas/usr/lib64 \
-FREEANE_PROFILE=1 \
-FREEANE_WHISPER_BLAS=$PWD/.ci/blas/usr/lib64/libopenblaso.so \
-bash scripts/build_fused.sh .ci/whisper native
-~/ane/.venv/bin/python scripts/prepare_native.py \
-    .ci/whisper-ci-mnt/models/ggml-tiny.en.bin .ci/native-bundle
-# Hybrid (qualified) and host-attention control:
-LD_LIBRARY_PATH=$PWD/.ci/blas/usr/lib64 OPENBLAS_NUM_THREADS=4 \
-OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
-~/ane/.venv/bin/python scripts/ci_fused.py \
-  --binary .ci/fused-w/bin/fused-bench \
-  --audio .ci/whisper/samples/jfk.wav \
-  --model .ci/whisper-ci-mnt/models/ggml-tiny.en.bin \
-  --encoder .ci/native-bundle \
-  --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
-  --blas .ci/fused-plugins/bin/libggml-blas.so \
-  --registers --register-component hybrid --strict
-~/ane/.venv/bin/python scripts/whisper_profile.py \
-  .ci/results/ggml-tiny.en-hybrid-native-registers-1.log \
-  .ci/results/ggml-tiny.en-hybrid-native-registers--1.log \
-  --register --csv hybrid-profile.csv
-# Host-attention control: same command with --native --host-attention
-# (no --register flag in whisper_profile.py for that parse path).
+python3 scripts/whisper_profile.py \
+  .ci/results/ggml-tiny.en-native-registers-1.log \
+  .ci/results/ggml-tiny.en-native-registers--1.log \
+  --register --csv registers-profile.csv
 ```
 
 - [x] Collect a detailed macOS `blocks` timing profile. Done
@@ -150,7 +125,7 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
 - [x] Host-attention acceleration tested on Asahi — no gain; do not
       chase it. macOS host attention is faster: 35.13 ms total for
       4 blocks (8.78 ms/block; QK 2.11 + softmax 2.74 + AV 1.45
-      per block) vs Asahi packed NEON 65.58 ms total (16.39 ms/block;
+      per block) vs Asahi packed NEON 62.84 ms total (15.71 ms/block;
       QK 6.09 + softmax 2.36 + AV 6.12). The CSV `qk_avg`/`av_avg`
       values are summed over all 4 blocks by `whisper_profile.py`,
       so Asahi's per-block sub-timings must not be compared against
@@ -158,48 +133,13 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       tile 100 + `cblas_sgemm`) is slower on Asahi (host attention
       79.01 vs 64.44 ms) and vectorizing the `pack_kv` K-transpose
       (`pack8_scaled`) leaves QK unchanged (6.03 ms) with identical
-      strict maxima. Asahi register attention (4.4 ms/block) beats
-      both host paths but fails `--strict` on the repeat clip;
-      remaining body gap vs macOS `blocks` is register head submit
-      (11.77 ms for 4 blocks) + host projections (conv + FFN blocks
-      0–1, 11.07 ms) + register out (2.57 ms).
-- [ ] Fix register-attention precision so full registers passes
-      `--strict` (currently fails only the repeat clip, 0.9760%, 1
-      vector; register-first alone passes borderline at 0.4991%).
-      Diagnostic modes show FFN register must stay at blocks 2–3:
-      `hybrid-ffn1` fails repeat at 0.5613% and `hybrid-ffn0` at
-      1.1239%. The suspected loss is FP16 Q/K ports in the qkv/head
-      programs vs FP32 host Q/K; regenerating the head program is
-      high-risk and not started.
-- [x] Defensive fix (offline): Linux register-construction failure now
-      falls through to host attention instead of `nullptr` →
-      `aneforge: compile failed`; chained head requires both
-      `FREEANE_H13G_CHAIN_HEAD=1` and
-      `FREEANE_H13G_CHAIN_HEAD_CONFIRM=1`. HW compile check passes;
-      ORACLE CTests 18/18. The driver ERANGE itself is still
-      unexplained (installed driver differs from `~/ane_driver`).
-- [ ] Validate the opt-in chained head on Asahi before enabling it by
-      default: `FREEANE_H13G_CHAIN_HEAD=1` / `ci_fused.py --chain-head`
-      loads a 69-task head (three tiles, separate 64 KiB query/result
-      ranges) and reduces head submissions from 18 to 6 per Tiny
-      register attention layer. Offline `h13g-head-chain` verifies
-      task IDs, dependencies, query/output offsets and 256-byte
-      alignment; scratch reuse across tiles, accuracy and speed are
-      still unvalidated on hardware. Do not use it for the baseline
-      until `--registers --register-component hybrid --strict` passes
-      with it. Hardware attempt 2026-12-29: the 69-task submit returns
-      `Numerical result out of range` (`FreeANE: attention failed
-      (69 tasks)`) and wedges the driver — subsequent hybrid encoder
-      construction fails at BO init. Host query/result offsets were
-      fixed offline to the generator's `tile*65536` layout
-      (`src/whisper_h13g.inc`, commit `5d7ceb5`). The Dec 30 retest
-      wedged after passing baseline and hybrid control. Duplicate modules
-      resolved. Verified 01:40 capture: NO_PTE at task 22's NextPointer
-      `0x3e00`. Fixed missing bit 23 on links 22 and 45 offline.
-      Recovered; fixed host FP16 tile stride and passed gated strict
-      hardware validation at 01:45. Profile before considering promotion
-      (see `docs/chained-head-erange.md` and `docs/ane-recovery.md`).
-      Single-tile hybrid profiling can resume after recovery and gating.
+      strict maxima.
+- [x] Qualify all four register attention blocks. Per-channel value
+      scaling and FP32 unscaling resolved the repeat failure.
+- [x] Validate the chained head on Asahi. The corrected 69-task program
+      passed the [01:45 diagnostic](docs/chained-head-erange.md).
+- [ ] Profile chained heads before considering automatic selection.
+      Keep the single-tile default and diagnostic guard in place.
 - [ ] Reprofile `blocks`; reduce intermediate transfers, host GELU,
       normalization, and per-program overhead. Profile now collected
       (see above); reduction still open. Apple attention segments
@@ -211,7 +151,7 @@ OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 \
       fusion experiments still need `--strict` + 5% gates.
 - [ ] Validate on additional independent real speech (not just JFK /
       synthetic clips). Blocked on the 7-clip strict gate setup.
-- [ ] Gate: `python3 .ci/matched.py` + `--strict` (0.5% NRMSE,
+- [ ] Gate: `scripts/ci_fused.py --strict` (0.5% NRMSE,
       histories/argmaxes/transcripts) with both encoder and wall medians
       within 5% of the contemporaneous fastest fused reference before
       changing any default.

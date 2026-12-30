@@ -6,6 +6,9 @@
 # for dmesg (prompts for password once per capture).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python=python3
+if [[ -x .ci/whisper-venv/bin/python ]]; then python=.ci/whisper-venv/bin/python; fi
+"$python" -c 'import numpy'
 unset FREEANE_H13G_CHAIN_HEAD FREEANE_H13G_CHAIN_HEAD_CONFIRM FREEANE_CHAIN_HEAD_DIAGNOSTIC
 
 OUT="docs/results/chained-head-capture-$(date +%Y%m%d-%H%M)"
@@ -21,10 +24,10 @@ grep -q 'output: 0 bad of 18432$' "$OUT/baseline.txt" || { echo "baseline gate f
 
 # 3. Hybrid --strict control (single-tile). Must pass before the attempt.
 LD_LIBRARY_PATH="$PWD/.ci/blas/usr/lib64" OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 \
-OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 ~/ane/.venv/bin/python scripts/ci_fused.py \
+OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 "$python" scripts/ci_fused.py \
   --binary .ci/fused-w/bin/fused-bench \
   --audio .ci/whisper/samples/jfk.wav \
-  --model .ci/whisper-ci-mnt/models/ggml-tiny.en.bin \
+  --model "$HOME/.cache/freeane/models/ggml-tiny.en.bin" \
   --encoder .ci/native-bundle \
   --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
   --blas .ci/fused-plugins/bin/libggml-blas.so \
@@ -37,10 +40,10 @@ OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 ~/ane/.venv/bin/python scripts/ci_fused.p
 set +e
 FREEANE_CHAIN_HEAD_DIAGNOSTIC=1 \
 LD_LIBRARY_PATH="$PWD/.ci/blas/usr/lib64" OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 \
-OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 ~/ane/.venv/bin/python scripts/ci_fused.py \
+OMP_WAIT_POLICY=PASSIVE taskset -c 4-7 "$python" scripts/ci_fused.py \
   --binary .ci/fused-w/bin/fused-bench \
   --audio .ci/whisper/samples/jfk.wav \
-  --model .ci/whisper-ci-mnt/models/ggml-tiny.en.bin \
+  --model "$HOME/.cache/freeane/models/ggml-tiny.en.bin" \
   --encoder .ci/native-bundle \
   --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
   --blas .ci/fused-plugins/bin/libggml-blas.so \

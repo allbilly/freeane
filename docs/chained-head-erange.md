@@ -123,21 +123,31 @@ encode/total was 64.47/148.83 ms versus 64.93/149.62 ms single-tile,
 both max NRMSE 0.3326%. Keep the default unchanged pending repeated
 performance measurements.
 
-## Next decisions
+## Current status (after the 01:44–01:45 diagnostic)
+
+The diagnostic passed: clean baseline, empty kernel diff and `--strict`
+for both chained and single-tile paths. The default remains single-tile
+pending repeated performance measurements; do not change it on this
+single diagnostic.
 
 1. For Whisper profiling, recover per [ane-recovery.md](ane-recovery.md),
    gate, then use single-tile hybrid `--strict` with chaining disabled.
    Stop on any fault. Keep this separate from the diagnostic session.
-2. The instrumented driver is installed. After recovery, verify the live build, then run only
-   `bash scripts/chained-head-capture.sh` for one gated attempt. Preserve
-   both dmesg snapshots. Never retry a failed submission.
-3. If drain still fails, compare the aligned IOVA and page size with the
-   actual VM window. Outside implicates `ane_dart_scratch_slot`; inside,
-   check `stage=reserve` vs `stage=iommu_map`. Compare `raw` and `iova`
-   in the first fault log to assess the IAS mask. Keep confinement intact. For a contained fault
-   (`-EIO`), stop as well: scratch data cannot validate output. Correlate
-   bank/status/IOVA with per-job mappings and offline task access ranges,
-   including strides and final bytes, before changing the generator.
+2. Chained-head attempts are permitted only through
+   `bash scripts/chained-head-capture.sh`, which enforces the baseline
+   gate, a hybrid `--strict` control, pre/post dmesg, and exactly one
+   attempt via `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`. Never retry a failed
+   submission. Direct `--chain-head` use is hard-disabled in
+   `scripts/ci_fused.py`.
+3. If a future diagnostic fails, compare the aligned IOVA and page size
+   with the actual VM window. Outside implicates `ane_dart_scratch_slot`;
+   inside, check `stage=reserve` vs `stage=iommu_map`. Compare `raw` and
+   `iova` in the first fault log to assess the IAS mask. Keep confinement
+   intact. For a contained fault (`-EIO`), stop as well: scratch data
+   cannot validate output. Correlate bank/status/IOVA with per-job
+   mappings and offline task access ranges, including strides and final
+   bytes, before changing the generator.
 4. A clean run requires no DART fault, matching completion, and strict
-   numerical parity. Only then consider a separate gated performance study.
-   Masking can affect containment; it cannot explain the original bad access.
+   numerical parity. Only then consider a separate gated performance
+   study. Masking can affect containment; it cannot explain the original
+   bad access.

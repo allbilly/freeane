@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       fused_whisper:
-        description: Benchmark the stock dispatch ABI, including a runner-provided full encoder
+        description: Benchmark Tiny.en registers on Asahi or native and full encoders on macOS
         type: boolean
         default: false
       llama_commit:
@@ -197,41 +197,39 @@ jobs:
           export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
           if [[ $(uname) == Linux ]]; then
             git -C .ci/whisper-fused apply "$PWD/scripts/whisper-linux.patch"
-          else
-            git -C .ci/whisper-fused diff --exit-code
+            bash scripts/build_fused.sh .ci/whisper-fused registers
+            model="$HOME/.cache/freeane/models/ggml-tiny.en.bin"
+            python3 scripts/prepare_native.py "$model" .ci/native-bundle
+            read -ra plugins <<< "$(cat .ci/fused-backends)"
+            baseline=$(FREEANE_CHAIN_SUBMIT_CONFIRM=1 .ci/register-runtime/chain_probe 1 --submit)
+            echo "$baseline"
+            grep -q 'output: 0 bad of 18432$' <<< "$baseline"
+            python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+              --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
+              --registers --strict --encoder .ci/native-bundle \
+              --dispatch .ci/fused-install/lib/libfreeane-whisper-native.so \
+              "${plugins[@]}" 2>&1 | tee .ci/results/registers.log
+            exit 0
           fi
+          git -C .ci/whisper-fused diff --exit-code
           bash scripts/build_fused.sh .ci/whisper-fused dispatch
-          bundle="$HOME/.local/share/freeane"
-          if [[ $(uname) == Darwin ]]; then
-            ext=dylib
-            model=$(python3 -c 'from scripts.ci_whisper import model;print(model())')
-            bundle="$bundle/base.en"
-          else
-            ext=so
-            model="$HOME/ane/whisper/models/ggml-base.bin"
-            bundle="$bundle/base"
-            python3 scripts/prepare_replay.py "$bundle"
-          fi
+          bundle="$HOME/.local/share/freeane/base.en"
+          model=$(python3 -c 'from scripts.ci_whisper import model;print(model())')
           read -ra plugins <<< "$(cat .ci/fused-backends)"
           python3 scripts/prepare_native.py "$model" .ci/native-bundle
-          graph=()
-          if [[ $(uname) == Darwin ]]; then
-            graph=(--graph-index .ci/native-bundle --graph-dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib)
-          fi
+          graph=(--graph-index .ci/native-bundle --graph-dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib)
           status=0
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
-            --native --strict --encoder .ci/native-bundle --dispatch ".ci/fused-install/lib/libfreeane-whisper-native.$ext" \
+            --native --strict --encoder .ci/native-bundle --dispatch ".ci/fused-install/lib/libfreeane-whisper-native.dylib" \
             "${plugins[@]}" 2>&1 | tee .ci/results/native.log || status=1
-          if [[ $(uname) == Darwin ]]; then
-            python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
-              --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
-              --blocks --strict --encoder .ci/native-bundle --dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib \
-              --blas .ci/fused-plugins/bin/libggml-blas.so 2>&1 | tee .ci/results/blocks.log || status=1
-          fi
           python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
             --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
-            --dispatch ".ci/fused-install/lib/libfreeane-whisper.$ext" \
+            --blocks --strict --encoder .ci/native-bundle --dispatch .ci/fused-install/lib/libfreeane-whisper-native.dylib \
+            --blas .ci/fused-plugins/bin/libggml-blas.so 2>&1 | tee .ci/results/blocks.log || status=1
+          python3 -u scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
+            --audio .ci/whisper-fused/samples/jfk.wav --model "$model" \
+            --dispatch ".ci/fused-install/lib/libfreeane-whisper.dylib" \
             "${graph[@]}" \
             --encoder "$bundle" --strict --matmul .ci/dl/bin/libggml-freeane.so \
             "${plugins[@]}" 2>&1 | tee .ci/results/fused.log || status=1

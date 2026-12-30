@@ -62,11 +62,7 @@ ane_e5rt_program * ane_e5rt_program_compile(const char * path, const char *, uin
         p->mel != names[0] || p->pos != names[1] || p->out != outputs[0] || p->mel == p->pos ||
         a != 240000 || b != 1500u*d || c != b) return nullptr;
     p->positions.resize(b);
-#if defined(__linux__) && !defined(FREEANE_NATIVE_ENCODER)
-    std::ifstream pos(dir+"/positions.bin", std::ios::binary);
-#else
     std::ifstream pos(dir+"/pos.f16", std::ios::binary);
-#endif
     if (!pos.read(reinterpret_cast<char *>(p->positions.data()), 2*b) || pos.peek() != EOF) return nullptr;
 #ifdef FREEANE_GRAPH_OPTION
     const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");

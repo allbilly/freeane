@@ -10,7 +10,7 @@ does not introduce FreeANE-specific source dependencies.
 
 | Library | macOS | Base M1 Asahi |
 |---|---|---|
-| `freeane-whisper` | Complete weighted MIL compiled by Apple | One native submission of an HWX-derived replay plan |
+| `freeane-whisper` | Complete weighted MIL compiled by Apple | Unavailable |
 | `freeane-whisper-native` | FreeANE MIL segments or linear kernels + host | Independently generated H13G register packets + host |
 
 Neither library runs the decoder. Use only trusted matching model and
@@ -29,7 +29,9 @@ Existing indices work unchanged. If a segment fails to compile or bind
 at startup, FreeANE releases the partial set and retries with host attention.
 On T8103 Linux, `scripts/build_fused.sh .ci/whisper native` enables
 `FREEANE_H13G_SEGMENTS`. With the default fitted GELU table, this build
-selects hybrid attention for the F16 tiny.en GGML header. Other Linux
+selects hybrid attention for the F16 tiny.en GGML header only when
+`default_knots && default_blocks()` holds (`d=384`, 4 layers); on
+construction failure it falls back to host attention. Other Linux
 models and builds without segments retain host attention. Set
 `FREEANE_NATIVE_GRAPH=0` to force host attention on either platform.
 
@@ -47,7 +49,11 @@ Linux ARM64 also uses NEON for LayerNorm reductions and tanh-based GELU.
 The encoder reuses intermediate buffers across blocks within one invocation.
 On Linux install OpenBLAS development files
 and use an M1 Asahi machine with the ANE driver. Python and NumPy are
-needed for the index, Linux register generation and validation scripts.
+needed for the index and validation scripts. On Linux, follow the
+[Tiny.en register instructions](#m1-asahi-tinyen-validation) for the fast path.
+The plain CMake build below uses host attention on Linux. Before each
+Linux hardware experiment follow the [baseline gate](ane-recovery.md).
+Stop on any fault; never retry a failed submission.
 
 ```sh
 git clone https://github.com/ggml-org/whisper.cpp .ci/whisper
@@ -57,7 +63,7 @@ if [ "$(uname)" = Linux ]; then
     git -C .ci/whisper apply "$PWD/scripts/whisper-linux.patch"
     ext=so
 fi
-cmake -S . -B .ci/runtime -DCMAKE_BUILD_TYPE=Release -DFREEANE_WHISPER_NATIVE=ON
+cmake -S . -B .ci/runtime -DCMAKE_BUILD_TYPE=Release -DFREEANE_WHISPER=ON
 cmake --build .ci/runtime -j4
 cmake -S .ci/whisper -B .ci/cli -DCMAKE_BUILD_TYPE=Release -DGGML_METAL=OFF
 cmake --build .ci/cli --target whisper-cli -j4
@@ -118,7 +124,7 @@ hardware run. Compare the same encoder timer, host attention mode, greedy
 decoding, warmups and thread settings on both systems.
 
 For a diagnostic Linux build add `-DFREEANE_KDM_PROFILE=ON` alongside
-`-DFREEANE_WHISPER_NATIVE=ON`. Each successful KernelDMA tile logs its
+`-DFREEANE_WHISPER=ON`. Each successful KernelDMA tile logs its
 padded dimensions, submission count, total elapsed time, packing time,
 synchronous ioctl time and time waiting for unpack workers. Unpacking
 overlaps other work; wait time only measures the exposed delay. The ioctl
@@ -126,6 +132,49 @@ includes device execution. The native library also reports encoder body and
 host attention times. Reporting is compiled out by default.
 
 ### M1 Asahi Tiny.en validation
+
+The fastest qualified configuration here uses `FREEANE_NATIVE_GRAPH=registers`.
+It runs all four attention blocks and the last two fused FFNs on ANE.
+The first two FFNs use separate projections. Power-of-two scaling per
+value channel is undone during the FP32 head merge. The optimized
+whisper.cpp adapter also offloads cross-attention K/V projections.
+
+On M1 Asahi, the strict run after the Linux replay removal measured
+**81.27 ms wall, 29.91 ms encode** versus 235.57 ms wall for the same
+binary's CPU path (HEAD commit `301f8bc` recorded an earlier run at
+80.54/29.82 ms; the figures above are from the subsequent replay-removal
+run). All 80 decoder vectors passed: JFK 25 (maximum NRMSE
+0.3224%), prefix 8 (0.3147%), repeat 47 (0.3308%). These clips informed
+tuning; this is a regression check, not a general WER estimate.
+
+To reproduce with the pinned checkout above, apply the performance patch
+once **after** `whisper-linux.patch`. This example uses the local Fedora
+OpenBLAS layout and a Python environment with NumPy. Set `FREEANE_WHISPER_BLAS`
+to the OpenMP library on your system. The runtime itself needs CBLAS headers
+and a linkable BLAS library. Start with a healthy driver and a built
+`build/chain_probe`. The runner gates the benchmark automatically.
+
+```bash
+set -euo pipefail
+git -C .ci/whisper apply "$PWD/scripts/whisper-asahi-perf.patch"
+export LD_LIBRARY_PATH="$PWD/.ci/blas/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export FREEANE_WHISPER_BLAS="$PWD/.ci/blas/usr/lib64/libopenblaso.so"
+bash scripts/build_fused.sh .ci/whisper native
+python3 scripts/prepare_native.py "$HOME/.cache/freeane/models/ggml-tiny.en.bin" .ci/native-bundle
+bash scripts/whisper-tiny-asahi.sh registers
+```
+
+The build modes `native` and `registers` both enable the register
+programs (`FREEANE_H13G_SEGMENTS`); they differ only in runtime
+directory (`.ci/native-runtime` vs `.ci/register-runtime`). Runtime
+selection is via `scripts/ci_fused.py` (`--registers --strict` sets
+`FREEANE_NATIVE_GRAPH=registers`; `--register-component hybrid` sets
+`register-hybrid`), and the runner defaults to `hybrid` if its argument
+is omitted. The hardware workflow uses explicit `--registers --strict`
+with the Linux loader patch alone, so its timings need not match the
+locally optimized adapter.
+
+#### Earlier hybrid and host controls
 
 The [hybrid capture](results/whisper-asahi-tiny-hybrid.csv) uses the native
 build below. The first attention block uses packed NEON; blocks 1–3 use
@@ -136,12 +185,12 @@ decoder is unchanged. No inference-time search is performed.
 |---|---:|---:|---:|
 | CPU + BLAS paired with automatic | 193.81 | 271.92 | 0 |
 | Automatic hybrid | 66.66 | 150.63 | 113 |
+| Explicit `register-hybrid` | 67.56 | 156.32 | 113 |
+| Forced host attention | 111.81 | 202.36 | 96 |
 
 The CPU paired baseline was measured in the same run but is not recorded
 in the linked CSV (its `mode` values are only `auto`, `host` and
 `hybrid`); the three FreeANE rows are CSV medians over warm windows.
-| Explicit `register-hybrid` | 67.56 | 156.32 | 113 |
-| Forced host attention | 111.81 | 202.36 | 96 |
 
 Each mode ran separately against CPU in reversed order, with two warmups and
 five timed windows per round. CPU load varied between modes. The hybrid
@@ -185,9 +234,7 @@ plugin, the updated path measured 169.64 ms encode and 258.46 ms wall.
 One separate pre-packing profiled CLI run recorded 31.58 ms across 18
 projections, including 23.03 ms in 120 synchronous ioctls (the packed
 path below reduces this to 96 submissions). These are host-attention
-results only; the full `registers` mode remains unqualified — the
-hybrid path (register attention blocks 1–3, register FFN blocks 2–3)
-passes `--strict`, see the hybrid capture above.
+results only.
 
 ### Matched host-attention profiles
 
@@ -269,7 +316,7 @@ to the profile build. Keep each platform's logs before repeating the run.
 # M1 macOS, from the FreeANE root
 bash scripts/build_fused.sh .ci/whisper dispatch
 cmake -S . -B .ci/host-profile -DCMAKE_BUILD_TYPE=Release \
-    -DFREEANE_WHISPER_NATIVE=ON -DFREEANE_WHISPER_PROFILE=ON
+    -DFREEANE_WHISPER=ON -DFREEANE_WHISPER_PROFILE=ON
 cmake --build .ci/host-profile --target freeane-whisper-native -j4
 python3 scripts/prepare_native.py "$MODEL" .ci/profile-index
 python3 scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
@@ -345,30 +392,21 @@ wall 125.60 / encode 69.34 / body 64.24 / host attention 35.76 ms
 (maximum NRMSE 0.2882%), matching the earlier host capture. The
 dominant remaining body cost in `blocks` is the Apple attention
 segments (9.59 ms); the host FFN blocks 0-1 projections and GELU
-(6.63 + 2.34 ms) are the next candidates. Asahi hybrid, by contrast,
-measured 64.00/148.12 ms encode/wall in its own run, so macOS `blocks`
-is faster end-to-end; the profiles are not directly comparable in
-absolute terms across machines.
+(6.63 + 2.34 ms) are the next candidates.
 
 ### macOS `blocks` vs Asahi (recorded captures)
 
-Warm medians (warmups excluded). The Asahi hybrid stage CSV is not
-committed: only the summary capture
-[whisper-asahi-tiny-hybrid.csv](results/whisper-asahi-tiny-hybrid.csv)
-and the detailed host/packed profiles are. Stage figures for the
-Asahi hybrid quoted below come from `todo.md`'s uncommitted detailed
-run and are not CSV medians.
+Each stage is the median of ten measured windows excluding warmups.
+The profiled Asahi run and the separate strict run above used different
+run conditions. Independent medians need not sum to the wall time.
 
-| Tiny.en JFK | Wall | Encode | Body | Outside body | Wall − encode |
+| Tiny.en JFK (ms) | Wall | Encode | Body | Outside body | Wall − encode |
 |---|---:|---:|---:|---:|---:|
-| macOS `blocks` (this capture) | 83.23 | 28.66 | 23.72 | 4.85 | 54.46 |
-| Asahi hybrid, automatic | 150.63 | 66.66 | — | — | 83.92 |
-| Asahi host-attention forced | 202.36 | 111.81 | — | — | 87.55 |
+| [macOS `blocks`](results/whisper-macos-tiny-blocks.csv) | 83.23 | 28.66 | 23.72 | 4.85 | 54.46 |
+| [Asahi hybrid](results/whisper-asahi-tiny-hybrid-stages.csv) | 135.68 | 62.55 | 47.75 | 14.57 | 72.57 |
+| [Asahi registers](results/whisper-asahi-tiny-registers-stages.csv) | 95.47 | 33.18 | 31.29 | 1.59 | 61.45 |
 
-macOS `blocks` is 2.33× faster on encode and 1.81× on wall than the
-Asahi hybrid, but the machines, OS, CPU cores and BLAS differ, so
-encode/body are the ANE-relevant comparison; wall includes CPU
-decode. Body breakdown where a stage CSV exists:
+Earlier host-attention comparisons:
 
 | Stage (ms) | macOS `blocks` | macOS host | Asahi packed host |
 |---|---:|---:|---:|
@@ -385,25 +423,20 @@ Per-block attention: macOS Apple segments 2.40 ms/block (9.59/4),
 macOS host 8.78 ms/block, Asahi packed host 15.71 ms/block
 (QK 6.09 + softmax 2.35 + AV 6.12 per block; `*_avg` are worker-mean
 sums over 4 blocks and do not add to the enclosing attention time).
-Asahi register attention was recorded at 4.4 ms/block in `todo.md`
-(uncommitted detailed run), between the macOS segment and host
-paths. macOS `blocks` keeps only six host projections (convolutions
-and FFN blocks 0-1) because segments absorb QKV/output and late
-FFNs; Asahi hybrid's recorded host projections (conv + FFN blocks
-0-1, 11.07 ms) play the analogous role. Decode dominates
-Asahi's wall outside encode (64.39 ms vs macOS 39.73 ms) — a CPU
-decoder difference, not ANE work.
+The Asahi registers capture spent 18.00 ms across four attention blocks,
+including 12.16 ms in head execution. Cross-KV took 1.48 ms.
 
 ## T8103 register segments (Asahi)
 
-For an experimental timing comparison, repeat the Tiny hybrid
-`ci_fused.py --registers --register-component hybrid --strict` invocation
-with `--chain-head`. This selects `FREEANE_H13G_CHAIN_HEAD=1` and checks
-that each register attention layer loaded a 69-task head. Three query
-tiles share K/V and scratch space, with separate 64 KiB query and result
-ranges per tile. This schedules six head submissions per Tiny register
-attention layer instead of 18. Scratch reuse across tiles, accuracy and
-speed require Asahi validation. Leave this option off for the baseline.
+The standard path uses single-tile heads. Chaining three tiles reduces
+head submissions from 18 to six per Tiny attention layer. A gated
+[diagnostic capture](chained-head-erange.md) passed after the link and
+stride fixes. Direct `--chain-head` use is hard-disabled in
+`scripts/ci_fused.py` unless `FREEANE_CHAIN_HEAD_DIAGNOSTIC=1`. Only the
+guarded `scripts/chained-head-capture.sh` procedure is permitted: it
+enforces a passing baseline gate, a hybrid `--strict` control, pre/post
+`sudo dmesg`, and exactly one diagnostic attempt, with the
+[driver checks and recovery rules](ane-recovery.md).
 
 Start in the FreeANE repository on `perf/whisper-native` with the T8103
 ANE driver, Git, CMake, a C++17 compiler, and OpenBLAS development files.
@@ -411,28 +444,11 @@ QKV and FFN use `src/h13g_programs.inc`; `src/h13g_segments.cpp` generates
 the attention head at load time (verified by the `h13g-segments-cpp` CTest), so
 the build needs no Python or NumPy; Python is only used by the test harness.
 
-For a fresh whisper.cpp checkout, run the first three commands once.
-Skip them if you already patched the pinned checkout above. Set the two
-paths to your local F16 GGML checkpoints:
-
-```sh
-git clone https://github.com/ggml-org/whisper.cpp .ci/whisper
-git -C .ci/whisper checkout c331e9ca30b539cb5104150cabd654b6d6cd011c
-git -C .ci/whisper apply "$PWD/scripts/whisper-linux.patch"
-
-TINY_MODEL=/path/to/ggml-tiny.en.bin
-BASE_MODEL=/path/to/ggml-base.en.bin
-bash scripts/check_asahi_registers.sh .ci/whisper "$TINY_MODEL" "$BASE_MODEL"
-```
-
-This builds without replay, tests the host path, FFN, attention and combined
-path separately with zero mel input, then runs strict native and register
-benchmarks. It stops at the first failure and leaves per-stage logs under
-`.ci/register-check.*`. To build only the runtime, use a fresh directory:
+For a runtime-only build, set `MODEL` to the F16 GGML checkpoint and run:
 
 ```sh
 cmake -S . -B build-registers -DCMAKE_BUILD_TYPE=Release \
-  -DFREEANE_WHISPER_NATIVE=ON -DFREEANE_H13G_SEGMENTS=ON \
+  -DFREEANE_WHISPER=ON -DFREEANE_H13G_SEGMENTS=ON \
   -DBUILD_SHARED_LIBS=ON
 cmake --build build-registers -j4
 python3 scripts/prepare_native.py "$MODEL" .ci/native-bundle
@@ -440,15 +456,19 @@ export ANEFORGE_ENCODER="$PWD/.ci/native-bundle"
 export ANEFORGE_DYLIB="$PWD/build-registers/libfreeane-whisper-native.so"
 ```
 
-Use `FREEANE_NATIVE_GRAPH=register-hybrid` for the tested Tiny path.
-For the strict CPU comparison use `--registers --register-component hybrid
---strict` in place of `--native --strict` in `scripts/ci_fused.py`.
-This checks completion counts as well as decoder histories and logits.
+Set `FREEANE_NATIVE_GRAPH=registers` for all four attention blocks or
+`FREEANE_NATIVE_GRAPH=register-hybrid` to keep the first on the host.
+The strict harness selects these with `--registers --strict` and
+`--registers --register-component hybrid --strict`, respectively.
+It checks completion counts, decoder histories and logits.
 
-For detailed Asahi diagnostics, build with `FREEANE_PROFILE=1` and set
-`FREEANE_H13G_DUMP_DIR=/path/to/dumps` before running. `FREEANE_PROFILE`
-enables both `FREEANE_WHISPER_PROFILE` and `FREEANE_KDM_PROFILE`, so host
-and register stages are logged together. The profile build logs
+For detailed Asahi diagnostics, build via `scripts/build_fused.sh`
+with `FREEANE_PROFILE=1` and set `FREEANE_H13G_DUMP_DIR=/path/to/dumps`
+before running. `FREEANE_PROFILE` is not a CMake option: only
+`build_fused.sh` translates it to `-DFREEANE_WHISPER_PROFILE` and
+`-DFREEANE_KDM_PROFILE`, so host and register stages are logged together.
+A direct `cmake` build (such as the runtime-only build above) does not
+enable profiling. The profile build logs
 `WhisperRegister layer=...` lines for QKV, head tiles, output
 projection and FFN, plus register totals in the final `Whisper` line.
 Convert the two per-turn `ci_fused` logs with
@@ -461,18 +481,12 @@ offset and coefficient bytes. Decode a dump with
 `python3 scripts/h13g_decode.py <dump>.bar0.bin` using only the first
 `tsk_size` bytes. This is diagnostic only; normal inference needs neither
 the profile build nor the dump directory. `scripts/check_asahi_registers.sh`
-enables the dump when `FREEANE_PROFILE=1` or `FREEANE_DUMP=1`.
+enables the dump when `FREEANE_PROFILE=1` or `FREEANE_DUMP=1`;
+`FREEANE_DUMP` only exports `FREEANE_H13G_DUMP_DIR` in that script.
 `register-attention` and `register-ffn` isolate individual components
-(`--register-component attention` or `ffn`). The experimental `registers`
-mode moves all four attention blocks and the two late FFNs to the ANE.
-In the 2026-12-29 run it measured 51.77 ms encode / 137.56 ms wall with
-fitted knots (see `todo.md`), but one repeat vector failed at 0.9760%
-NRMSE. It is excluded from automatic selection.
-No HWX, Apple compiler, replay plan, external
-`ane` source tree or macOS build products are needed.
-
-Only the Tiny.en hybrid has passed these hardware checks. Base and custom
-tables remain experimental. See [register layout and validation](h13g-linear.md#whisper-register-segments).
+(`--register-component attention` or `ffn`). The earlier repeat failure
+predates the value-scaling fix. Tiny.en now passes in hybrid and full
+register modes. Base and custom tables remain experimental. See [register layout and validation](h13g-linear.md#whisper-register-segments).
 
 ## Generated macOS graph
 
@@ -582,31 +596,14 @@ The benchmark prints total
 wall time inside `whisper_full`, excluding initialization and warmups.
 See [the parity review](whisper-parity-plan.md) for experiment details.
 
-## Full encoder and benchmarks
+## Full encoder and benchmarks (macOS)
 
 `bash scripts/build_fused.sh .ci/whisper dispatch` builds both libraries
-and an unmodified macOS CLI and benchmark driver. On Linux this additionally
-requires the external `ane/whisper` replay source (`FREEANE_ASAHI_SOURCE`,
-default `$HOME/ane/whisper`, revision `6d69a20`). Check its distribution
-terms separately. For the macOS full graph use the matching channels-first
+and an unmodified macOS CLI and benchmark driver. Use the matching channels-first
 MIL bundle described in [the reference integration](whisper-fused.md).
-For Linux prepare the corresponding pinned multilingual checkpoint as follows:
 
 ```sh
-PYTHONPATH="$HOME/ane" python3 -m whisper.pr_encoder_replay prepare \
-    --checkpoint "$MODEL" --kernels "$HOME/ane/whisper/kernels/pr3905/base" \
-    --output .ci/replay-base
-python3 scripts/prepare_replay.py .ci/replay-base
-```
-
-Match the kernel size to the checkpoint. Verify the native fixtures as
-described in `ane/whisper/docs/pr3905-packing.md` before hardware use.
-`prepare_replay.py` checks payload hashes, writes the port descriptor and
-links the original position payload. The loader passes a `model.mil` path
-as an ABI convention; the Linux runtime reads the replay directory.
-
-```sh
-export ANEFORGE_DYLIB="$PWD/.ci/fused-install/lib/libfreeane-whisper.$ext"
+export ANEFORGE_DYLIB="$PWD/.ci/fused-install/lib/libfreeane-whisper.dylib"
 export ANEFORGE_ENCODER="$BUNDLE"
 .ci/fused-w/bin/whisper-cli -ng -t 4 -l en -m "$MODEL" -f .ci/whisper/samples/jfk.wav
 python3 scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
@@ -619,7 +616,8 @@ control, and `--aneforge /path/to/libane_e5rt_dispatch.dylib` to compare
 the same graph. For native validation use `--native`, the native library
 and index directory instead. The manual hardware workflow runs both gates
 and preserves failure status. On macOS provision `~/.local/share/freeane/base.en`
-and on Linux `~/.local/share/freeane/base` as described above.
+for the full graph. Linux CI uses `~/.cache/freeane/models/ggml-tiny.en.bin`
+for the strict register benchmark.
 
 ### M1 macOS validation
 

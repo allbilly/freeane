@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 src=${1:?path to whisper.cpp}
-mode=${2:-experimental}
+mode=${2:-native}
 runtime=.ci/fused-runtime
-options=(-DFREEANE_WHISPER=ON "-DFREEANE_ASAHI_SOURCE=${FREEANE_ASAHI_SOURCE:-$HOME/ane/whisper}")
+options=()
+if [[ $(uname -s) == Darwin ]]; then
+    mode=${2:-experimental}
+    options+=(-DFREEANE_WHISPER_MIL=ON)
+elif [[ "$mode" == experimental || "$mode" == dispatch ]]; then
+    echo "Full-graph $mode requires macOS; use native or registers on Linux" >&2
+    exit 2
+fi
 case "$mode" in
     experimental) use_api=ON ;;
     dispatch) use_api=OFF ;;
@@ -16,7 +23,7 @@ case "$mode" in
         }
         use_api=OFF
         runtime=.ci/register-runtime
-        options=(-DFREEANE_WHISPER=OFF -DFREEANE_H13G_SEGMENTS=ON -DBUILD_SHARED_LIBS=ON)
+        options=(-DFREEANE_H13G_SEGMENTS=ON -DBUILD_SHARED_LIBS=ON)
         if [[ "$mode" == native ]]; then
             runtime=.ci/native-runtime
         fi
@@ -37,7 +44,7 @@ fi
 prefix="$PWD/.ci/fused-install"
 build=.ci/fused-w
 cmake -S . -B "$runtime" "${options[@]}" \
-    -DFREEANE_WHISPER_NATIVE=ON \
+    -DFREEANE_WHISPER=ON \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
 cmake --build "$runtime" --target install -j4
 ctest --test-dir "$runtime" -R 'encoder-contract|whisper.*-abi|h13g-segments|whisper-qualification' --output-on-failure

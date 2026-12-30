@@ -1,6 +1,9 @@
-# Experimental fused Whisper encoder
+# Experimental fused Whisper encoder (macOS)
 
-The default build is unchanged. `FREEANE_WHISPER=ON` adds the C API in
+For Linux, use the [native Whisper dispatch library](whisper-dispatch.md)
+with `FREEANE_WHISPER=ON`.
+
+The default build is unchanged. `FREEANE_WHISPER_MIL=ON` adds the C API in
 `freeane_whisper.h`. `WHISPER_FREEANE=ON` enables the matching whisper.cpp
 adapter. One context owns a compiled program and its buffers. Keep it alive
 across clips and serialize calls. Each full 30-second window takes one host
@@ -50,21 +53,11 @@ For a full-graph comparison add `--aneforge /path/to/libane_e5rt_dispatch.dylib`
 to the bundle command. The harness uses the same bundle, CPU decoder and
 BLAS plugin and reports whether the traces are identical.
 
-On base M1 Asahi Linux, set `FREEANE_ASAHI_SOURCE` to the external
-`ane/whisper` source directory (tested for syntax with `6d69a20`, default
-`~/ane/whisper`). Follow its `docs/pr3905-packing.md` to repack the matching
-multilingual checkpoint, prepare a native replay directory and verify the
-fixtures before hardware use. `BUNDLE` is that directory containing
-`native-layout.txt` and payloads, not the raw HWX or zeroed template.
-The external source is a build dependency; check its terms before redistribution.
-Linux hardware execution and the multilingual benchmark remain unverified.
-
 ## Reproduce the M1 comparison
 
 Requires Python with NumPy. The optional `--matmul` flag takes a compatible
 llama.cpp FreeANE plugin. Use the optimized projection prototype to reproduce
-the table; hardware CI uses its selected adapter. Omit Metal and BLAS arguments
-on Asahi. Logs go to `.ci/results/`.
+the table; hardware CI uses its selected adapter. Logs go to `.ci/results/`.
 
 ```sh
 python3 scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
@@ -74,9 +67,9 @@ python3 scripts/ci_fused.py --binary .ci/fused-w/bin/fused-bench \
 ```
 
 The manual hardware workflow's `fused_whisper` input runs the strict gate
-after approval. Provision `$HOME/.local/share/freeane/base.en` on macOS or
-`$HOME/.local/share/freeane/base` and `~/ane/whisper/models/ggml-base.bin`
-on Asahi. The strict run currently exits nonzero on M1 by design.
+after approval. Provision `$HOME/.local/share/freeane/base.en` on macOS.
+The full-graph strict run currently exits nonzero on M1 by design. Asahi CI
+uses the native register path with `~/.cache/freeane/models/ggml-tiny.en.bin`.
 
 M1, JFK 11 s, greedy, four threads. Median wall time in `whisper_full`
 over two reversed rounds of five runs, excluding two warmups per round.
