@@ -169,6 +169,9 @@ struct freeane_device {
     std::mutex mutex;
     uint64_t submissions = 0;
     std::map<std::tuple<int,int,int>, std::weak_ptr<program>> programs;
+    // Reuse a bounded set of small programs even for temporary host weights.
+    // Weights and requests remain private to each binding.
+    std::vector<std::shared_ptr<program>> resident;
 };
 
 struct freeane_weight {
@@ -215,7 +218,11 @@ static std::shared_ptr<binding> bind_plan(freeane_device * d, const uint16_t * w
             @try { if (!model->build(n,k,cap)) model = nullptr; }
             @catch (NSException * ex) { NSLog(@"FreeANE build %d rows: %@", cap, ex); model = nullptr; }
         }
-        if (model) slot = model;
+        if (model) {
+            slot = model;
+            if (n <= 2048 && k <= 2048 && d->resident.size() < 8)
+                d->resident.push_back(model);
+        }
     }
     if (!model) return nullptr;
     auto op = std::make_shared<binding>();
