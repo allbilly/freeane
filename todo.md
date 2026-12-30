@@ -69,17 +69,4 @@ python3 scripts/whisper_profile.py \
 
 - [ ] Profile chained heads before considering automatic selection.
       Keep the single-tile default and diagnostic guard in place.
-- [ ] Pursue fewer intermediate materializations / accurate fusion
-      across adjacent stages, preserving FP32-sensitive bias/residual
-      placement. Opt-in `blocks-all-ffn` debugged 2026-12-30: GELU
-      form is not the cause (tanh and EXACT both worse than logistic);
-      each early FFN segment alone fails `--strict`. FP16 segment
-      rounding vs host FP32 window runs is the cause; default stays
-      late-FFN. Only a precision-preserving segment design could
-      reopen this.
-- [ ] Validate on additional independent real speech (not just JFK /
-      synthetic clips). Blocked on the 7-clip strict gate setup.
-- [ ] Gate: `scripts/ci_fused.py --strict` (0.5% NRMSE,
-      histories/argmaxes/transcripts) with both encoder and wall medians
-      within 5% of the contemporaneous fastest fused reference before
-      changing any default.
+

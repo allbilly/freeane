@@ -450,6 +450,17 @@ are sensitive to that rounding. Default `blocks` therefore stays
 late-FFN (`i >= 2`) — all-FFN is not fixable by GELU form alone,
 and the 5% `--parity` gate is moot until a variant passes `--strict`.
 
+Contemporaneous `--blocks --parity --strict` gate run 2026-12-30:
+the fastest fused reference (generated full graph) measured
+encode 17.79 ms but failed `--strict` at max NRMSE 3.0579%,
+while `blocks` measured encode 31.30 ms with max NRMSE 0.3839%
+(JFK) and 0.4795% across 130 extra-clip vectors including the
+independent real-speech clip recorded in
+[whisper-macos-real-speech.md](results/whisper-macos-real-speech.md).
+The 5% wall/encode budget therefore fails against the fastest
+fused reference, and no default change is justified: `blocks`
+is the fastest `--strict`-passing macOS mode measured.
+
 ### macOS `blocks` vs Asahi (recorded captures)
 
 Each stage is the median of ten measured windows excluding warmups.
