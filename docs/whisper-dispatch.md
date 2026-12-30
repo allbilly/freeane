@@ -429,6 +429,19 @@ transferable: outside-body cross-KV is H13G-only, mel/sample live
 in upstream whisper.cpp, the FFN segment is Apple-compiled MIL,
 and FFN-down uses Asahi's channel-major KDM path.
 
+Opt-in all-FFN fusion (`FREEANE_NATIVE_GRAPH=blocks-all-ffn`,
+`scripts/ci_fused.py --blocks-all-ffn`) was measured 2026-12-30
+(capture [allffn](results/whisper-macos-tiny-blocks-allffn.csv)).
+It is faster in the encoder body (body 22.52 → 19.22 ms, encode
+27.49 → 24.45 ms; Apple FFN 2.79 → 5.85 ms but host projections
+5.78 → 1.08 ms and GELU 1.87 → 0.37 ms), yet it fails `--strict`:
+JFK max NRMSE 0.5285% and repeat 0.9558% (1 failed row each),
+versus late-FFN's unchanged 0.3839%/0.4098%. The segment FFN uses
+the FP16 logistic GELU form while host FFN blocks 0-1 use the FP32
+tanh polynomial, so early-block segment accuracy is the likely
+cause. Default `blocks` therefore stays late-FFN (`i >= 2`); the
+5% `--parity` gate is moot until an all-FFN variant passes `--strict`.
+
 ### macOS `blocks` vs Asahi (recorded captures)
 
 Each stage is the median of ten measured windows excluding warmups.

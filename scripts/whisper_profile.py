@@ -119,13 +119,15 @@ def parse_register(path):
     return rows
 
 
-def parse_blocks(path):
+def parse_blocks(path, all_ffn=False):
     """Parse paired macOS --blocks ci_fused logs into per-window rows.
 
     Blocks fuse attention in every layer and FFN in layers >= 2, so host
     attention, softmax, QK and AV stages are absent; instead the Apple
     segment times (apple_attention_ms/apple_ffn_ms) and the remaining
     host projections (convolutions and FFN blocks 0-1) are required.
+    With --blocks-all-ffn only the two convolutions remain host
+    projections, and host bias/residual work disappears.
     """
     text = path.read_text()
     wall = [float(x) for x in re.findall(r"^run ([\d.]+) ", text, re.M)]
@@ -151,8 +153,9 @@ def parse_blocks(path):
         if match and match[1] != "total":
             row[match[1]] = float(match[2])
         if match and match[1] == "total":
-            if not row.get("body_ms") or not row.get("apple_attention_ms") or not row.get("apple_ffn_ms") or row["projections"] < 6 or not all(
-                    row[k] > 0 for k in ("encode", "gelu", "bias_residual", "norm")):
+            required = ("encode", "gelu", "norm") if all_ffn else ("encode", "gelu", "bias_residual", "norm")
+            if not row.get("body_ms") or not row.get("apple_attention_ms") or not row.get("apple_ffn_ms") or row["projections"] < (2 if all_ffn else 6) or not all(
+                    row[k] > 0 for k in required):
                 raise ValueError(f"{path}: missing profiled blocks stages")
             row["wall"] = wall[len(rows)]
             row["outside_body"] = row["encode"] - row["body_ms"]
@@ -174,10 +177,14 @@ def main():
                         help="parse register/hybrid logs instead of host-attention logs")
     parser.add_argument("--blocks", action="store_true",
                         help="parse macOS --blocks logs instead of host-attention logs")
+    parser.add_argument("--blocks-all-ffn", action="store_true",
+                        help="parse macOS --blocks-all-ffn logs (all FFN segments)")
     args = parser.parse_args()
-    if args.register and args.blocks:
+    if args.register and (args.blocks or args.blocks_all_ffn):
         parser.error("--register and --blocks are mutually exclusive")
-    runs = [(parse_blocks(p) if args.blocks else parse_register(p) if args.register else parse(p)) for p in args.logs]
+    if args.blocks and args.blocks_all_ffn:
+        parser.error("--blocks and --blocks-all-ffn are mutually exclusive")
+    runs = [(parse_blocks(p, args.blocks_all_ffn) if args.blocks or args.blocks_all_ffn else parse_register(p) if args.register else parse(p)) for p in args.logs]
     keys = sorted(runs[0][0])
     if keys != sorted(runs[1][0]) or args.logs[0].samefile(args.logs[1]):
         parser.error("expected distinct rounds with matching fields")

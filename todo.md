@@ -82,8 +82,10 @@ python3 scripts/whisper_profile.py \
       projections and GELU (5.78 + 1.87 ms).
 - [ ] Pursue fewer intermediate materializations / accurate fusion
       across adjacent stages, preserving FP32-sensitive bias/residual
-      placement. Unblocked: the macOS `blocks` profile is collected;
-      fusion experiments still need `--strict` + 5% gates.
+      placement. Opt-in `blocks-all-ffn` measured 2026-12-30: body
+      22.52 → 19.22 ms but `--strict` fails (JFK 0.5285%, repeat
+      0.9558%); default stays late-FFN. Next experiment: tanh-form
+      GELU in early FFN segments, still opt-in only.
 - [ ] Validate on additional independent real speech (not just JFK /
       synthetic clips). Blocked on the 7-clip strict gate setup.
 - [ ] Gate: `scripts/ci_fused.py --strict` (0.5% NRMSE,

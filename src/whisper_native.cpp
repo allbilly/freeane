@@ -578,20 +578,24 @@ struct freeane_encoder {
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
           positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
-        auto build = [&](bool fused, bool late_ffn, int first_attention=0) {
+        // first_ffn == layers means no FFN segment; 2 is the late-FFN
+        // default, 0 is the opt-in all-FFN experiment.
+        auto build = [&](bool fused, int first_ffn, int first_attention=0) {
             for (int i=0;i<layers;++i)
-                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused && i>=first_attention,late_ffn && i>=2);
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,fused && i>=first_attention,i>=first_ffn);
         };
 #ifdef __APPLE__
         const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
         if (mode && *mode) {
-            const bool late_ffn = !std::strcmp(mode,"blocks");
-            build(late_ffn || !std::strcmp(mode,"attention"),late_ffn);
+            if (!std::strcmp(mode,"blocks")) build(true,2);
+            else if (!std::strcmp(mode,"blocks-all-ffn")) build(true,0);
+            else if (!std::strcmp(mode,"attention")) build(true,layers);
+            else build(false,layers);
             return;
         }
         if (default_blocks(m,d,layers)) {
             try {
-                build(true,true);
+                build(true,2);
                 return;
             } catch (const SegmentUnavailable & ex) {
                 blocks.clear();
@@ -607,7 +611,7 @@ struct freeane_encoder {
             check(d == 384 && layers == 4);
             // The first attention block is sensitive to half rounding.
             try {
-                build(true,true,1);
+                build(true,2,1);
                 return;
             } catch (const std::exception & ex) {
                 blocks.clear();
@@ -623,7 +627,8 @@ struct freeane_encoder {
 #ifdef FREEANE_H13G_SEGMENTS
             check(d==384 || d==512);
             try {
-                build(std::strcmp(mode,"register-ffn")!=0,std::strcmp(mode,"register-attention")!=0);
+                build(std::strcmp(mode,"register-ffn")!=0,
+                      std::strcmp(mode,"register-attention")==0 ? layers : 2);
                 return;
             } catch (const std::exception & ex) {
                 blocks.clear();
@@ -669,7 +674,7 @@ struct freeane_encoder {
 #endif
         }
 #endif
-        build(false,false);
+        build(false,layers);
     }
 };
 freeane_encoder * freeane_encoder_open(const char * dir, int d, int layers) try {
