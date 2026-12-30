@@ -213,6 +213,14 @@ struct Linear {
                     continue;
                 }
 #endif
+#if defined(__aarch64__)
+                if (residual && n % 4 == 0) {
+                    auto * dst = residual->data()+i*n;
+                    for (int j=0;j<n;j+=4)
+                        vst1q_f32(dst+j, vaddq_f32(vld1q_f32(dst+j), vaddq_f32(vld1q_f32(row+j), vld1q_f32(bias.data()+j))));
+                    continue;
+                }
+#endif
                 if (residual) {
                     auto * dst = residual->data()+i*n;
                     for (int j=0;j<n;++j) dst[j] += row[j]+bias[j];

@@ -213,8 +213,9 @@ struct freeane_weight {
     std::vector<uint16_t> data;
     std::shared_ptr<binding> op;
     mutable std::shared_ptr<binding> wide, wider, widest;
-    mutable std::shared_ptr<binding> window;
-    mutable bool tried_window = false;
+    // Exact-row window plans, keyed by row count (1500, 3000, and the
+    // deduped convolution row counts such as 1105 and 554).
+    mutable std::map<int, std::shared_ptr<binding>> windows;
 };
 
 freeane_device * freeane_open() {
@@ -306,12 +307,11 @@ static int run(const freeane_weight * p, int m, const Input * x, float * y, bool
     while (tier < 3 && caps[tier] < m) ++tier;
     if (p->n > 16384) tier = std::min(tier, 1); // very wide matrices gain less from large row tiers
     std::shared_ptr<binding> holder;
-    if (window && (m == 1500 || m == 3000)) {
-        if (!p->tried_window) {
-            p->window = bind_plan(p->device,p->data.data(),p->n,p->k,m);
-            p->tried_window = true;
-        }
-        if (p->window && p->window->owner->cap == m) holder = p->window;
+    if (window && m > widest_batch) {
+        // One exact-cap evaluation beats several widest-batch chunks.
+        auto & slot = p->windows[m];
+        if (!slot) slot = bind_plan(p->device,p->data.data(),p->n,p->k,m);
+        if (slot && slot->owner->cap == m) holder = slot;
     }
     for (; !holder && tier >= 0; --tier) {
         if (tier == 0) { holder = p->op; break; }

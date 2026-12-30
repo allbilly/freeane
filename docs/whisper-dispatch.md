@@ -412,6 +412,23 @@ CPU variance — a repeat run under system load measured 199.08 /
 as an encoder gain; the host changes are correctness-preserving
 and at most neutral on this capture.
 
+Two follow-ups target rows Asahi still won in the profiled
+comparison. `src/macos.mm` now builds an exact-cap window plan for
+any `m > 512` (keyed by row count), not only 1500/3000, so the
+deduped convolutions run in one evaluation instead of several
+widest-batch chunks; and `Linear::run` adds a NEON residual path.
+Re-measured 2026-12-30 (capture
+[windowneon](results/whisper-macos-tiny-blocks-windowneon.csv)):
+strict maxima unchanged (JFK 0.3839%, extra clips 0.4098%),
+conv1 0.94 → 0.52 ms, conv2 0.80 → 0.54 ms, projections
+6.35 → 5.78 ms, body 22.97 → 22.52 ms, encode 27.79 → 27.49 ms.
+Conv2 now beats the Asahi profiled 0.68 ms; conv1 (0.52) is close
+to Asahi's 0.44 ms. The residual NEON left the bias/residual
+median unchanged (0.28 ms). The remaining lost rows are not
+transferable: outside-body cross-KV is H13G-only, mel/sample live
+in upstream whisper.cpp, the FFN segment is Apple-compiled MIL,
+and FFN-down uses Asahi's channel-major KDM path.
+
 ### macOS `blocks` vs Asahi (recorded captures)
 
 Each stage is the median of ten measured windows excluding warmups.
