@@ -436,11 +436,19 @@ It is faster in the encoder body (body 22.52 → 19.22 ms, encode
 27.49 → 24.45 ms; Apple FFN 2.79 → 5.85 ms but host projections
 5.78 → 1.08 ms and GELU 1.87 → 0.37 ms), yet it fails `--strict`:
 JFK max NRMSE 0.5285% and repeat 0.9558% (1 failed row each),
-versus late-FFN's unchanged 0.3839%/0.4098%. The segment FFN uses
-the FP16 logistic GELU form while host FFN blocks 0-1 use the FP32
-tanh polynomial, so early-block segment accuracy is the likely
-cause. Default `blocks` therefore stays late-FFN (`i >= 2`); the
-5% `--parity` gate is moot until an all-FFN variant passes `--strict`.
+versus late-FFN's unchanged 0.3839%/0.4098%. Debug 2026-12-30:
+the GELU form is not the cause — FP16 tanh polynomial is worse
+(JFK 0.6022%, repeat 1.7405%) and `EXACT` gelu is worse too
+(JFK 0.5949%, repeat 1.3781%); logistic stays best. Diagnostic
+first-FFN modes (`--blocks-ffn1`, `--blocks-ffn3`,
+`--blocks-ffn-only0`) show each early segment alone hurts
+(block 0: repeat 0.5415%; block 1: prefix 0.6713%; block 3
+alone: prefix 0.5352%), while blocks 2–3 together pass as the
+default. The segment path rounds norm inputs and convs to FP16,
+whereas host FFN keeps FP32 through the window runs; early blocks
+are sensitive to that rounding. Default `blocks` therefore stays
+late-FFN (`i >= 2`) — all-FFN is not fixable by GELU form alone,
+and the 5% `--parity` gate is moot until a variant passes `--strict`.
 
 ### macOS `blocks` vs Asahi (recorded captures)
 

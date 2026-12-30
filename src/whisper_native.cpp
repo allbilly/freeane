@@ -589,6 +589,13 @@ struct freeane_encoder {
         if (mode && *mode) {
             if (!std::strcmp(mode,"blocks")) build(true,2);
             else if (!std::strcmp(mode,"blocks-all-ffn")) build(true,0);
+            else if (!std::strcmp(mode,"blocks-ffn1")) build(true,1);
+            else if (!std::strcmp(mode,"blocks-ffn3")) build(true,3);
+            else if (!std::strcmp(mode,"blocks-ffn-only0")) {
+                for (int i=0;i<layers;++i)
+                    blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,true,i==0);
+                return;
+            }
             else if (!std::strcmp(mode,"attention")) build(true,layers);
             else build(false,layers);
             return;
