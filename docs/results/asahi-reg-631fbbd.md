@@ -1650,3 +1650,23 @@ L2) rejected: row-major would have been 704/720 bad. H3C
 (compiler choice, no hardware Ph cap at H=6) is consistent.
 Whether ANECCompile prefers 0x26 or 0x36 still needs compiler
 provenance.
+
+### Flag 256 (bit 8) unique-ID — WEDGE, do not retry (2026-12-31)
+
+Baseline gate `0 bad of 18432` first, single guarded submit
+(`scripts/unique_id_probe.py`, H=2, step 288, patch 0x26, flag
+0x100, Src1=0, Src2 unique): `TimeoutError: [Errno 110]`
+(Connection timed out). Recovered by sudo-free unbind/bind;
+baseline gate returned `0 bad of 18432` afterwards. Bit 8 in
+this standard-DMA layout wedges; do not retry. Candidate-only.
+
+### P1.1 at H=4, flag 512 (2026-12-31, guarded submit)
+
+Baseline gate first, single ioctl, dump `.ci/u512_h4.bin`.
+Full-row decode: all 4 rows have the identical mask — 48 identity
+(x=0-7, 32-39, 64-71, 96-103, 128-143) and 96 zero, 0 permuted
+(direct value check `1+x+160*y`; the 512-channel split in the
+decoder wraps for y=3, values up to 624). No y-dependent shift:
+the subagent B9-A/B9-B shift models are rejected. Bit 9 is an
+8-wide fetch mask per 32-element granule, H-independent.
+Candidate-only.
