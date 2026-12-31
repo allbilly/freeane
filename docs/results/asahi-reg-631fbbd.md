@@ -1376,3 +1376,19 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 tile_height 1, tile_overlap 0, dump `.ci/h2p36.bin`):
 `output: 0 bad of 288`, guards intact. Tile advance hardware-proven
 at H=2 with Ph=8 (0x36).
+
+### Step 304 tile advance, H=4 TH=2 ov=1 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 304, patch 0x26, flag 0,
+tile_height 2, tile_overlap 1, dump `.ci/step304_th2ov1.bin`):
+`output: 0 bad of 576`, guards intact. Tile advance hardware-proven
+with second-source stride 304 as well as 288.
+
+### H=2, patch 0x16, TH=1 ov=0 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=2, step 288, patch 0x16, flag 0,
+tile_height 1, tile_overlap 0, dump `.ci/h2p16.bin`):
+`output: 0 bad of 288`, guards intact. Tile advance hardware-proven
+at H=2 with Ph=2 (0x16).
