@@ -1108,3 +1108,119 @@ channel mode, dump preserved):
   (freeze model, not plain broadcast); bit 2 is hardware-consistent
   with expected in this layout only. Device healthy after both
   submits (baseline gate `0 bad of 18432`).
+
+### Tile advance, TH=2 overlap=0, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x26, flag 0,
+tile_height 2, tile_overlap 0, dump `.ci/tile2ov0.bin`):
+`output: 0 bad of 576`, guards intact. The `advance` model
+(every tile writes its rows) is hardware-proven for overlap 0 as
+well as the prior overlap-1 control. `single_tile` (rows 2-3 canary,
+288 differing positions) and `overlap_repeat_next` (144 differing
+positions) are rejected. TileHeight `0x0028` low bits are
+functional, not scheduling-only, in this layout. Patch-major L2
+layout and H16+ padding fields remain candidate-only (decode-only).
+
+## Completed: Whisper expanded accuracy coverage
+
+## Whisper — expanded accuracy coverage
+
+The [fast register run](docs/whisper-dispatch.md#m1-asahi-tinyen-validation)
+passed **80/80** JFK, prefix and repeat vectors at **29.91 ms encode,
+81.27 ms wall**. Preserve that result and report speed separately from
+accuracy on additional clips.
+
+- [x] **Qualify the original register and hybrid schedules on seven clips.**
+      **Closed 2026-12-31 as qualified-by-split:** pure `--registers`
+      and `hybrid` cannot be qualified (device FP16 accumulation in
+      register attention, decoder-amplified); host attention for
+      layers 0-2 (`last-split`) is required. `projections`, `split`,
+      and `last-split` pass all 118 vectors on seven clips.
+      The [expanded Asahi suite](docs/results/asahi-reg-631fbbd.md#seven-clip-screen)
+      uses substitute speech fixtures. Require matching transcripts, histories and argmaxes
+      plus NRMSE below 0.5% on every vector. Report encode and wall time
+      for each passing schedule. [Late-split](docs/results/asahi-reg-631fbbd.md#split-ffn-precision-correction)
+      and [projections](docs/results/asahi-reg-631fbbd.md#attention-precision-correction)
+      passed on hardware as alternatives. The [FP32 CPU FFN](docs/results/asahi-reg-631fbbd.md#offline-decoder-qualification)
+      passed 118/118 with simulated attention; device accuracy and timing
+      remain unmeasured.
+      - **Current build (2026-12-31):** `projections` passes all 118
+        vectors on seven clips (max NRMSE 0.3326%); `last-split`
+        (register attention layer 3 only) also passes all 118
+        (max 0.3618%); `split` (host attention all layers + split FFN
+        layers 2-3) also passes all 118 (max 0.3326%). Original
+        register still fails prefix (3) and repeat (2), max 0.8544%;
+        hybrid fails prefix (1), max 0.5261%; `late-attn-split`/
+        `late-split` fail clip2 (max 0.5497%); `first` (layer 0 only)
+        fails clip1 (max 0.7319%); `attention` (register attention,
+        host FFN) fails 6 vectors, max 0.7034% — attention is the
+        error source, not FFN. Per-layer Python diagnosis
+        (`scripts/register_head_fp16_probe.py`, LN-weighted input):
+        layer 0 FP16-QK NRMSE 1.06%, layers 1-3 <= 0.29% — layer 0
+        is the dominant error source; v_target/safe knobs are
+        power-of-two invariant. Split-K QKV (`scripts/register_splitk_probe.py`)
+        gains only 1.06% -> 0.91% (sequential model) and nothing in
+        the blocked model (0.398% single pass). Magnitude split
+        implemented for layer 0 (two passes, host FP32 accumulation,
+        n=2 bias correction) improved JFK/repeat but worsened clips
+        (clip2 max 1.4044%) — rejected and reverted. Layers 0-1
+        magnitude-split: 7 failed total (prefix 2, repeat 1, clip1 2,
+        clip2 2) — also rejected and reverted. Channel-halves split-K
+        layers 0-1: repeat passes but prefix 2 / clip1 2 / clip2 1
+        fail (max 0.9155%) — rejected and reverted. Channel-halves
+        split-K all four layers: 4 failed (prefix 2, clip1 1, clip2 1,
+        max 0.8219%) — also rejected and reverted. Magnitude-split all
+        four layers: 5 failed (prefix 1, clip1 2, clip2 2, max
+        0.9868%) — also rejected and reverted. Channel-halves split-K
+        layers 2-3 only: 4 failed (prefix 1, repeat 1, clip2 2,
+        max 0.9917%) — also rejected and reverted. Out-projection
+        diagnosis (`scripts/register_out_probe.py`): FP16 out-projection
+        adds only 0.02-0.08% extra NRMSE — QKV/head accumulation
+        dominates, so no targeted correction qualifies pure register.
+        Host attention for layers 0-2 is required; qualified
+        configuration is `projections`, `split`, and `last-split`
+        (all 118 vectors; `last-split` retested 2026-12-31, max 0.3618%).
+        clip2 (quiet) diagnosis: isolated layer 2 is 0.07-0.13% and
+        layer 3 is 0.21-0.38% under quiet/heavy inputs in Python; the
+        layer 2->3 chain probe (`scripts/register_chain_probe.py`)
+        gives encoder-output NRMSE 0.08-0.14% — the `late-split`
+        clip2 logit failure (0.5497%) is decoder amplification of
+        layers 2+3 register errors, not single-layer error. Hybrid
+        prefix diagnosis: layer 1 isolated is 0.21-0.36%, chain 1-3
+        encoder NRMSE is 0.05-0.06% — hybrid's 0.5261% logit failure
+        is decoder amplification, not a layer-1 correction target.
+        Host attention layers 0-2 (`last-split`) is the qualified
+        configuration.
+        Device bias is unscaled. Diagnostic prints removed and
+        `last-split` retested clean. Pure-register qualification is
+        blocked by device-intrinsic FP16 accumulation error; host
+        attention for layer 0 is required.
+
+
+### Tile advance, TH=1 overlap=0, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x26, flag 0,
+tile_height 1, tile_overlap 0, dump `.ci/tile1ov0.bin`):
+`output: 0 bad of 576`, guards intact. Four single-row tiles all
+write their rows: `advance` is hardware-proven at TH=1 (maximal
+discrimination: `single_tile` differs by 432 positions,
+`overlap_repeat_next` by 288). TileHeight `0x0028` low bits are
+functional for TH=1, 2, and 4 with overlaps 0 and 1. Remaining
+candidate-only: patch-major L2 layout (needs a patch-matched DMA
+plane) and H16+ padding fields (decode-only; PadTop=1 faulted).
+
+### Aligned transposed descriptor, Src1 (2026-12-31, guarded submit, WEDGED)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_transpose_aligned_probe.py`, H=4, step 288, patch
+0x26, aligned transpose Src1: L2 ChannelStride 16, RowStride 2,
+DMA plane W rows of H elements at 64-byte pitch). Decode-validated
+offline (`scripts/asahi_transpose_aligned.py`) before submit.
+Hardware: `TimeoutError: [Errno 110] Connection timed out` — same
+wedge as the four unaligned transposed attempts and flag 256.
+16-byte L2 alignment alone does not fix the DMA->L2 plane layout
+for transposed sources. Recovery (unbind/bind) requires sudo with
+a password; agent cannot run it. Bits 8/9/10 remain candidate-only.
+Do not retry until the device is recovered and baseline gate passes.

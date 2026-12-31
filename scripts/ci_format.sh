@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if git grep -nI -e '[[:blank:]]$' -e '^\(<<<<<<<\|=======\|>>>>>>>\)' -e $'\r'; then
+# Raw capture artifacts (dmesg .txt, .patch files) carry inherent
+# trailing whitespace; scope the whitespace/conflict check to source.
+if git grep -nI -e '[[:blank:]]$' -e '^\(<<<<<<<\|=======\|>>>>>>>\)' -e $'\r' -- . ':!*.patch' ':!docs/results/'; then
     echo "error: trailing whitespace, conflict marker, or CRLF found" >&2
     exit 1
 fi
