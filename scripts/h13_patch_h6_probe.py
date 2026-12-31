@@ -11,8 +11,8 @@ SIZE = 16384
 BO = struct.Struct("<IIQQ")
 SUBMIT = struct.Struct("<Q36I")
 
-def prepare(data, patch):
-    if data != descriptor(patch):
+def prepare(data, patch, tile_height=None, tile_overlap=0):
+    if data != descriptor(patch, tile_height=tile_height, tile_overlap=tile_overlap):
         raise ValueError("unexpected descriptor")
     regs, _ = task_values(data, 0)
     for base in (0x13808, 0x1381c, 0x17804):
@@ -21,7 +21,7 @@ def prepare(data, patch):
                 or group or start + H*DMA > SIZE - GUARD
                 or any(x % 64 for x in (start, row, plane))):
             raise ValueError("DMA out of bounds")
-    banks = validate(data, patch)
+    banks = validate(data, patch, tile_height, tile_overlap)
     for bank in banks:
         bank.extend(bytes([CANARY]) * (SIZE - len(bank)))
     return banks
@@ -87,11 +87,13 @@ def submit(data, banks, dump=None):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x26, 0x36), required=True)
+    p.add_argument("--tile-height", type=int, default=None)
+    p.add_argument("--tile-overlap", type=int, default=0)
     p.add_argument("--dump", default=None)
     p.add_argument("--submit", action="store_true")
     args = p.parse_args()
-    command = descriptor(args.patch)
-    expected = prepare(command, args.patch)
-    print(f"validated {len(command)} bytes H={H} W={W} patch={args.patch:#x}", flush=True)
+    command = descriptor(args.patch, tile_height=args.tile_height, tile_overlap=args.tile_overlap)
+    expected = prepare(command, args.patch, args.tile_height, args.tile_overlap)
+    print(f"validated {len(command)} bytes H={H} W={W} patch={args.patch:#x} tile_height={args.tile_height or H} tile_overlap={args.tile_overlap}", flush=True)
     if args.submit:
         submit(command, expected, args.dump)

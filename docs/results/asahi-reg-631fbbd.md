@@ -1515,3 +1515,13 @@ step 304, patch 0x26): Src1 and Src2 both `TimeoutError: [Errno
 fatal at H=2 step 304 as well as H=4 steps 288/304. Recovered
 sudo-free by unbind/bind after each; final baseline `0 bad of
 18432`. Do not retry transposed DMA-plane descriptors.
+
+### H=6 tile patch-limit probes, TH=2 ov=1 (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` + driver check first, one single
+ioctl each (`scripts/h13_patch_h6_probe.py`, H=6 W=64, step 288,
+tile_height 2, tile_overlap 1): patch 0x26 `0 bad of 384` and
+patch 0x36 `0 bad of 384`; dumps `.ci/h6_026_t2.bin` and
+`.ci/h6_036_t2.bin` are byte-identical. Tile boundaries do not
+distinguish 0x26 from 0x36 at H=6 either; the patch limit remains
+candidate-only (needs compiler provenance).
