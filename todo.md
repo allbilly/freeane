@@ -50,7 +50,7 @@ evaluation until a suitable draft/target pair is available. See
       input/output, L2 `0x4824` on output; default bytes unchanged,
       `h13g-linear-bytes` passes). Hardware done on `ci/macos-hosted`
       2026-12-31; genuine ANECCompile pair captured locally in
-      Step 7 — hosted validation pending push.
+      Step 7 — hosted validation pending.
 - [ ] `0x002c` patch-cap test: `0x26` (256) vs `0x36` (512) on
       dual-source PE — hard silicon limit or compiler heuristic?
       Done on `ci/macos-hosted` 2026-12-31 (unmerged): P3.1 both
