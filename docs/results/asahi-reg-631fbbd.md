@@ -1495,3 +1495,13 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 tile_height 4, tile_overlap 0, dump `.ci/p44s304.bin`):
 `output: 256 bad of 576`, guards intact. Same bad count as step
 288: the even/odd patch rule is stride-independent.
+
+### PadBottom=1, H=4 (2026-12-31, guarded submit, WEDGED)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_pad_probe.py`, H=4, step 288, patch 0x26,
+0x0028 pad_bottom=1): `TimeoutError: [Errno 110] Connection
+timed out`. The H16 pad field is fatal in this descriptor family
+(PadTop=1 faulted ENOSPC before; PadBottom=1 wedges now).
+Recovered sudo-free by unbind/bind; final baseline `0 bad of
+18432`. Padding fields stay decode-only; do not retry.
