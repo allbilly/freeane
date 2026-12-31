@@ -14,8 +14,8 @@ from h13_common_decode import make_packet, task_values
 H, W, PITCH, DMA, GUARD, CANARY = 6, 64, 128, 192, 4096, 0xa5
 
 def descriptor(patch, step=288, tile_height=None, tile_overlap=0):
-    if patch not in (0x26, 0x36):
-        raise ValueError("only 0x26 / 0x36 in this probe")
+    if patch not in (0x26, 0x36, 0x44):
+        raise ValueError("only 0x26 / 0x36 / 0x44 in this probe")
     if tile_height is None:
         tile_height = H
     if not (1 <= tile_height <= H and 0 <= tile_overlap < tile_height):

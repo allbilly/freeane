@@ -86,7 +86,7 @@ def submit(data, banks, dump=None):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x26, 0x36), required=True)
+    p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x26, 0x36, 0x44), required=True)
     p.add_argument("--tile-height", type=int, default=None)
     p.add_argument("--tile-overlap", type=int, default=0)
     p.add_argument("--dump", default=None)

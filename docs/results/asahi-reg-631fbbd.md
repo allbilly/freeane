@@ -1552,3 +1552,13 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 tile_height 3, tile_overlap 1, dump `.ci/m288_t3ov1.bin`):
 `output: 0 bad of 576`, guards intact. Signed stride + tile
 advance combine at TH=3 as well as TH=2.
+
+### H=6 patch 0x44 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/h13_patch_h6_probe.py`, H=6 W=64, patch 0x44, flag 0,
+tile_height 6, tile_overlap 0, dump `.ci/h6p44.bin`):
+`output: 192 bad of 384`, guards intact. Offline analysis: odd
+patches px=1,3 are zero in all 6 rows; even patches match the
+oracle. The even/odd patch rule holds at H=2, H=4, and H=6
+(W=64 and W=144) for patch 0x44 (Pw=16, Ph=16).
