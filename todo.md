@@ -36,6 +36,9 @@ invocations missing the `ci_fused` env, not the KDM path.
 
 ## Register research — hardware evidence required (self-programmable)
 
+Self-programmed plan for all four open items:
+[docs/register-self-program-plan.md](docs/register-self-program-plan.md).
+
 - [ ] **Patch and tile geometry (`0x002c`, `0x0028`).** Derive predictions
       for patch exponents, tile height, overlap and padding that produce
       distinguishable boundary outputs, using the self-programmed
