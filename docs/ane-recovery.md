@@ -108,6 +108,14 @@ FREEANE_CHAIN_SUBMIT_CONFIRM=1 build/chain_probe 1 --submit
 # observed: submit 0.069 ms, output: 0 bad of 18432
 ```
 
+**No sudo (2026-12-31):** `chmod 0666` on
+`bind`/`unbind` (once, with sudo) makes unbind/bind work as a regular
+user; `/dev/accel/accel0` is already `root:render 0660` via
+`/etc/udev/rules.d/99-ane.rules`. The sysfs permissions reset to
+`--w-------` when the driver is reloaded/rebooted, so re-chmod after
+a reboot. Verified 2026-12-31: unbind/bind as user, baseline
+`0 bad of 18432`.
+
 Caveats: unbind/bind revives the device on the **currently loaded**
 `.ko` — it does not install a new driver (refcount stays 1, `rmmod`
 still fails; a new `.ko` still needs a reboot). One success is not

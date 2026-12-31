@@ -1224,3 +1224,26 @@ wedge as the four unaligned transposed attempts and flag 256.
 for transposed sources. Recovery (unbind/bind) requires sudo with
 a password; agent cannot run it. Bits 8/9/10 remain candidate-only.
 Do not retry until the device is recovered and baseline gate passes.
+
+### Aligned transposed descriptor, Src2 (2026-12-31, guarded submit, WEDGED)
+
+Device recovered by unbind/bind first (baseline `0 bad of 18432`).
+One guarded submit (`scripts/asahi_transpose_aligned_probe.py`,
+H=4, step 288, patch 0x26, aligned transpose Src2): baseline passed,
+then `TimeoutError: [Errno 110] Connection timed out`. Both aligned
+sources wedge; the W-row DMA plane layout for transposed sources
+is fatal on H13 regardless of 16-byte L2 alignment. Do not retry
+transposed DMA-plane descriptors. Bits 8/9/10 remain candidate-only;
+an independent transpose capture (compiler or HWX dump) is needed.
+
+### Compiler cross-swaps, generated pairs (2026-12-31, Python-first)
+
+`scripts/compiler_crossswap_probe.py --selftest` PASS: A/B
+originals and C/D cross-swaps differ in exactly one word (L2
+0x4824 RowStride), decode identically otherwise; A->C predicts
+144 differing FP16 elements, B->D 432 (row 0 identical). Signed
+-288 variant decodes and differs in exactly 288 elements.
+Generated stride-288 pairs are hardware-proven (0x4824 signed
+proof, H=2/H=4). Only a genuine ANECCompile export pair
+(matching width, different second-source row strides) needs
+macOS; generated descriptors do not prove compiler provenance.
