@@ -1562,3 +1562,13 @@ tile_height 6, tile_overlap 0, dump `.ci/h6p44.bin`):
 patches px=1,3 are zero in all 6 rows; even patches match the
 oracle. The even/odd patch rule holds at H=2, H=4, and H=6
 (W=64 and W=144) for patch 0x44 (Pw=16, Ph=16).
+
+### Flag 512 offline audit (Step 1, no hardware)
+
+Existing `.ci/flag512.bin` (H=2, step 288, patch 0x26, elementwise
+flag 512, 285 bad of 288): only 3 positions match the expected
+oracle — (0,0), (0,64), (0,128) (x divisible by 64). 96 positions
+are zero; 31 are Src2-only; 158 are permuted values (e.g. x=65→79,
+x=68→65). Consistent with a transposed L2 read, not a plain
+broadcast failure. Bit 9 remains candidate-only pending P1.1
+unique-ID probe.
