@@ -116,9 +116,16 @@ decoded — see
 [docs/results/h13-step6-macos.md](docs/results/h13-step6-macos.md).
 PE-heavy graphs emit `0x002c` (including `0x26`) and `0x0030 = 0x10`
 (Src2 W broadcast), but no transpose bits, no `0x36`, no stride-288
-pair, and no nonzero pads. The four open items above stay open,
-narrowed by genuine ANECCompile captures. Decoded fields remain
-candidate-only pending Asahi proof.
+pair, and no nonzero pads. **Step 7** (`~/Apple-Neural-Engine`
+`ci/h13-batch` local commit `85f571e`, ahead 3, unpushed) adds
+`transpose` MIL, `transpose`+`add` sweeps, and width-144 `add`
+pairs: 17/17 compiled locally and decoded — see
+[docs/results/h13-step7-macos.md](docs/results/h13-step7-macos.md).
+The stride-288 compiler pair **is** captured (width 144: full
+second source 288 bytes vs broadcast 16 bytes); transpose bits,
+`0x36`, and nonzero pads still never emit (five `conv` forms
+rejected). The four open items above stay open — cross-swap
+evidence only, candidate-only pending Asahi proof.
 
 **Truly needs macOS (only):** genuine ANECCompile exports / compiler
 provenance. Everything else above is self-programmable on Asahi with
