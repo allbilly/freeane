@@ -43,20 +43,33 @@ evaluation until a suitable draft/target pair is available. See
 ## Register naming / hardware proof (mutation, not disassembly)
 
 - [ ] `0x002c` patch exponents and `0x0028` TileHeight/Overlap/Pads
-      on the exact-dot chain program. Offline probe ready; hardware
-      blocked on baseline gate.
+      on the exact-dot chain program. Done on `ci/macos-hosted`
+      2026-12-31 (unmerged): TH=1/2/3, patches `0x16`/`0x26`/`0x36`,
+      `0x44` even/odd rule, P2.1–P2.3 granule proof — see
+      `docs/results/asahi-reg-631fbbd.md` there. Pads remain
+      decode-only (fatal on silicon; ANECCompile rejects nonzero
+      `conv` pads).
 - [ ] `0x0030` bits `[10:0]` on dumped Whisper QKV/FFN register
-      programs (two-source PE). Hardware blocked.
-- [ ] L2 `0x4824` signed stride on the chain program. Offline probe
-      ready (`--task matrix --addr 0x4824`); hardware blocked.
+      programs (two-source PE). Done on `ci/macos-hosted`
+      2026-12-31 (unmerged): hardware masks for bits 9/10, compiler
+      captures of bits 8 (`0x501`) and 10 (`0x400`) in Step 8;
+      bit 9 never emits. Candidate-only pending proof.
+- [ ] L2 `0x4824` signed stride on the chain program. Done on
+      `ci/macos-hosted` 2026-12-31 (unmerged): signed -288 and
+      step 304 cross-swaps all `0 bad` — see
+      `docs/results/asahi-reg-631fbbd.md` there.
 - [ ] Stride-288 H=2/H=4 cross-swap (A/B compiler, C/D forced) after
       extending `h13g::linear` with patch-exponent/L2-stride overrides.
       Encoder extension done (`LinearOverrides`: Common `0x002c` on
       input/output, L2 `0x4824` on output; default bytes unchanged,
-      `h13g-linear-bytes` passes). Cross-swap hardware blocked.
+      `h13g-linear-bytes` passes). Hardware done on `ci/macos-hosted`
+      2026-12-31; genuine ANECCompile pair captured locally in
+      Step 7 — hosted validation pending push.
 - [ ] `0x002c` patch-cap test: `0x26` (256) vs `0x36` (512) on
       dual-source PE — hard silicon limit or compiler heuristic?
-      Hardware blocked.
+      Done on `ci/macos-hosted` 2026-12-31 (unmerged): P3.1 both
+      patches `0 bad of 864` (compiler choice, not a silicon cap);
+      compiler never emits `0x36` (Steps 5–8).
 - [ ] Interpret every mutation as: correct + same latency = redundant;
       correct + different latency = scheduling; incorrect = functional
       dependency; fault = invalid.
