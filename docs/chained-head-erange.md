@@ -123,6 +123,33 @@ encode/total was 64.47/148.83 ms versus 64.93/149.62 ms single-tile,
 both max NRMSE 0.3326%. Keep the default unchanged pending repeated
 performance measurements.
 
+## Chained-head profile (01:45 diagnostic)
+
+Both JFK rounds logged 69 tasks for each of layers 1–3. The
+[per-window CSV](results/chained-head-capture-20261230-0145/profile.csv)
+includes seven windows per round. Excluding the first two warmups in
+each leaves ten samples. Register stage times sum across layers 1–3.
+
+| Stage (ms) | Median | p90 |
+|---|---:|---:|
+| Head copy | 0.530 | 0.533 |
+| Head execution | 8.129 | 8.201 |
+| Merge | 0.729 | 0.755 |
+| Encoder | 64.465 | 67.660 |
+| Wall | 148.827 | 154.295 |
+
+The median wall time was 0.79 ms below the paired single-tile control.
+One diagnostic cannot establish a repeatable speedup. The control's
+raw logs have since been overwritten, so the comparison uses its
+[recorded summary](results/chained-head-capture-20261230-0145/hybrid-control.txt).
+To regenerate from the original local logs:
+
+```bash
+python3 scripts/whisper_profile.py \
+  .ci/results/ggml-tiny.en-hybrid-chain-head-native-registers-{1,-1}.log \
+  --register --csv docs/results/chained-head-capture-20261230-0145/profile.csv
+```
+
 ## Current status (after the 01:44–01:45 diagnostic)
 
 The diagnostic passed: clean baseline, empty kernel diff and `--strict`

@@ -1,0 +1,9 @@
+task,projection,matched,one_channel_shift_mismatches
+426,blocks.0.attn.out,576000,575701
+452,blocks.0.mlp.2,576000,575672
+862,blocks.1.attn.out,576000,575692
+888,blocks.1.mlp.2,576000,575762
+1298,blocks.2.attn.out,576000,575733
+1324,blocks.2.mlp.2,576000,575808
+1734,blocks.3.attn.out,576000,575838
+1760,blocks.3.mlp.2,576000,575902

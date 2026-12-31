@@ -10,6 +10,22 @@ import ci_fused as bench
 
 
 class WhisperGate(unittest.TestCase):
+    def test_projection_execution(self):
+        log = "FreeANE projections: 28 completed blocks\n"
+        bench.check_attention(log, 4, 7, True, "projections")
+        for bad in ("", log.replace("28", "21"), log + "FreeANE attention: 28 completed blocks"):
+            with self.assertRaises(RuntimeError):
+                bench.check_attention(bad, 4, 7, True, "projections")
+
+    def test_split_execution(self):
+        for name, count in (("hybrid-split", 3), ("late-split", 2), ("last-split", 1)):
+            log = f"FreeANE attention: {count*7} completed blocks\n"
+            bench.check_attention(log, 4, 7, True, name)
+            for bad in ("", log + "FreeANE segment FFN: 14 completed blocks\n"):
+                with self.assertRaises(RuntimeError):
+                    bench.check_attention(bad, 4, 7, True, name)
+        bench.check_attention("FreeANE segment FFN: 14 completed blocks", 4, 7, True, "split")
+
     def test_histories(self):
         log = "history 0\nhistory 1 42\nhistory 2 42 23\n"
         self.assertEqual(bench.histories(log, 3), [[], [42], [42, 23]])

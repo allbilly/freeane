@@ -236,6 +236,12 @@ int main(int argc, char **argv) {
     std::printf("reg_probe: %s 0x%04x 0x%08x -> 0x%08x, re-decode ok, %d word changed\n",
                 stages[task_index], addr, old_value, value, changed_words);
 
+    // With input height one, a nonzero pad can exhaust the DART drain
+    // pool (T8103, 2026-12-31). Keep these words decode-only.
+    if (submit && task_index == 0 && addr == 0x0028 && (value & 0x7fe00000u)) {
+        std::fprintf(stderr, "refusing input padding: DART wedge risk\n");
+        return 2;
+    }
 #ifndef FREEANE_REG_HW
     if (submit) {
         std::fprintf(stderr, "submission requires an Asahi Linux hardware build\n");

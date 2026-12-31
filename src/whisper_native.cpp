@@ -11,6 +11,9 @@
 #include "whisper_exp.h"
 #else
 #include <cblas.h>
+#ifdef FREEANE_H13G_SEGMENTS
+#include "whisper_fp32_ffn.h"
+#endif
 #if defined(__aarch64__)
 #include "whisper_exp.h"
 #include "whisper_m1.h"
@@ -466,11 +469,16 @@ struct Block {
     Segment attn_graph, mlp_graph;
 #elif defined(FREEANE_H13G_SEGMENTS)
     std::unique_ptr<RegisterAttention> registers;
+    std::unique_ptr<HostAttention> compare_attention;
     std::unique_ptr<RegisterFFN> ffn;
     std::unique_ptr<RegisterFFNUp> ffn_up;
     std::unique_ptr<Linear> ffn_down;
+    std::unique_ptr<HostFFN> compare_ffn;
+    bool split_ffn = false;
+    Vec cpu_up, cpu_bias, cpu_down, cpu_out_bias;
 #endif
-    Block(freeane_device * dev, Model & m, const std::string & key, int d, bool fuse_attention, bool fuse_ffn)
+    Block(freeane_device * dev, Model & m, const std::string & key, int d, bool fuse_attention, bool fuse_ffn,
+          [[maybe_unused]] bool host_heads=false, [[maybe_unused]] bool cpu_ffn=false)
         : self(m,key+"attn_ln",d), ff(m,key+"mlp_ln",d) {
         if (!fuse_attention) host = std::make_unique<HostAttention>(dev,m,key,d);
 #ifdef __APPLE__
@@ -478,8 +486,13 @@ struct Block {
         if (fuse_attention) attn_graph.build(m,d,key,false);
         if (fuse_ffn) mlp_graph.build(m,d,key,true);
 #elif defined(FREEANE_H13G_SEGMENTS)
-        if (fuse_attention) registers = std::make_unique<RegisterAttention>(dev,m,key,d);
-        if (fuse_ffn) ffn = std::make_unique<RegisterFFN>(dev,m,key,d);
+        if (fuse_attention) registers = std::make_unique<RegisterAttention>(dev,m,key,d,host_heads);
+        if (cpu_ffn) {
+            cpu_up = m.values(key+"mlp.0.weight",4*d*d);
+            cpu_bias = m.values(key+"mlp.0.bias",4*d);
+            cpu_down = m.values(key+"mlp.2.weight",4*d*d);
+            cpu_out_bias = m.values(key+"mlp.2.bias",d);
+        } else if (fuse_ffn) ffn = std::make_unique<RegisterFFN>(dev,m,key,d);
         else if (fuse_attention && d == 384) {
             ffn_up = std::make_unique<RegisterFFNUp>(dev,m,key,d);
             ffn_down = std::make_unique<Linear>(dev,m,key+"mlp.2",d,4*d);
@@ -492,7 +505,7 @@ struct Block {
     }
 };
 #if defined(FREEANE_WHISPER_PROFILE) && defined(FREEANE_H13G_SEGMENTS)
-void capture_first(const Block &b, const Vec &qkv, const Vec &norm, int d) {
+void capture_first(const Block &b, const Vec &qkv, const Vec &norm, const Vec &tmp, int d) {
     const char *path = std::getenv("FREEANE_FIRST_TRACE");
     if (!path || !*path) return;
     std::ofstream f(path,std::ios::binary);
@@ -500,12 +513,11 @@ void capture_first(const Block &b, const Vec &qkv, const Vec &norm, int d) {
         f.write(reinterpret_cast<const char *>(qkv.data()),3*S*d*sizeof(float));
         f.write(reinterpret_cast<const char *>(norm.data()),S*d*sizeof(float));
     } else {
-        Vec data(4*S*d);
-        const auto *p = b.registers->qkv.port(5);
-        for (int j=0;j<3*d;++j) for (int t=0;t<S;++t)
-            data[t*3*d+j] = float(p[j*1504+t]) / (j>=2*d ? 64 : 1);
-        for (int i=0;i<S*d;++i) data[3*S*d+i] = qkv[i]/64;
-        f.write(reinterpret_cast<const char *>(data.data()),data.size()*sizeof(float));
+        Vec data;
+        if (b.registers->projection_bias.empty()) b.registers->unpack_qkv(data);
+        const auto &values = data.empty() ? tmp : data;
+        f.write(reinterpret_cast<const char *>(values.data()),3*S*d*sizeof(float));
+        f.write(reinterpret_cast<const char *>(qkv.data()),S*d*sizeof(float));
     }
     f.close();
     check(bool(f));
@@ -574,7 +586,7 @@ struct freeane_encoder {
     std::unique_ptr<RegisterCrossKV> cross;
 #endif
     Vec x, r, norm, qkv, scores, hidden, conv_a, win_buf;
-    size_t attention_runs = 0, ffn_runs = 0;
+    size_t attention_runs = 0, ffn_runs = 0, projection_runs = 0;
     freeane_encoder(Model & m, int width, int layers)
         : d(width), conv1(dev.get(),m,"conv1",d,3*80), conv2(dev.get(),m,"conv2",d,3*d),
           positions(m.values("positional_embedding",S*d)), final_norm(m,"ln_post",d) {
@@ -613,6 +625,73 @@ struct freeane_encoder {
         const char * mode = std::getenv("FREEANE_NATIVE_GRAPH");
 #ifdef FREEANE_H13G_SEGMENTS
         const bool automatic = !mode || !*mode;
+        if (mode && !std::strcmp(mode,"register-fp32-ffn")) {
+            check(d == 384 && layers == 4);
+            for (int i=0;i<layers;++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,true,false,false,true);
+            return;
+        }
+        if (mode && !std::strcmp(mode,"register-projections")) {
+            check(d == 384 && layers == 4);
+            for (int i=0;i<layers;++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,true,false,true);
+            return;
+        }
+        if (mode && !std::strcmp(mode,"register-attn-compare")) {
+            check(d == 384 && layers == 4);
+            build(true,layers);
+            for (int i=0;i<layers;++i)
+                blocks[i].compare_attention = std::make_unique<HostAttention>(
+                    dev.get(),m,"blocks."+std::to_string(i)+".",d);
+            return;
+        }
+        if (mode && (!std::strcmp(mode,"register-hybrid-split") ||
+                     !std::strcmp(mode,"register-late-split") ||
+                     !std::strcmp(mode,"register-last-split"))) {
+            check(d == 384 && layers == 4);
+            const int first = !std::strcmp(mode,"register-hybrid-split") ? 1 :
+                              !std::strcmp(mode,"register-late-split") ? 2 : 3;
+            build(true,layers,first);
+            return;
+        }
+        if (mode && !std::strcmp(mode,"register-late-attn-split")) {
+            check(d == 384 && layers == 4);
+            for (int i = 0; i < layers; ++i) {
+                const auto key = "blocks."+std::to_string(i)+".";
+                blocks.emplace_back(dev.get(),m,key,d,i >= 2,false);
+                auto & block = blocks.back();
+                block.mlp.reset();
+                block.ffn_up = std::make_unique<RegisterFFNUp>(dev.get(),m,key,d);
+                block.ffn_down = std::make_unique<Linear>(dev.get(),m,key+"mlp.2",d,4*d);
+                block.split_ffn = true;
+            }
+            return;
+        }
+        if (mode && (!std::strcmp(mode,"register-split") || !std::strcmp(mode,"register-compare"))) {
+            check(d == 384 && layers == 4);
+            const bool compare = !std::strcmp(mode,"register-compare");
+            for (int i = 0; i < layers; ++i) {
+                const auto key = "blocks."+std::to_string(i)+".";
+                blocks.emplace_back(dev.get(),m,key,d,false,false);
+                if (i < 2) continue;
+                auto & block = blocks.back();
+                if (compare) {
+                    block.compare_ffn = std::move(block.mlp);
+                    block.ffn = std::make_unique<RegisterFFN>(dev.get(),m,key,d);
+                } else block.mlp.reset();
+                block.ffn_up = std::make_unique<RegisterFFNUp>(dev.get(),m,key,d);
+                block.ffn_down = std::make_unique<Linear>(dev.get(),m,key+"mlp.2",d,4*d);
+                block.split_ffn = true;
+            }
+            return;
+        }
+        if (mode && (!std::strcmp(mode,"register-only2") || !std::strcmp(mode,"register-only3"))) {
+            check(d == 384 && layers == 4);
+            const int selected = mode[std::strlen(mode)-1] - '0';
+            for (int i = 0; i < layers; ++i)
+                blocks.emplace_back(dev.get(),m,"blocks."+std::to_string(i)+".",d,false,i==selected);
+            return;
+        }
         if ((!automatic && !std::strcmp(mode,"register-hybrid")) ||
             (automatic && programs::default_knots && default_blocks(m,d,layers))) {
             check(d == 384 && layers == 4);
@@ -746,15 +825,44 @@ int freeane_encoder_run_cross(freeane_encoder * e, const float * mel, size_t nx,
 #ifdef FREEANE_WHISPER_PROFILE
             const auto start = Clock::now();
 #endif
-            b.registers->run(norm,x,qkv,r);
+            Vec before;
+            if (b.compare_attention) before = x;
+            b.registers->run(norm,x,qkv,r,scores);
+            if (b.compare_attention) {
+                Vec reg, ref, merged, same, projected = before, expected = before;
+                b.registers->unpack_qkv(reg);
+                b.compare_attention->qkv.run(norm,ref);
+                merged.resize(x.size());
+                same.resize(x.size());
+                attention(ref,e->d,merged,scores);
+                attention(reg,e->d,same,scores);
+                b.compare_attention->out.run(merged,r,false,&expected);
+                b.compare_attention->out.run(qkv,r,false,&projected);
+                auto error = [](const Vec & a,const Vec & b,const Vec * base=nullptr) {
+                    check(a.size()==b.size());
+                    double diff=0, energy=0;
+                    for (size_t i=0;i<a.size();++i) {
+                        const double delta=a[i]-b[i], value=b[i]-(base ? (*base)[i] : 0.f);
+                        diff+=delta*delta;
+                        energy+=value*value;
+                    }
+                    check(energy>0 && std::isfinite(diff));
+                    return std::sqrt(diff/energy);
+                };
+                std::fprintf(stderr,"Attention compare layer=%d qkv=%g heads=%g same_qkv=%g out_only=%g total=%g\n",
+                             b.registers->layer,error(reg,ref),error(qkv,merged),error(qkv,same),
+                             error(x,projected,&before),error(x,expected,&before));
+                x.swap(expected);
+            }
 #ifdef FREEANE_WHISPER_PROFILE
             register_attention += Clock::now()-start;
 #endif
-            ++e->attention_runs;
+            if (b.registers->projection_bias.empty()) ++e->attention_runs;
+            else ++e->projection_runs;
         }
 #endif
 #if defined(FREEANE_WHISPER_PROFILE) && defined(FREEANE_H13G_SEGMENTS)
-        if (&b == &e->blocks.front()) capture_first(b,qkv,norm,e->d);
+        if (&b == &e->blocks.front()) capture_first(b,qkv,norm,r,e->d);
 #endif
         b.ff.run(x,norm);
         if (b.mlp) {
@@ -773,10 +881,40 @@ int freeane_encoder_run_cross(freeane_encoder * e, const float * mel, size_t nx,
             ++e->ffn_runs;
         }
 #elif defined(FREEANE_H13G_SEGMENTS)
-        else if (b.ffn_up) {
+        else if (!b.cpu_up.empty()) {
+            hidden.resize(S*4*e->d);
+            r.resize(S*e->d);
+            whisper_fp32_ffn(S,e->d,norm.data(),b.cpu_up.data(),b.cpu_bias.data(),
+                             b.cpu_down.data(),b.cpu_out_bias.data(),hidden.data(),r.data(),x.data());
+        } else if (b.ffn_up) {
             float row_peaks[S];
+            Vec original;
+            if (b.compare_ffn) original = x;
             b.ffn_up->run_cm(norm,hidden,row_peaks);
             b.ffn_down->run_cm(hidden,row_peaks,r,&x);
+            if (b.split_ffn) ++e->ffn_runs;
+            if (b.compare_ffn) {
+                Vec fused = original, ref = original, gelu;
+                b.ffn->run(norm,fused);
+                b.compare_ffn->up.run(norm,gelu,true);
+                b.compare_ffn->down.run(gelu,r,false,&ref);
+                double g2=0, gd=0, y2=0, fd=0, sd=0;
+                for (size_t i=0; i<gelu.size(); ++i) {
+                    const double delta = hidden[(i%(4*e->d))*S+i/(4*e->d)]-gelu[i];
+                    gd += delta*delta;
+                    g2 += double(gelu[i])*gelu[i];
+                }
+                for (size_t i=0; i<ref.size(); ++i) {
+                    const double y=ref[i]-original[i], f=fused[i]-ref[i], s=x[i]-ref[i];
+                    y2 += y*y;
+                    fd += f*f;
+                    sd += s*s;
+                }
+                check(g2>0 && y2>0);
+                std::fprintf(stderr,"FFN compare layer=%d split_gelu=%g fused_delta=%g split_delta=%g\n",
+                             b.ffn->layer,std::sqrt(gd/g2),std::sqrt(fd/y2),std::sqrt(sd/y2));
+                x.swap(ref);
+            }
         } else {
 #ifdef FREEANE_WHISPER_PROFILE
             const auto start = Clock::now();
@@ -834,6 +972,8 @@ void freeane_encoder_close(freeane_encoder * e) {
                         (unsigned long long)freeane_submissions(e->dev.get()));
     if (e && e->attention_runs)
         std::fprintf(stderr,"FreeANE attention: %zu completed blocks\n",e->attention_runs);
+    if (e && e->projection_runs)
+        std::fprintf(stderr,"FreeANE projections: %zu completed blocks\n",e->projection_runs);
     if (e && e->ffn_runs)
         std::fprintf(stderr,"FreeANE segment FFN: %zu completed blocks\n",e->ffn_runs);
     delete e;

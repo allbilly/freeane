@@ -120,7 +120,7 @@ void pack_slice(Half & packed, const Half & matrix, const Vec & bias, int k,
     }
 }
 
-float weight_row_limit(const Half & w, int rows, int cols) {
+float weight_row_limit(const Half & w, int rows, int cols, float safe=16384.f) {
     float bound = 1.f;
     for (int r = 0; r < rows; ++r) {
         float l1 = 0.f;
@@ -130,7 +130,7 @@ float weight_row_limit(const Half & w, int rows, int cols) {
         }
         bound = std::max(bound, l1);
     }
-    return std::min(16384.f, 16384.f / bound);
+    return std::min(16384.f, safe / bound);
 }
 
 struct RegisterAttention {
@@ -141,19 +141,44 @@ struct RegisterAttention {
     float out_limit = 16384.f;
     int d, layer;
     Vec v_inv_scale;
-    RegisterAttention(freeane_device * dev, Model & m, const std::string & key, int width)
+    Vec projection_bias;
+    Vec qkv_bias; // register path: QKV bias in [Q, K, V] layout, for input-scale compensation
+    float projection_limit = 16384.f;
+    void unpack_qkv(Vec & values) const {
+        values.resize(3*S*d);
+        const auto *p = qkv.port(5);
+        for (int j=0;j<3*d;++j) {
+            const float scale = j>=2*d ? v_inv_scale[j-2*d] : 1.f;
+            for (int t=0;t<S;++t) values[t*3*d+j] = float(p[j*1504+t])*scale;
+        }
+    }
+    RegisterAttention(freeane_device * dev, Model & m, const std::string & key, int width,
+                      bool host_heads=false)
         : qkv(dev), head(dev), out_prog(dev), out_bias(m.values(key+"attn.out.bias",width)),
           out_w_inv_scale(width, 1.f), d(width), layer(layer_index(key)), v_inv_scale(width, 1.f) {
         // Normalize each V channel by an exact power-of-two factor targeting an L1
         // weight+bias bound of 2048 so every channel stays clear of FP16 underflow
         // inside the ANE head softmax*V accumulation without saturating 65504.
         constexpr float v_target = 2048.f;
+        if (host_heads) projection_bias.resize(3*d);
+        else qkv_bias.assign(3*d, 0.f);
         Half packed;
         for (std::string name : {"value","key","query"}) {
             const auto prefix = key+"attn."+name;
             auto w = m.matrix(prefix+".weight",d*d);
             auto b = name == "key" ? Vec{} : m.values(prefix+".bias",d);
-            if (name == "value") {
+            if (!host_heads) {
+                // Register path: bound input rows by the QKV weight L1 bound so
+                // scaled inputs stay clear of FP16 overflow in the QKV program.
+                projection_limit = std::min(projection_limit,weight_row_limit(w,d,d,16384.f));
+            }
+            if (host_heads) {
+                projection_limit = std::min(projection_limit,weight_row_limit(w,d,d,32736.f));
+                if (!b.empty()) {
+                    std::copy(b.begin(),b.end(),projection_bias.begin()+(name=="value" ? 2*d : 0));
+                    std::fill(b.begin(),b.end(),0.f);
+                }
+            } else if (name == "value") {
                 for (int row = 0; row < d; ++row) {
                     float l1 = std::fabs(b[row]);
                     for (int col = 0; col < d; ++col) {
@@ -173,7 +198,12 @@ struct RegisterAttention {
                         std::memcpy(&w[row*d+col], &x, 2);
                     }
                 }
+                // Rescaled V weights (L1 ~2048) dominate the input bound;
+                // the pre-rescale limit would overflow FP16 in the QKV device.
+                projection_limit = std::min(projection_limit, weight_row_limit(w, d, d, 16384.f));
             }
+            if (!host_heads && !b.empty())
+                std::copy(b.begin(),b.end(),qkv_bias.begin()+(name=="value" ? 2*d : 0));
             pack_slice(packed,w,b,d,0,d,false);
         }
         check(packed.size()*2 == (d==384 ? programs::qkv384_bytes : programs::qkv512_bytes));
@@ -188,7 +218,7 @@ struct RegisterAttention {
             Half out_packed, zeros(size_t(d)*d, 0);
             Vec zbias(d, 0.f);
             auto ow = m.matrix(key+"attn.out.weight",d*d);
-            out_limit = weight_row_limit(ow, d, d);
+            out_limit = weight_row_limit(ow, d, d, host_heads ? 32736.f : 16384.f);
             pack_slice(out_packed,zeros,zbias,d,0,d,false);
             pack_slice(out_packed,ow,{},d,0,d,false);
             pack_slice(out_packed,zeros,zbias,d,0,d,false);
@@ -200,6 +230,7 @@ struct RegisterAttention {
         } else {
             out_kdm = std::make_unique<Linear>(dev,m,key+"attn.out",width,width,false,1.f);
         }
+        if (host_heads) return;
         const char *chain = std::getenv("FREEANE_H13G_CHAIN_HEAD");
         const char *confirm = std::getenv("FREEANE_H13G_CHAIN_HEAD_CONFIRM");
         // The 69-task chained head wedged the driver on 2026-12-29; require
@@ -217,22 +248,27 @@ struct RegisterAttention {
         if (tiles_per_run > 1)
             std::fprintf(stderr,"FreeANE chained head: layer=%d tasks=%u\n",layer,head.request.td_count);
     }
-    void run(const Vec & x, Vec & residual, Vec & merged, Vec & tmp) const {
+    void run(const Vec & x, Vec & residual, Vec & merged, Vec & tmp, Vec & scratch) const {
 #ifdef FREEANE_WHISPER_PROFILE
         double qkv_copy = 0, qkv_submit = 0, head_copy = 0, head_submit = 0, merge = 0, out_proj = 0, residual_ms = 0;
         auto stage_begin = Clock::now();
 #endif
-        {
-            __fp16 * dst = qkv.port(4);
-            const float * src = x.data();
-            const int total = S*d;
+        row_scale input_scale[S];
+        if (!projection_bias.empty()) {
             workers([&](int id) {
-                const int beg = (id*total/4)&~7, end = id==3 ? total : (((id+1)*total/4)&~7);
-                for (int i=beg;i<end;i+=8) {
-                    auto lo = vcvt_f16_f32(vld1q_f32(src+i));
-                    auto hi = vcvt_f16_f32(vld1q_f32(src+i+4));
-                    vst1q_f16(dst+i,vcombine_f16(lo,hi));
+                for (int t=id*S/4;t<(id+1)*S/4;++t) {
+                    const float *row=x.data()+t*d;
+                    check(compute_row_scale(row,d,projection_limit,input_scale[t]));
+                    scale_copy(row,d,input_scale[t].factor,qkv.port(4)+t*d);
                 }
+            });
+        } else {
+            // Register path: scale each input row by a power of two so QKV
+            // accumulation stays in range; head copies de-scale by inv and
+            // restore the packed bias (see the copy loops below).
+            workers([&](int id) {
+                for (int t=id*S/4;t<(id+1)*S/4;++t)
+                    check(scale_row(x.data()+t*d, d, projection_limit, qkv.port(4)+t*d, input_scale[t]));
             });
         }
 #ifdef FREEANE_WHISPER_PROFILE
@@ -249,27 +285,54 @@ struct RegisterAttention {
         // port() returns an FP16 pointer; DMA offsets and allocations use bytes.
         constexpr size_t tile_elements = h13g::head_tile_bytes / sizeof(__fp16);
         static_assert(tile_elements == 64 * 512);
-        for (int h=0;h<d;h+=H) {
+        if (!projection_bias.empty()) {
+            tmp.resize(3*S*d);
+            const auto *p = qkv.port(5);
+            workers([&](int id) {
+                for (int t=id*S/4;t<(id+1)*S/4;++t)
+                    for (int j=0;j<3*d;++j)
+                        tmp[t*3*d+j] = float(p[j*1504+t])*input_scale[t].inv+projection_bias[j];
+            });
+            attention(tmp,d,merged,scratch);
+        } else for (int h=0;h<d;h+=H) {
 #ifdef FREEANE_WHISPER_PROFILE
             stage_begin = Clock::now();
 #endif
-            auto * q = qkv.port(5)+h*1504;
+            auto * qh = qkv.port(5) + h*1504;
+            auto inv_of = [](const row_scale & s) {
+                return s.inv ? s.inv : std::ldexp(1.f, -s.shift);
+            };
+            auto undo_bias = [&](__fp16 v, int row, float bias) {
+                const float inv = inv_of(input_scale[row]);
+                return static_cast<__fp16>(float(v)*inv + bias*(1.f-inv));
+            };
             for (int t=0;t<S;t+=500*tiles_per_run) {
                 if (t == 0) {
                     workers([&](int id) {
                         const int j0 = id*(H/4), j1 = (id+1)*(H/4);
-                        const size_t off = size_t(j0)*1504;
-                        const size_t bytes = size_t(j1 - j0)*3008;
-                        std::memcpy(head.port(4) + off, q + 2*d*1504 + off, bytes);
-                        std::memcpy(head.port(5) + off, q + d*1504 + off, bytes);
-                        for (int tile=0;tile<tiles_per_run;++tile)
-                            for (int j=j0;j<j1;++j)
-                                std::memcpy(head.port(6)+tile*tile_elements+512*j,q+1504*j+500*tile,1000);
+                        for (int j=j0;j<j1;++j) {
+                            for (int q=0;q<1500;++q) {
+                                head.port(4)[size_t(j)*1504+q] = undo_bias(qh[2*d*1504+size_t(j)*1504+q], q, qkv_bias[2*d+h+j]);
+                                head.port(5)[size_t(j)*1504+q] = undo_bias(qh[d*1504+size_t(j)*1504+q], q, 0.f);
+                            }
+                            // Copy the 4 pad elements verbatim (original memcpy
+                            // covered all 1504; stale pads can poison the head).
+                            std::memcpy(head.port(4) + size_t(j)*1504 + 1500,
+                                        qh + 2*d*1504 + size_t(j)*1504 + 1500, 8);
+                            std::memcpy(head.port(5) + size_t(j)*1504 + 1500,
+                                        qh + d*1504 + size_t(j)*1504 + 1500, 8);
+                            for (int tile=0;tile<tiles_per_run;++tile)
+                                for (int q=0;q<500;++q)
+                                    head.port(6)[tile*tile_elements+512*j+q] =
+                                        undo_bias(qh[1504*j+500*tile+q], 500*tile+q, qkv_bias[h+j]);
+                        }
                     });
                 } else {
                     for (int tile=0;tile<tiles_per_run;++tile)
                         for (int j=0;j<H;++j)
-                            std::memcpy(head.port(6)+tile*tile_elements+512*j,q+1504*j+t+500*tile,1000);
+                            for (int q=0;q<500;++q)
+                                head.port(6)[tile*tile_elements+512*j+q] =
+                                    undo_bias(qh[1504*j+t+500*tile+q], t+500*tile+q, qkv_bias[h+j]);
                 }
 #ifdef FREEANE_WHISPER_PROFILE
                 head_copy += Ms(Clock::now()-stage_begin).count();
@@ -359,8 +422,13 @@ struct RegisterAttention {
                             auto x1 = vreinterpret_u32_f16(b.val[k]);
                             auto r0 = vmulq_f32(vcvt_f32_f16(vreinterpret_f16_u32(vzip1_u32(x0,x1))), vmulq_n_f32(vw, scales[t+k].inv));
                             auto r2 = vmulq_f32(vcvt_f32_f16(vreinterpret_f16_u32(vzip2_u32(x0,x1))), vmulq_n_f32(vw, scales[t+k+2].inv));
-                            vst1q_f32(dst+k*d,     vaddq_f32(vaddq_f32(vld1q_f32(dst+k*d),     r0), vb));
-                            vst1q_f32(dst+(k+2)*d, vaddq_f32(vaddq_f32(vld1q_f32(dst+(k+2)*d), r2), vb));
+                            auto add = [&](float *p, float32x4_t value) {
+                                auto prev = vld1q_f32(p);
+                                vst1q_f32(p, projection_bias.empty() ? vaddq_f32(vaddq_f32(prev,value),vb)
+                                                                     : vaddq_f32(prev,vaddq_f32(value,vb)));
+                            };
+                            add(dst+k*d,r0);
+                            add(dst+(k+2)*d,r2);
                         }
                     }
                 }

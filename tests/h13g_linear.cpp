@@ -2,7 +2,11 @@
 #include <cstdio>
 #include <cstring>
 
-int main(int argc, char **) {
+int main(int argc, char **argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "exact-dot")) {
+        const auto program = h13g::linear(576, 576);
+        return std::fwrite(program.data(), 1, program.size(), stdout) != program.size();
+    }
     if (argc == 2) {
         const auto k = h13g::kernel(384, 384, 32, 24, 0);
         return std::fwrite(k.data(), sizeof(k[0]), k.size(), stdout) != k.size();

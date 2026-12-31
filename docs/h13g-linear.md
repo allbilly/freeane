@@ -216,8 +216,8 @@ from offline HWX captures and MIL compilation experiments only,
 pending Asahi hardware proof. The controlled mutation experiment
 (stride 288, H=2 vs H=4, generated A/B and forced cross-swaps C/D,
 all other words unchanged, guarded buffers, submission timeout,
-known recovery) has not been run — no accessible Asahi hardware and
-no authorized driver reload in this environment. Do not mutate
+known recovery) has not been run. The [T8103 linear probes](results/asahi-reg-631fbbd.md)
+used fixed geometry and stopped at a PadTop DART fault. Do not mutate
 `0x002c`/`0x0030` on hardware without that plan.
 
 ### Asahi hardware proof plan (partially done; remaining proofs open)
@@ -242,8 +242,8 @@ mutation until a fresh baseline passes.
    `h13g::linear`, applies one-word overrides, re-decodes and refuses
    on structural change, uses guarded buffers with canaries and a
    submission timeout/watchdog, and proves the round-trip in CTest.
-   Its offline ladder is done; hardware submission of individual
-   mutations remains open.
+   The first hardware series stopped at a fault. Input padding is
+   decode-only; never repeat the failed submission.
 3. **Per-register proofs.** `0x002c` patch exponents and `0x0028`
    TileHeight/Overlap/Pads on the exact-dot chain program;
    `0x0030` bits `[10:0]` on dumped Whisper QKV/FFN register

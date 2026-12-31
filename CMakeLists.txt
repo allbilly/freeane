@@ -189,6 +189,8 @@ if(BUILD_TESTING)
             execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
                             RESULT_VARIABLE numpy_status OUTPUT_QUIET ERROR_QUIET)
             if(numpy_status EQUAL 0)
+                add_test(NAME whisper-pe COMMAND ${Python3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/whisper_pe_test.py)
                 add_test(NAME whisper-qualification COMMAND ${Python3_EXECUTABLE}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/ci_fused_test.py)
                 add_test(NAME h13g-segments COMMAND ${Python3_EXECUTABLE}
@@ -197,6 +199,12 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME h13g-decode COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/h13g_decode_test.py $<TARGET_FILE:test-h13g-linear>)
+        if(Python3_VERSION VERSION_GREATER_EQUAL 3.10)
+            add_test(NAME asahi-pe-audit COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/asahi_pe_audit_test.py)
+            add_test(NAME asahi-fixed-stride COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/asahi_fixed_stride_test.py $<TARGET_FILE:test-h13g-linear>)
+        endif()
         add_test(NAME h13g-head-chain COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/h13g_head_chain.py $<TARGET_FILE:test-h13g-segments>)
     endif()
@@ -226,6 +234,10 @@ if(BUILD_TESTING)
     add_test(NAME reg-probe-l2 COMMAND reg_probe --task matrix --addr 0x4824 --value 0x120)
     add_test(NAME reg-probe-refuse COMMAND reg_probe --task output --addr 0x0028 --value 1)
     set_tests_properties(reg-probe-refuse PROPERTIES WILL_FAIL TRUE)
+    if(FREEANE_BACKEND STREQUAL "ORACLE")
+      add_test(NAME reg-probe-pad-guard COMMAND reg_probe --task input --addr 0x0028 --value 0x200001 --submit)
+      set_tests_properties(reg-probe-pad-guard PROPERTIES PASS_REGULAR_EXPRESSION "refusing input padding")
+    endif()
     add_executable(test-freeane tests/matmul.cpp)
     target_link_libraries(test-freeane PRIVATE freeane)
     if(NOT APPLE OR NOT FREEANE_BACKEND STREQUAL "HW")

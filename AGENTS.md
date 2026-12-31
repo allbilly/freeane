@@ -16,6 +16,14 @@ driver can wedge on a failed submission. Follow this file whenever
 
 ## Rules (hard)
 
+0. **Python first for every ANE submission.** Before any hardware
+   submission through C++ (descriptor, KDM, head, or Whisper path),
+   verify the same geometry/descriptor in a Python probe first
+   (`scripts/*_probe.py`, `scripts/kdm_conv_probe.py`,
+   `~/ane/examples/*.py`): printable descriptor, host oracle, dump,
+   and a single guarded submission. Python is printable and debuggable;
+   do not debug descriptor geometry by editing C++ and re-running
+   hardware blind. C++ runs only after the Python probe passes.
 1. **No hardware submissions while wedged.** Decode-only probes only.
    Stop on the first fault — never retry a failed submit.
 2. **Baseline gate before every hardware experiment.** Any bad count or

@@ -88,20 +88,29 @@ def within_budget(candidate, reference):
 
 
 def check_attention(log, layers, runs, ffn=False, component=None, chain_head=False, ffn_count=None):
-    if component == "ffn" and "FreeANE attention:" in log:
+    if component == "projections":
+        if (chain_head or "FreeANE attention:" in log or "FreeANE segment FFN:" in log or
+                not re.search(rf"^FreeANE projections: {layers*runs} completed blocks$", log, re.M)):
+            raise RuntimeError("unexpected projection execution")
+        return
+    ffn_only = component in ("ffn", "only2", "only3", "split")
+    if ffn_only and "FreeANE attention:" in log:
         raise RuntimeError("unexpected device attention execution")
-    if component == "attention" and "FreeANE segment FFN:" in log:
+    split_start = {"hybrid-split": 1, "late-split": 2, "last-split": 3, "late-attn-split": 2}.get(component)
+    if (component == "attention" or (split_start and component != "late-attn-split")) and "FreeANE segment FFN:" in log:
         raise RuntimeError("unexpected device FFN execution")
     attention_blocks = layers - (component == "hybrid") if component != "first" else 1
+    if split_start:
+        attention_blocks = layers - split_start
     if component in ("hybrid-ffn1", "hybrid-ffn0"):
         attention_blocks = layers - 1
     if chain_head and len(set(re.findall(r"^FreeANE chained head: layer=(\d+) tasks=69$", log, re.M))) != attention_blocks:
         raise RuntimeError("missing chained head programs")
-    if component != "ffn" and not re.search(rf"^FreeANE attention: {attention_blocks*runs} completed blocks$", log, re.M):
+    if not ffn_only and not re.search(rf"^FreeANE attention: {attention_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device attention execution")
-    ffn_blocks = {"hybrid-ffn1": layers - 1, "hybrid-ffn0": layers,
+    ffn_blocks = {"only2": 1, "only3": 1, "hybrid-ffn1": layers - 1, "hybrid-ffn0": layers,
                   "all-ffn1": layers - 1, "all-ffn0": layers}.get(component, ffn_count if ffn_count is not None else layers - 2)
-    if ffn and component not in ("attention", "first") and not re.search(rf"^FreeANE segment FFN: {ffn_blocks*runs} completed blocks$", log, re.M):
+    if ffn and not split_start and component not in ("attention", "first") and not re.search(rf"^FreeANE segment FFN: {ffn_blocks*runs} completed blocks$", log, re.M):
         raise RuntimeError("incomplete device FFN execution")
 
 
@@ -182,7 +191,10 @@ def main():
     native.add_argument("--blocks-ffn-only0", action="store_true", help="diagnostic: FFN segment only block 0, host FFN blocks 1-3")
     native.add_argument("--registers", action="store_true", help="test T8103 register attention and late FFNs")
     parser.add_argument("--chain-head", action="store_true", help="DISABLED: experimental T8103 three-tile head submission (69-task ERANGE wedges the driver)")
-    parser.add_argument("--register-component", choices=("attention", "ffn", "hybrid", "first", "hybrid-ffn1", "hybrid-ffn0", "all-ffn1", "all-ffn0"),
+    parser.add_argument("--register-component", choices=("attention", "ffn", "only2", "only3", "split",
+                        "hybrid-split", "late-split", "last-split", "projections", "hybrid", "first",
+                        "late-attn-split",
+                        "hybrid-ffn1", "hybrid-ffn0", "all-ffn1", "all-ffn0"),
                         help="select isolated segments or Tiny hybrid with --registers")
     parser.add_argument("--parity", action="store_true", help="require native candidate within 5%% of generated graph")
     parser.add_argument("--clip", action="append", type=Path, default=[], help="extra untimed validation WAV")
