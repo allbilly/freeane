@@ -1598,3 +1598,16 @@ or a clean lane permutation; it is an 8-wide fetch mask per
 32-element granule (with the final 16-wide block fully fetched).
 Bit 9 remains candidate-only. Script: scripts/unique_id_probe.py
 (untracked until this record).
+
+### P1.2 dual unique-ID, bit 10 flag 1024 (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` first, one single ioctl each
+(`scripts/unique_id_probe.py`, H=2, W=144, step 288, patch 0x26):
+- Src2 unique / Src1=0, dump `.ci/u1024_src2.bin`: completed.
+- Src1 unique / Src2=0, dump `.ci/u1024_src1.bin`: completed.
+Full-row decode is byte-identical in pattern between duals: per row
+only x=0 is written (unique value 33 / 193, i.e. source x=32, same
+y); x=1..31 are 0.0 and x>=32 remain CANARY 0xa5a5 (unwritten).
+Neither dual is identity or a clean permutation, so bit 10 is not
+proven as OutputTranspose; it truncates the fetch to one element
+per row in this layout. Bit 10 remains candidate-only.

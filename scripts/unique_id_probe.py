@@ -33,14 +33,24 @@ def unique_bank(height):
     return bank
 
 
-def prepare(data, height, step, patch, flag):
-    if data != descriptor(height, step, patch, flag):
-        raise ValueError("unexpected descriptor")
-    src1 = bytearray([CANARY]) * (2 * GUARD + height * DMA)
+def zero_bank(height):
+    bank = bytearray([CANARY]) * (2 * GUARD + height * DMA)
     for y in range(height):
         for x in range(WIDTH):
-            struct.pack_into("<e", src1, GUARD + y * DMA + 2 * x, 0.0)
-    banks = [src1, unique_bank(height), bytearray([CANARY]) * SIZE]
+            struct.pack_into("<e", bank, GUARD + y * DMA + 2 * x, 0.0)
+    return bank
+
+
+def prepare(data, height, step, patch, flag, unique_src="src2"):
+    if data != descriptor(height, step, patch, flag):
+        raise ValueError("unexpected descriptor")
+    if unique_src == "src2":
+        banks = [zero_bank(height), unique_bank(height), bytearray([CANARY]) * SIZE]
+    elif unique_src == "src1":
+        banks = [unique_bank(height), zero_bank(height), bytearray([CANARY]) * SIZE]
+    else:
+        raise ValueError("unique_src must be src1 or src2")
+
     for bank in banks:
         bank.extend(bytes([CANARY]) * (SIZE - len(bank)))
     return banks
@@ -113,11 +123,13 @@ if __name__ == "__main__":
     p.add_argument("--step", type=int, choices=(-288, 288, 304), default=288)
     p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x26, 0x36), default=0x26)
     p.add_argument("--flag", type=int, choices=(256, 512, 1024), required=True)
+    p.add_argument("--unique-src", choices=("src1", "src2"), default="src2")
     p.add_argument("--dump", default=None)
     p.add_argument("--submit", action="store_true")
     args = p.parse_args()
     command = descriptor(args.height, args.step, args.patch, args.flag)
-    expected = prepare(command, args.height, args.step, args.patch, args.flag)
-    print(f"validated {len(command)} bytes H={args.height} step={args.step} patch={args.patch:#x} flag={args.flag:#x} unique-ID Src2", flush=True)
+    expected = prepare(command, args.height, args.step, args.patch, args.flag,
+                       unique_src=args.unique_src)
+    print(f"validated {len(command)} bytes H={args.height} step={args.step} patch={args.patch:#x} flag={args.flag:#x} unique-ID {args.unique_src}", flush=True)
     if args.submit:
         submit(command, expected, args.height, args.dump)
