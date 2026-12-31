@@ -96,14 +96,21 @@ semantics — local hardware evidence only.
   needs macOS. Until then, generated stride-288 descriptors stay
   offline-only synthetic tests for the compiler-pair claim.
 
-**Step 5 state:** `~/Apple-Neural-Engine` `ci/h13-batch` local commit
-`b615e47` adds `silicon/h13_step5.py` (17 MIL cases: signed `0x4824`,
-transposes, patch sweep) and a macos-14 fallback dispatch. Remote is
-still at `4387075` — **the user must push** (agent push fails:
-no GitHub credentials in this environment). Run `52938944825`
-(macos-15/26) is still queued since 09:22 UTC. After the push,
-download the `h13-compiler-*` artifacts and decode-validate with
-`scripts/h13_common_decode.py`.
+**Step 5 state:** The recorded `b615e47` commit never existed. The
+replacement is `~/Apple-Neural-Engine` `ci/h13-batch` local commit
+`c343dc9` (ahead 1 of `origin/ci/h13-batch` `4387075`, unpushed —
+the user must push; agent push fails: no GitHub credentials in this
+session). It adds `silicon/h13_step5.py` (17 MIL cases: matmul
+transpose combos, exp width sweep, fused transpose+add) and wires
+the Step 5 compile step into `h13-compiler.yml`. Hosted run
+`52938944825` completed **failure** (macos-15/26 compile jobs
+cancelled, drift failed). A local macOS run compiled **17/17** and
+decoded every HWX — see
+[docs/results/h13-step5-macos.md](docs/results/h13-step5-macos.md).
+Result: matmul transposes emit `0x0030 = 0` and the exp sweep emits
+`0x002c = 0` everywhere, so the four open items above stay open;
+discriminating cases need PE-heavy MIL (softmax/GELU two-source
+graphs). Decoded fields remain candidate-only pending Asahi proof.
 
 **Truly needs macOS (only):** genuine ANECCompile exports / compiler
 provenance. Everything else above is self-programmable on Asahi with

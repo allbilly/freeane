@@ -85,9 +85,12 @@ Executed and recorded in `docs/results/asahi-reg-631fbbd.md`:
 - Patch 0x02 fatal in this descriptor family (H=2/H=4, TH=1/2,
   steps 288/304 all wedge); patch-matched DMA rejected.
 
-Remaining: download the Apple-Neural-Engine `ci/h13-batch`
-`h13-compiler` artifact when the queued macos-15/26 jobs complete
-(still queued since 09:22 UTC); decode-validate with
-`scripts/h13_common_decode.py`. No further self-programmed
-variants are planned — the 4 todos stay open pending that
-compiler provenance and independent captures.
+Remaining: the hosted `h13-compiler` run `52938944825` completed
+failure (compile jobs cancelled). A local macOS Step 5 run
+(`~/Apple-Neural-Engine` `ci/h13-batch` `c343dc9`) compiled 17/17
+cases and decoded every HWX — see
+`docs/results/h13-step5-macos.md` — but matmul transposes emit
+`0x0030 = 0` and the exp sweep emits `0x002c = 0` everywhere, so
+the 4 todos stay open pending PE-heavy compiler provenance and
+independent captures. No further self-programmed variants are
+planned.
