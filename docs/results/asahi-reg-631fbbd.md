@@ -1350,3 +1350,12 @@ ioctl each, `--dump` preserved.
   do not retry patch 0x02. Patch-major L2 layout, the
   0x26 vs 0x36 limit, and H16+ padding fields remain
   candidate-only.
+
+### Patch 0x16 + tile TH=3 ov=2, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x16, flag 0,
+tile_height 3, tile_overlap 2, dump `.ci/p16th3ov2.bin`):
+`output: 0 bad of 576`, guards intact. Tile advance hardware-proven
+at TH=3 ov=2 with Ph=2 (0x16), extending the TH=3 ov=1 (0x26)
+and TH=2 ov=1 (0x16/0x36) results.
