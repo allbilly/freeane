@@ -9,7 +9,7 @@ execution, no sudo, no hardware submission.
 ## Source
 
 `~/Apple-Neural-Engine` `ci/h13-batch` local commit `c8dd3d8`
-(ahead 4 of `origin/ci/h13-batch` `4387075`, unpushed):
+(unpushed):
 
 - `silicon/h13_step8.py`: 20 MIL cases — channel-axis
   `reduce_mean`/`reduce_sum` (C sweep), `softmax` fused with a
@@ -41,12 +41,12 @@ values per case (`scripts/decode_hwx_all.py`):
   transpose + C-to-W + Src1 W broadcast) for C >= 4. Bit 9
   (`0x200`, Src2 transpose) still never emits in any fused form
   tried (softmax+add/mul/transpose, reduce+transpose).
-- **`0x36` never emits.** `mul(x, x)` sweeps (84 additional
-  H/W/C combinations plus the 6 Step 8 cases) give hi 3 only at
-  W 32 with lo 5 (`0x35`); hi saturates at 2 for H >= 3. The
-  compiler's patch-byte choice appears to cap hi at 2 when lo
-  is 6, consistent with the documented `hi <= 8 - lo` cap for
-  two-source tasks; `0x36` remains hardware-only evidence.
+- **`0x36` never emits.** `mul(x, x)` / `matmul` sweeps (182
+  additional H/W/C/4D combinations plus the 6 Step 8 cases) give
+  hi 3 only at W 32 with lo 5 (`0x35`); hi saturates at 2 for
+  H >= 3. The compiler's patch-byte choice appears to cap hi at
+  2 when lo is 6, consistent with the documented `hi <= 8 - lo`
+  cap for two-source tasks; `0x36` remains hardware-only evidence.
 - **`conv` pads cannot come from HWX exports.** Pad-free `conv`
   compiles, but `conv` with any nonzero `pad` is rejected by
   ANECCompile on both `h13` and `h13g` targets (all pad

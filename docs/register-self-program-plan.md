@@ -86,11 +86,12 @@ Executed and recorded in `docs/results/asahi-reg-631fbbd.md`:
   steps 288/304 all wedge); patch-matched DMA rejected.
 
 Remaining: the hosted `h13-compiler` run `52938944825` completed
-failure (compile jobs cancelled). A local macOS Step 5 run
-(`~/Apple-Neural-Engine` `ci/h13-batch` `c343dc9`) compiled 17/17
-cases and decoded every HWX — see
-`docs/results/h13-step5-macos.md` — but matmul transposes emit
-`0x0030 = 0` and the exp sweep emits `0x002c = 0` everywhere, so
-the 4 todos stay open pending PE-heavy compiler provenance and
-independent captures. No further self-programmed variants are
-planned.
+failure (compile jobs cancelled). Local macOS Steps 5–8
+(`~/Apple-Neural-Engine` `ci/h13-batch`, unpushed) compiled
+17/17, 14/14, 17/17 and 20/20 cases and decoded every HWX — see
+`docs/results/h13-step{5,6,7,8}-macos.md`. Step 8 captures
+transpose bits 8 (`0x501`) and 10 (`0x400`); bit 9, `0x36`, and
+nonzero pads never emit (ANECCompile rejects any nonzero `conv`
+pad on `h13`/`h13g`). The 4 todos stay open pending hosted
+artifact decode-validation and Asahi hardware proof. No further
+self-programmed variants are planned.

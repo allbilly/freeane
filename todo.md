@@ -75,68 +75,59 @@ semantics — local hardware evidence only.
   (ENOSPC), PadBottom=1 (`err=-110`), H=8 add. Patch-matched DMA
   rejected (556 bad of 576).
 
-## Open — compiler provenance only (macOS)
+## Open — compiler provenance done locally (Steps 5–8); remaining is hosted validation + Asahi hardware proof
 
-- [ ] **Patch and tile geometry (`0x002c`, `0x0028`) — padding and
-  patch-major L2 only.** Padding fields stay decode-only (both
-  fatal on silicon); patch-major L2 is rejected at H=6 W=144
-  (row-major `0 bad of 864`). Needs an independent capture from a
-  working layout via the `h13-compiler` export.
-- [ ] **Broadcast and transpose (`0x0030[10:0]`).** Bits 8, 9, 10
-  remain candidate-only. Bit 8 wedges in the standard-DMA layout;
-  bits 9/10 show fetch/write masks, not transposes. Needs the
-  `h13-compiler` transpose batch (standalone `transpose` + fused
-  `add(transpose(...), b)`) to get the DMA->L2 layout.
+- [ ] **Patch and tile geometry (`0x002c`, `0x0028`) — padding only.**
+  Patch-major L2 is rejected on hardware (H=6 W=144, row-major
+  `0 bad of 864`). Padding fields stay decode-only (both fatal on
+  silicon); ANECCompile rejects any nonzero `conv` pad on `h13`
+  and `h13g`, so no HWX-export pad capture exists — pads remain
+  candidate-only pending Asahi proof.
+- [ ] **Broadcast and transpose (`0x0030[10:0]`).** Bits 8 and 10
+  are compiler-captured (Step 8: `0x501` from `softmax`+channel
+  reduce, `0x400` from channel reduces for all C >= 2); bit 9
+  never emits in any fused form tried. All three stay
+  candidate-only pending Asahi hardware proof.
 - [ ] **Two-source patch limit (`0x26` vs `0x36`).** Hardware cap
-  disproven (P3.1). Only the compiler's patch-byte choice for the
-  same geometry remains, from the `h13-compiler` patch sweep.
-- [ ] **Compiler cross-swaps (channel stride 288).** Generated
-  pairs are hardware-proven; only a *genuine* ANECCompile export
-  pair (matching width, different second-source row strides)
-  needs macOS. Until then, generated stride-288 descriptors stay
-  offline-only synthetic tests for the compiler-pair claim.
+  disproven (P3.1: both patches `0 bad`). The compiler never
+  emits `0x36` in the Step 5–8 sweeps (hi saturates at 2 for
+  lo 6); `0x36` is hardware-only evidence, candidate-only.
+- [ ] **Compiler cross-swaps (channel stride 288).** A genuine
+  ANECCompile pair is captured locally (Step 7: width 144, full
+  second source 288 bytes vs broadcast 16 bytes). Pending:
+  hosted `h13-compiler` artifact decode-validation after push,
+  and Asahi hardware proof.
 
-**Step 5 state:** The recorded `b615e47` commit never existed. The
-replacement is `~/Apple-Neural-Engine` `ci/h13-batch` local commit
-`c343dc9` (ahead 1 of `origin/ci/h13-batch` `4387075`, unpushed —
-the user must push; agent push fails: no GitHub credentials in this
-session). It adds `silicon/h13_step5.py` (17 MIL cases: matmul
-transpose combos, exp width sweep, fused transpose+add) and wires
-the Step 5 compile step into `h13-compiler.yml`. Hosted run
-`52938944825` completed **failure** (macos-15/26 compile jobs
-cancelled, drift failed). A local macOS run compiled **17/17** and
-decoded every HWX — see
-[docs/results/h13-step5-macos.md](docs/results/h13-step5-macos.md).
-Result: matmul transposes emit `0x0030 = 0` and the exp sweep emits
-`0x002c = 0` everywhere. **Step 6** (`~/Apple-Neural-Engine`
-`ci/h13-batch` local commit `95cbe14`, ahead 2, unpushed) adds
-PE-heavy two-source MIL (staged softmax/layernorm, explicit
-`add(x, y)`, `add` fused with GELU): 14/14 compiled locally and
-decoded — see
+**Compiler-provenance state (local macOS runs, all decoded):**
+Steps 5–8 live on `~/Apple-Neural-Engine` `ci/h13-batch`
+(unpushed — the user must push; agent push fails: no GitHub
+credentials in this session) and are wired into `h13-compiler.yml`.
+The recorded `b615e47` Step 5 commit never existed; its replacement
+is `silicon/h13_step5.py` (17 MIL cases: matmul transpose combos,
+exp width sweep, fused transpose+add). Hosted run `52938944825`
+completed **failure** (macos-15/26 compile jobs cancelled, drift
+failed); local macOS runs replace waiting on that queue.
+Step 5 (17/17): matmul transposes emit `0x0030 = 0`, exp sweep
+`0x002c = 0` — [docs/results/h13-step5-macos.md](docs/results/h13-step5-macos.md).
+Step 6 (14/14): PE-heavy two-source MIL emits `0x002c` (incl.
+`0x26`) and `0x0030 = 0x10`, no transpose bits, no `0x36`, no
+stride-288 pair, no nonzero pads —
 [docs/results/h13-step6-macos.md](docs/results/h13-step6-macos.md).
-PE-heavy graphs emit `0x002c` (including `0x26`) and `0x0030 = 0x10`
-(Src2 W broadcast), but no transpose bits, no `0x36`, no stride-288
-pair, and no nonzero pads. **Step 7** (`~/Apple-Neural-Engine`
-`ci/h13-batch` local commit `85f571e`, ahead 3, unpushed) adds
-`transpose` MIL, `transpose`+`add` sweeps, and width-144 `add`
-pairs: 17/17 compiled locally and decoded — see
-[docs/results/h13-step7-macos.md](docs/results/h13-step7-macos.md).
-The stride-288 compiler pair **is** captured (width 144: full
+Step 7 (17/17): `transpose` MIL, `transpose`+`add` sweeps, and
+width-144 `add` pairs capture the stride-288 compiler pair (full
 second source 288 bytes vs broadcast 16 bytes); transpose bits,
-`0x36`, and nonzero pads still never emit (five `conv` forms
-rejected). **Step 8** (`~/Apple-Neural-Engine` `ci/h13-batch`
-local commit `c8dd3d8`, ahead 4, unpushed) adds channel-axis
-`reduce_mean`/`reduce_sum`, `softmax` fused with channel reduces,
-`mul(x, x)` sweeps, and pad-free `conv`: 20/20 compiled locally
-and decoded — see
-[docs/results/h13-step8-macos.md](docs/results/h13-step8-macos.md).
-Transpose bits **8 and 10 are now captured** (`0x501` from
+`0x36`, and nonzero pads did not emit in those cases —
+[docs/results/h13-step7-macos.md](docs/results/h13-step7-macos.md).
+Step 8 (20/20): channel-axis `reduce_mean`/`reduce_sum`,
+`softmax` fused with channel reduces, `mul(x, x)` sweeps, and
+pad-free `conv` capture transpose bits **8 and 10** (`0x501` from
 `softmax`+reduce, `0x400` from channel reduces for all C >= 2);
 bit 9, `0x36`, and nonzero pads still never emit — ANECCompile
 rejects any nonzero `conv` pad on `h13` and `h13g`, so pad
-evidence cannot come from HWX exports. The four open items above
-stay open — compiler captures only, candidate-only pending Asahi
-proof.
+evidence cannot come from HWX exports —
+[docs/results/h13-step8-macos.md](docs/results/h13-step8-macos.md).
+The four open items above stay open — compiler captures only,
+candidate-only pending Asahi proof.
 
 **Truly needs macOS (only):** genuine ANECCompile exports / compiler
 provenance. Everything else above is self-programmable on Asahi with
