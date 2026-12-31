@@ -1427,3 +1427,11 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 depth mode): `output: 0 bad of 1152`, guards intact. Depth layout
 fix (TileDMA PlaneStride/DepthStride = plane_dma) hardware-proven
 at H=4 as well as H=2.
+
+### Depth flag 4 (bit 2), H=2 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_channel_probe.py`, H=2, step 288, patch 0x26,
+depth mode): `output: 288 bad of 576` — exactly half, guards intact.
+Src1 D broadcast does not match the expected oracle in depth mode
+at H=2 (contrast channel mode flag 4: 0 bad). No wedge.
