@@ -1479,3 +1479,19 @@ tile_height 2, tile_overlap 0, dump `.ci/h2p44.bin`):
 patches px=1,3,5,7 are zero in both rows; even patches match the
 oracle. The even/odd patch rule holds at H=2 as well as H=4:
 hardware writes only even patches for patch 0x44 (Pw=16, Ph=16).
+
+### Patch 0x09, H=2 TH=1 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=2, step 288, patch 0x09 (Pw=512,
+Ph=1), flag 0, tile_height 1, tile_overlap 0, dump `.ci/p09.bin`):
+`output: 0 bad of 288`, guards intact. A single patch row wider
+than W=144 matches the row-major oracle.
+
+### Patch 0x44 step 304, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 304, patch 0x44, flag 0,
+tile_height 4, tile_overlap 0, dump `.ci/p44s304.bin`):
+`output: 256 bad of 576`, guards intact. Same bad count as step
+288: the even/odd patch rule is stride-independent.
