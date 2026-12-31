@@ -1445,3 +1445,13 @@ Connection timed out`. Patch 0x02 wedges at H=2 TH=1 as well as
 H=4 TH=2 — patch 0x02 descriptors are fatal in this layout
 regardless of tile geometry. Recovered sudo-free by unbind/bind;
 final baseline `0 bad of 18432`. Do not retry patch 0x02.
+
+### Patch 0x02, H=2 step 304 TH=1 (2026-12-31, guarded submit, WEDGED)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=2, step 304, patch 0x02, flag 0,
+tile_height 1, tile_overlap 0): `TimeoutError: [Errno 110]
+Connection timed out`. Changing the second-source stride to 304
+does not avoid the patch 0x02 wedge. Recovered sudo-free by
+unbind/bind; final baseline `0 bad of 18432`. Patch 0x02 is
+fatal in this descriptor family (H=2/H=4, TH=1/2, steps 288/304).
