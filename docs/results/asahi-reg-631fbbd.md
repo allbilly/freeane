@@ -1455,3 +1455,17 @@ Connection timed out`. Changing the second-source stride to 304
 does not avoid the patch 0x02 wedge. Recovered sudo-free by
 unbind/bind; final baseline `0 bad of 18432`. Patch 0x02 is
 fatal in this descriptor family (H=2/H=4, TH=1/2, steps 288/304).
+
+### Patch 0x44 (Pw=16, Ph=16), H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x44, flag 0,
+tile_height 4, tile_overlap 0, dump `.ci/p44.bin`):
+`output: 256 bad of 576`, guards intact, no wedge. Offline dump
+analysis: even patches (x = 0-15, 32-47, 64-79, 96-111, 128-143)
+match the row-major oracle; odd patches (x = 16-31, 48-63, ...)
+are zero. Hardware writes only even patches for patch 0x44 —
+neither plain row-major nor patch-major prediction fits (176 bad
+of 192 present positions under the patch-major-as-DMA model).
+Patch 0x44 is a discriminating patch-major observation; the
+even/odd patch stride model needs a dedicated follow-up probe.
