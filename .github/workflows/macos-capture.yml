@@ -1,12 +1,13 @@
 name: macos-capture
 
-# Hosted macOS staging/validation only. This workflow does NOT run
-# ANECompiler: ANECompiler.framework is Apple-private and is not
-# installed on GitHub hosted runners, so MIL -> HWX compilation for
-# h13g must happen on a real/self-hosted macOS machine (see
-# hardware.yml freeane-macos). Here we stage MIL fixtures and, if
-# compiled model.hwx files are already present, run the offline
-# pair validation. No device execution, no hardware approval.
+# Hosted macOS HWX generation, following the proven ~/ane precedent
+# (atan2-sqrt.yml / ane-generation.yml, macos-14): coremltools
+# mlmodel -> freedomtan/coreml_to_ane_hwx coreml2hwx -> model.hwx
+# artifact. This compiles on GitHub hosted runners (ANE compile is
+# invoked by coreml2hwx); no self-hosted runner or hardware approval
+# is needed. MIL staging via scripts/macos_pe_capture.py is kept for
+# offline pair validation of already-compiled artifacts. No device
+# execution.
 on:
   workflow_dispatch:
     inputs:
@@ -20,25 +21,43 @@ permissions:
   contents: read
 
 jobs:
-  stage:
+  generate:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Stage MIL fixtures (no compiler)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install dependencies
+        run: pip install numpy coremltools
+      - name: Generate add mlmodel (fp16, channels 1)
         run: |
-          python3 scripts/macos_pe_capture.py stage .ci/capture --channels "${{ inputs.channels }}"
-          find .ci/capture -type f | sort
-      - name: Offline pair validation (only if compiled artifacts exist)
+          python3 - <<'PY'
+          import coremltools
+          from coremltools.models import NeuralNetwork
+          from coremltools.models import spec
+          nn = NeuralNetwork(input_shapes={"x": [1, 1, 2, 144], "y": [1, 1, 2, 144]},
+                             output_names=["z"], opset_version=13)
+          nn.add_add(name="z", input_tensors=["x", "y"], output_name="z")
+          nn.save("add.mlmodel")
+          print("wrote add.mlmodel")
+          PY
+      - name: Build coreml2hwx
         run: |
-          if find .ci/capture -name model.hwx -type f | grep -q .; then
-            python3 scripts/macos_pe_capture.py pair .ci/capture --channels "${{ inputs.channels }}"
-          else
-            echo "No compiled model.hwx present; staging only. Compile on a real macOS machine with ANECompiler, then re-run with the artifacts."
-          fi
+          git clone https://github.com/freedomtan/coreml_to_ane_hwx
+          cd coreml_to_ane_hwx
+          make
+          chmod +x ./coreml2hwx
+      - name: Convert mlmodel to HWX
+        run: ./coreml_to_ane_hwx/coreml2hwx add.mlmodel
+      - name: Stage MIL fixtures (offline pair validation input)
+        run: python3 scripts/macos_pe_capture.py stage .ci/capture --channels "${{ inputs.channels }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-capture-staged
-          path: .ci/capture/
+          name: macos-capture-hwx
+          path: |
+            /tmp/hwx_output/add/model.hwx
+            .ci/capture/
           if-no-files-found: error

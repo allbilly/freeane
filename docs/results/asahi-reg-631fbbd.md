@@ -1247,3 +1247,39 @@ Generated stride-288 pairs are hardware-proven (0x4824 signed
 proof, H=2/H=4). Only a genuine ANECCompile export pair
 (matching width, different second-source row strides) needs
 macOS; generated descriptors do not prove compiler provenance.
+
+### Patch-matched output DMA, patch 0x02 (2026-12-31, guarded submit, rejected)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_patchmatched_probe.py`, H=4, step 288, patch 0x02,
+output DMA RowStride/PlaneStride 280). Decode-validated offline
+(`scripts/asahi_patchmatched.py`). Submit completed (no wedge) but
+the output guard changed: offline dump analysis (`.ci/pm02.bin`)
+gives 556 bad of 576 against both the patch-matched (280) and the
+normal row-major (288) oracles, and hardware wrote the full 1152
+bytes of the normal DMA region. The 280-byte patch-matched output
+DMA descriptor is rejected: hardware does not honour the patch
+stride in the output DMA descriptor. Patch-major L2 layout and
+padding remain candidate-only. Device healthy after (baseline
+`0 bad of 18432`).
+
+### Tile advance, TH=3 overlap=2, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x26, flag 0,
+tile_height 3, tile_overlap 2, dump `.ci/tile3ov2.bin`):
+`output: 0 bad of 576`, guards intact. Tiles at starts 0,1,2,3
+all write their rows: `advance` hardware-proven at TH=1, 2, 3
+with overlaps 0, 1, 2. `single_tile` (144 differing) and
+`overlap_repeat_next` (288 differing) rejected. TileHeight
+`0x0028` low bits are functional across the tested grid.
+
+### Patch 0x16 + tile TH=2 ov=1, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x16, flag 0,
+tile_height 2, tile_overlap 1, dump `.ci/p16tile.bin`):
+`output: 0 bad of 576`, guards intact. Patch Ph=2 combined with
+tiled advance matches the row-major oracle. Tile advance is
+hardware-proven across TH=1/2/3, overlaps 0/1/2, patches 0x16
+and 0x26.
