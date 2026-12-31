@@ -65,6 +65,17 @@ PASS: A->C 144 differing, B->D 432). Self-programmed ways:
 - Genuine ANECCompile pair still needs the queued
   Apple-Neural-Engine `h13-compiler` artifact (macos-15/26).
 
+## Status (2026-12-31)
+
+- Patch 0x44 even/odd rule confirmed at H=2 (128 bad of 288) and
+  H=4 (256 bad of 576): odd patches zero, even patches oracle-exact.
+- Depth flag 4 at H=2: 288 bad of 576 — Src1 D broadcast does not
+  match expected in depth mode (contrast channel mode: 0 bad).
+- Apple-Neural-Engine `ci/h13-batch` run (macos-15/26) still
+  queued since 09:22 UTC; no artifacts downloaded yet.
+- Patch 0x02 fatal in this descriptor family (H=2/H=4, TH=1/2,
+  steps 288/304 all wedge); patch-matched DMA rejected.
+
 ## Order
 1. Patch 0x09 and 0x44 step-304 probes (patch/tile).
 2. PadBottom extended-0x0028 probe (padding).
