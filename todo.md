@@ -11,6 +11,18 @@ distinguishes the automatic hybrid from the optimized register run.
 The chained-head wedge was resolved. Follow the [recovery procedure](docs/ane-recovery.md)
 and check the baseline before each hardware experiment.
 
+Status update 2026-12-31 (recorded on `ci/macos-hosted`, not yet merged
+here): the self-programmed hardware variants below were executed
+baseline-gated on Asahi and recorded in
+`docs/results/asahi-reg-631fbbd.md` on that branch — patch/tile,
+broadcast, patch-limit (P3.1: `0x26` and `0x36` both `0 bad of 864`),
+cross-swaps, and transpose masks (bit 9 fetch mask, bit 10 write
+window). Compiler provenance Steps 5–8 (`docs/results/h13-step{5,6,7,8}-macos.md`
+on `ci/macos-hosted`) capture transpose bits 8/10 and the stride-288
+pair locally; bit 9, `0x36`, and nonzero pads never emit. The
+checklist below stays open here until the `ci/macos-hosted` evidence
+is merged; all fields remain candidate-only pending Asahi proof.
+
 ## Speculative decoding (deferred)
 
 Deferred: no small-LLM speculative decoder exists in the current
