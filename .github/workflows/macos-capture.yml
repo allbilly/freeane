@@ -27,22 +27,36 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: allbilly/Apple-Neural-Engine
+          ref: main
+          path: build/apple-ne
+          persist-credentials: false
       - name: Stage all MIL fixtures (channels 1, 8, 16, 32, 64 x H=2, 4)
         run: |
           for c in 1 8 16 32 64; do
             python3 scripts/macos_pe_capture.py stage .ci/capture --channels "$c"
           done
           find .ci/capture -type f | sort
-      - name: Build ANECompiler dump tool
+      - name: Build compiler bridges (Apple-Neural-Engine h13_bridge.mm + freeane h13g dump tool)
         run: |
+          xcrun clang++ -std=c++17 -fblocks -framework Foundation \
+            -F/System/Library/PrivateFrameworks -framework ANECompiler \
+            build/apple-ne/silicon/h13_bridge.mm -o .ci/ane-compile-hwx
           clang++ -std=c++17 -fobjc-arc -O2 scripts/anecompiler_hwx_dump.mm \
             -framework Foundation -framework CoreFoundation -lobjc \
             -o .ci/anecompiler_hwx_dump
-      - name: Compile all fixtures to HWX (h13g)
+      - name: Compile all fixtures to HWX (h13 via Apple-Neural-Engine bridge, h13g via freeane dump tool)
         run: |
           for c in 1 8 16 32 64; do
             for h in 2 4; do
-              .ci/anecompiler_hwx_dump ".ci/capture/c${c}-h${h}" ".ci/hwx/c${c}-h${h}" h13g
+              d=".ci/capture/c${c}-h${h}"
+              # The bridge requires weights.bin to be readable (add fixtures
+              # have no weights); provide an empty one.
+              touch "$d/weights.bin"
+              .ci/ane-compile-hwx "$d" ".ci/hwx/c${c}-h${h}-h13" h13 debug summary
+              .ci/anecompiler_hwx_dump "$d" ".ci/hwx/c${c}-h${h}-h13g" h13g
             done
           done
           find .ci/hwx -name model.hwx -type f | sort | wc -l
