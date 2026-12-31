@@ -1611,3 +1611,26 @@ y); x=1..31 are 0.0 and x>=32 remain CANARY 0xa5a5 (unwritten).
 Neither dual is identity or a clean permutation, so bit 10 is not
 proven as OutputTranspose; it truncates the fetch to one element
 per row in this layout. Bit 10 remains candidate-only.
+
+### Public-literature correction (2026-12-31)
+
+No public reference documents H13 (ZinAneTd<7u>) bit-level semantics
+for L2 output layout vs (Pw, Ph), 0x26 vs 0x36 limits, or 0x0030
+bits 8/9/10. coreml_to_ane_hwx states H13/H14/H15 L2 blocks are not
+decoded field-by-field; ane-guide Ch. 38 lists wide-input /
+non-unit-stride formulas as open. The Gemini tables are therefore
+branching candidate predictions, not confirmed specs.
+
+Local hardware evidence (distinct from public spec):
+- H2A was already tested on silicon in P2.1-P2.3 above: 0x15
+  (Pw=32) 0 bad, 0x14 (Pw=16) 128 bad identical to 0x44, 0x45
+  (Pw=32, Ph=16) 0 bad. Masked-oracle re-check gives 0 mismatches
+  on all six dumps (p15, p14, p45, p44, h2p44, h6p44). H2A is
+  locally hardware-proven on this T8103; it is still not a public
+  H13 spec, and the 64B unit aligns with TileDMA (64-byte units),
+  not L2's 16-byte banks.
+- H3B patch-major oracle is untested: no H=6 W=144 run yet.
+- Bit 10 (0x400) is NOT confirmed OutputTranspose: ZinAneTd<8u>
+  shows only Src1/Src2Transpose in byte 0x221; on H16+ out_trans
+  moved to MacCfg bit 28. P1.2 duals show truncation, not a
+  permutation. Bits 8/9/10 remain candidate-only.
