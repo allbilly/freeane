@@ -1586,3 +1586,15 @@ tile_height 1, tile_overlap 0):
 Candidate H2A (64-byte / 32-FP16 L2 patch-column granule) is
 hardware-confirmed: patch step advances max(2*Pw, 64) bytes,
 write mask emits Pw elements, odd patches zero when Pw < 32.
+
+### P1.1 full-row unique-ID decode, bit 9 flag 512 (2026-12-31, offline)
+
+Existing guarded dump `.ci/u512.bin` (H=2, W=144, step 288, patch
+0x26, Src1=0, Src2=1+x+160*y): all 288 positions decoded. Per row:
+48 identity, 96 zero, 0 permuted. Identity x are 0-7, 32-39,
+64-71, 96-103, and all of 128-143; all other x are 0.0. No value
+maps to a different (y, x), so this is not T1 (W<->H), T2 (C<->W/H),
+or a clean lane permutation; it is an 8-wide fetch mask per
+32-element granule (with the final 16-wide block fully fetched).
+Bit 9 remains candidate-only. Script: scripts/unique_id_probe.py
+(untracked until this record).
