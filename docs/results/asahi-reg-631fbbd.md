@@ -1283,3 +1283,70 @@ tile_height 2, tile_overlap 1, dump `.ci/p16tile.bin`):
 tiled advance matches the row-major oracle. Tile advance is
 hardware-proven across TH=1/2/3, overlaps 0/1/2, patches 0x16
 and 0x26.
+
+### Hosted ANECompiler compilation precedent (correction, 2026-12-31)
+
+~/Apple-Neural-Engine/.github/workflows/h13-compiler.yml and
+ane-compiler-probe.yml run on hosted macos-15/macos-26 (34 runs,
+Dec 19-20 2026, mostly successful): they link
+-F/System/Library/PrivateFrameworks -framework ANECompiler, build
+silicon/h13_bridge.mm -> build/ane-compile-hwx, compile MIL via
+mil-hwxc, and upload/download artifacts. ANECompiler.framework IS
+available on GitHub hosted runners. freeane's macos-capture.yml
+now follows this pattern with scripts/anecompiler_hwx_dump.mm
+(dlopen + ANECCompile) instead of the mlmodel-only coreml2hwx
+route. freeane.yml in that repo is self-hosted only.
+
+### Patch/tile discriminating probes, H=2/H=4 (2026-12-31, guarded submits)
+
+Python-first offline checks before any hardware submit:
+`scripts/h13_patch_tile_probe.py --selftest --predict` PASS, and
+decode-only validation (no `--submit`) of every configuration below
+via `scripts/asahi_add_probe.py`. Offline discriminating counts
+(`scripts/h13_patch_tile_probe.py`): H=2 TH=1 ov=0 separates
+`advance` from `single_tile` by 144 positions; H=4 TH=3 ov=1
+separates `advance` from both `single_tile` and
+`overlap_repeat_next` by 144 positions; H=2 TH=2 ov=1 separates
+neither rival model (diff 0) but tests a non-zero overlap encoding
+with tile_height=H. Patch 0x36 has no py>0 separation at H<=4.
+Each submit below was preceded by an explicit baseline gate
+(`FREEANE_CHAIN_SUBMIT_CONFIRM=1 build/chain_probe 1 --submit`
+-> `output: 0 bad of 18432`) and re-gated inside
+`scripts/asahi_add_probe.py` (driver check + baseline). Single
+ioctl each, `--dump` preserved.
+
+- H=2, step 288, patch 0x26, tile_height 1, tile_overlap 0,
+  dump `.ci/h2_th1_ov0.bin`:
+  `output: 0 bad of 288, inputs and outer guards intact`.
+  `advance` hardware-proven at H=2 (row 1 written, not left as
+  canary); `single_tile` rejected.
+- H=2, step 288, patch 0x26, tile_height 2, tile_overlap 1,
+  dump `.ci/h2_th2_ov1.bin`:
+  `output: 0 bad of 288, inputs and outer guards intact`.
+  Non-zero overlap encoding accepted with tile_height=H; this
+  geometry does not separate `advance` from `single_tile` or
+  `overlap_repeat_next` (both diff 0).
+- H=4, step 288, patch 0x26, tile_height 3, tile_overlap 1,
+  dump `.ci/th3ov1.bin`:
+  `output: 0 bad of 576, inputs and outer guards intact`.
+  Tiles at starts 0 and 2 both write their rows; `advance`
+  hardware-proven at TH=3 ov=1, rejecting `single_tile`
+  (row 3) and `overlap_repeat_next` (row 2 from row 3).
+- H=4, step 288, patch 0x36, tile_height 2, tile_overlap 1,
+  dump `.ci/p36_th2_ov1.bin`:
+  `output: 0 bad of 576, inputs and outer guards intact`.
+  Tile advance matches the row-major oracle with Ph=8 (0x36),
+  extending the 0x16 TH=2 ov=1 result. 0x26 vs 0x36 remain
+  indistinguishable at H<=4 (py never >0).
+- H=4, step 288, patch 0x02, tile_height 2, tile_overlap 0,
+  dump `.ci/p02_th2.bin` (attempted last): baseline gate passed
+  (`output: 0 bad of 18432`), then the single submit wedged:
+  `TimeoutError: [Errno 110] Connection timed out` at the ioctl;
+  no dump was written. Recovered sudo-free by platform
+  unbind/bind (`echo 26bc04000.ane > .../ane/unbind`, then
+  `.../ane/bind`); final baseline gate:
+  `submit: 0.091 ms, output: 0 bad of 18432`. Patch 0x02 with
+  tile_height 2 is therefore rejected/wedging in this layout;
+  do not retry patch 0x02. Patch-major L2 layout, the
+  0x26 vs 0x36 limit, and H16+ padding fields remain
+  candidate-only.

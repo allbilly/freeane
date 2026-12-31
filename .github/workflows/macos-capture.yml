@@ -1,20 +1,18 @@
 name: macos-capture
 
-# Hosted macOS MIL -> HWX compilation, following the proven
-# ~/Apple-Neural-Engine h13-compiler.yml pattern (macos-15/26):
-# ANECompiler.framework is present on GitHub hosted runners, so
-# scripts/anecompiler_hwx_dump.mm (dlopen + ANECCompile) builds and
-# compiles staged MIL fixtures to model.hwx artifacts. No
-# self-hosted runner or hardware approval is needed. No device
-# execution.
+# One batch of genuine ANECCompile exports on hosted macos-15, for
+# every open todo that needs compiler provenance:
+#   compiler cross-swaps: H=2/H=4 pair, matching width, different
+#     second-source row strides (L2 0x4824)
+#   broadcast/transpose (0x0030): multi-channel captures C=8/16/32/64
+#   two-source patch limit (0x26 vs 0x36): compiler patch choice
+#   patch/tile geometry (0x002c/0x0028): compiler words per geometry
+# Following ~/Apple-Neural-Engine h13-compiler.yml: ANECompiler.framework
+# is present on hosted runners, so scripts/anecompiler_hwx_dump.mm
+# (dlopen + ANECCompile) compiles staged MIL fixtures to model.hwx.
+# No self-hosted runner, no hardware approval, no device execution.
 on:
   workflow_dispatch:
-    inputs:
-      channels:
-        description: Channel count for staged MIL fixtures
-        type: choice
-        options: [1, 8, 16, 32, 64]
-        default: 1
 
 permissions:
   contents: read
@@ -29,21 +27,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Stage MIL fixtures
-        run: python3 scripts/macos_pe_capture.py stage .ci/capture --channels "${{ inputs.channels }}"
+      - name: Stage all MIL fixtures (channels 1, 8, 16, 32, 64 x H=2, 4)
+        run: |
+          for c in 1 8 16 32 64; do
+            python3 scripts/macos_pe_capture.py stage .ci/capture --channels "$c"
+          done
+          find .ci/capture -type f | sort
       - name: Build ANECompiler dump tool
         run: |
           clang++ -std=c++17 -fobjc-arc -O2 scripts/anecompiler_hwx_dump.mm \
             -framework Foundation -framework CoreFoundation -lobjc \
             -o .ci/anecompiler_hwx_dump
-      - name: Compile staged fixtures to HWX (h13g)
+      - name: Compile all fixtures to HWX (h13g)
         run: |
-          for d in .ci/capture/c${{ inputs.channels }}-h2 .ci/capture/c${{ inputs.channels }}-h4; do
-            .ci/anecompiler_hwx_dump "$d" ".ci/hwx/$(basename "$d")" h13g
+          for c in 1 8 16 32 64; do
+            for h in 2 4; do
+              .ci/anecompiler_hwx_dump ".ci/capture/c${c}-h${h}" ".ci/hwx/c${c}-h${h}" h13g
+            done
           done
-          find .ci/hwx -name model.hwx -type f | sort
+          find .ci/hwx -name model.hwx -type f | sort | wc -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-capture-hwx
-          path: .ci/hwx/
+          name: macos-capture-hwx-batch
+          path: |
+            .ci/hwx/
+            .ci/capture/
           if-no-files-found: error
