@@ -1525,3 +1525,14 @@ patch 0x36 `0 bad of 384`; dumps `.ci/h6_026_t2.bin` and
 `.ci/h6_036_t2.bin` are byte-identical. Tile boundaries do not
 distinguish 0x26 from 0x36 at H=6 either; the patch limit remains
 candidate-only (needs compiler provenance).
+
+### Cross-swap + tile probes (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` + driver check first, one single
+ioctl each (`scripts/asahi_add_probe.py`, patch 0x26):
+- H=4, step -288, tile_height 2, tile_overlap 1:
+  `output: 0 bad of 576`, guards intact. Signed stride + tile
+  advance combine without error.
+- H=2, step 304, tile_height 2, tile_overlap 1:
+  `output: 0 bad of 288`, guards intact. Step 304 cross-swap
+  hardware-proven at H=2 as well as H=4.
