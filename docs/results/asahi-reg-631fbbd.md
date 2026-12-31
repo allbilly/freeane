@@ -1670,3 +1670,12 @@ decoder wraps for y=3, values up to 624). No y-dependent shift:
 the subagent B9-A/B9-B shift models are rejected. Bit 9 is an
 8-wide fetch mask per 32-element granule, H-independent.
 Candidate-only.
+
+### P1.2 at H=4, flag 1024 (2026-12-31, guarded submit)
+
+Baseline gate first, single ioctl, dump `.ci/u1024_h4_src2.bin`.
+All 4 rows identical pattern: only x=0 written, value
+1+32+160*y (source x=32, same y); x=1..31 zero; x>=32 CANARY.
+Shrinking-window (32,16,0,0) and global-48-budget models are
+rejected; the write window is 32 slots/row at H=2 and H=4 alike.
+Bit 10 remains candidate-only.
