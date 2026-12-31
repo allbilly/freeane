@@ -1412,3 +1412,10 @@ channel mode): `output: 288 bad of 576` — exactly half, plane 1
 wrong, guards intact. Same freeze pattern as the H=4 flag 8 run
 (plane 0 matches expected/control; Src1 frozen for planes >0).
 Bit 3 freeze model confirmed at H=2 as well as H=4. No wedge.
+
+### Channel flag 4 (bit 2), H=2 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_channel_probe.py`, H=2, step 288, patch 0x26,
+channel mode): `output: 0 bad of 576`, guards intact. Src1 D
+broadcast matches the expected oracle at H=2 as well as H=4.
