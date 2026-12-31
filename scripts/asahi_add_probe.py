@@ -105,7 +105,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--height", type=int, choices=(2, 4, 8), required=True)
     p.add_argument("--step", type=int, choices=(-288, 288, 304), required=True)
-    p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x02, 0x16, 0x26, 0x36, 0x44, 0x09), required=True)
+    p.add_argument("--patch", type=lambda s: int(s, 0), choices=(0x02, 0x16, 0x26, 0x36, 0x44, 0x09, 0x15, 0x14, 0x45), required=True)
     p.add_argument("--flag", type=int, choices=(0, 1, 4, 8, 16, 64, 128, 256, 512, 1024), default=0)
     p.add_argument("--tile-height", type=int, default=None)
     p.add_argument("--tile-overlap", type=int, default=0)

@@ -1572,3 +1572,17 @@ are zero; 31 are Src2-only; 158 are permuted values (e.g. x=65→79,
 x=68→65). Consistent with a transposed L2 read, not a plain
 broadcast failure. Bit 9 remains candidate-only pending P1.1
 unique-ID probe.
+
+### Patch probes P2.1-P2.3 (2026-12-31, guarded submits, H=2 TH=1)
+
+Baseline gate `0 bad of 18432` + driver check first, one single
+ioctl each (`scripts/asahi_add_probe.py`, H=2, step 288, flag 0,
+tile_height 1, tile_overlap 0):
+- P2.1 patch 0x15 (Pw=32, Ph=2): `0 bad of 288` — no gap.
+- P2.2 patch 0x14 (Pw=16, Ph=2): `128 bad of 288` — identical
+  odd-patch zeros to 0x44; Pw=16 is the sole cause.
+- P2.3 patch 0x45 (Pw=32, Ph=16): `0 bad of 288` — Ph=16 > H
+  is benign once Pw >= 32.
+Candidate H2A (64-byte / 32-FP16 L2 patch-column granule) is
+hardware-confirmed: patch step advances max(2*Pw, 64) bytes,
+write mask emits Pw elements, odd patches zero when Pw < 32.

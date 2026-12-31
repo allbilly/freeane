@@ -13,7 +13,7 @@ CANARY = 0xa5
 
 def descriptor(height, second_step, patch, flag=0, tile_height=None, tile_overlap=0):
     """Synthetic, single-channel FP16 layout. Steps are in bytes."""
-    if height not in (2, 4, 8) or second_step not in (-288, 288, 304) or patch not in (0x02, 0x16, 0x26, 0x36, 0x44, 0x09) or flag not in (0, 1, 4, 8, 16, 64, 128, 256, 512, 1024):
+    if height not in (2, 4, 8) or second_step not in (-288, 288, 304) or patch not in (0x02, 0x16, 0x26, 0x36, 0x44, 0x09, 0x15, 0x14, 0x45) or flag not in (0, 1, 4, 8, 16, 64, 128, 256, 512, 1024):
         raise ValueError("unsupported geometry")
     if tile_height is None:
         tile_height = height
