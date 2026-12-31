@@ -1,12 +1,11 @@
 name: macos-capture
 
-# Hosted macOS HWX generation, following the proven ~/ane precedent
-# (atan2-sqrt.yml / ane-generation.yml, macos-14): coremltools
-# mlmodel -> freedomtan/coreml_to_ane_hwx coreml2hwx -> model.hwx
-# artifact. This compiles on GitHub hosted runners (ANE compile is
-# invoked by coreml2hwx); no self-hosted runner or hardware approval
-# is needed. MIL staging via scripts/macos_pe_capture.py is kept for
-# offline pair validation of already-compiled artifacts. No device
+# Hosted macOS MIL -> HWX compilation, following the proven
+# ~/Apple-Neural-Engine h13-compiler.yml pattern (macos-15/26):
+# ANECompiler.framework is present on GitHub hosted runners, so
+# scripts/anecompiler_hwx_dump.mm (dlopen + ANECCompile) builds and
+# compiles staged MIL fixtures to model.hwx artifacts. No
+# self-hosted runner or hardware approval is needed. No device
 # execution.
 on:
   workflow_dispatch:
@@ -21,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  generate:
+  compile:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,35 +28,22 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
-      - name: Install dependencies
-        run: pip install numpy coremltools
-      - name: Generate add mlmodel (fp16, channels 1)
-        run: |
-          python3 - <<'PY'
-          import coremltools
-          from coremltools.models import NeuralNetwork
-          from coremltools.models import spec
-          nn = NeuralNetwork(input_shapes={"x": [1, 1, 2, 144], "y": [1, 1, 2, 144]},
-                             output_names=["z"], opset_version=13)
-          nn.add_add(name="z", input_tensors=["x", "y"], output_name="z")
-          nn.save("add.mlmodel")
-          print("wrote add.mlmodel")
-          PY
-      - name: Build coreml2hwx
-        run: |
-          git clone https://github.com/freedomtan/coreml_to_ane_hwx
-          cd coreml_to_ane_hwx
-          make
-          chmod +x ./coreml2hwx
-      - name: Convert mlmodel to HWX
-        run: ./coreml_to_ane_hwx/coreml2hwx add.mlmodel
-      - name: Stage MIL fixtures (offline pair validation input)
+          python-version: "3.11"
+      - name: Stage MIL fixtures
         run: python3 scripts/macos_pe_capture.py stage .ci/capture --channels "${{ inputs.channels }}"
+      - name: Build ANECompiler dump tool
+        run: |
+          clang++ -std=c++17 -fobjc-arc -O2 scripts/anecompiler_hwx_dump.mm \
+            -framework Foundation -framework CoreFoundation -lobjc \
+            -o .ci/anecompiler_hwx_dump
+      - name: Compile staged fixtures to HWX (h13g)
+        run: |
+          for d in .ci/capture/c${{ inputs.channels }}-h2 .ci/capture/c${{ inputs.channels }}-h4; do
+            .ci/anecompiler_hwx_dump "$d" ".ci/hwx/$(basename "$d")" h13g
+          done
+          find .ci/hwx -name model.hwx -type f | sort
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-capture-hwx
-          path: |
-            /tmp/hwx_output/add/model.hwx
-            .ci/capture/
+          path: .ci/hwx/
           if-no-files-found: error
