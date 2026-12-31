@@ -1392,3 +1392,14 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 tile_height 1, tile_overlap 0, dump `.ci/h2p16.bin`):
 `output: 0 bad of 288`, guards intact. Tile advance hardware-proven
 at H=2 with Ph=2 (0x16).
+
+### Channel flags 64 and 128 (bits 6, 7), H=4 (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+each (`scripts/asahi_channel_probe.py`, H=4, step 288, patch 0x26,
+channel mode, stride plane):
+- flag 64 (bit 6, Src2 D): `output: 0 bad of 1152`, guards intact.
+- flag 128 (bit 7, Src2 C): `output: 0 bad of 1152`, guards intact.
+Both match the expected oracle in this layout. Bits 6 and 7 are
+hardware-consistent with expected in channel mode (size-1 axes in
+this layout, not discriminating). Bits 8/9/10 remain candidate-only.
