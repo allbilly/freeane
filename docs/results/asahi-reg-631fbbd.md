@@ -1536,3 +1536,19 @@ ioctl each (`scripts/asahi_add_probe.py`, patch 0x26):
 - H=2, step 304, tile_height 2, tile_overlap 1:
   `output: 0 bad of 288`, guards intact. Step 304 cross-swap
   hardware-proven at H=2 as well as H=4.
+
+### H=6 TH=3 patch-limit probes (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` + driver check first, one single
+ioctl each (`scripts/h13_patch_h6_probe.py`, H=6 W=64, step 288,
+tile_height 3, tile_overlap 1): patch 0x26 `0 bad of 384` and
+patch 0x36 `0 bad of 384`; dumps byte-identical. TH=3 tile
+boundaries also do not distinguish 0x26 from 0x36.
+
+### Signed -288 TH=3, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step -288, patch 0x26,
+tile_height 3, tile_overlap 1, dump `.ci/m288_t3ov1.bin`):
+`output: 0 bad of 576`, guards intact. Signed stride + tile
+advance combine at TH=3 as well as TH=2.
