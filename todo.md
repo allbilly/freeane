@@ -124,8 +124,19 @@ pairs: 17/17 compiled locally and decoded — see
 The stride-288 compiler pair **is** captured (width 144: full
 second source 288 bytes vs broadcast 16 bytes); transpose bits,
 `0x36`, and nonzero pads still never emit (five `conv` forms
-rejected). The four open items above stay open — cross-swap
-evidence only, candidate-only pending Asahi proof.
+rejected). **Step 8** (`~/Apple-Neural-Engine` `ci/h13-batch`
+local commit `c8dd3d8`, ahead 4, unpushed) adds channel-axis
+`reduce_mean`/`reduce_sum`, `softmax` fused with channel reduces,
+`mul(x, x)` sweeps, and pad-free `conv`: 20/20 compiled locally
+and decoded — see
+[docs/results/h13-step8-macos.md](docs/results/h13-step8-macos.md).
+Transpose bits **8 and 10 are now captured** (`0x501` from
+`softmax`+reduce, `0x400` from channel reduces for all C >= 2);
+bit 9, `0x36`, and nonzero pads still never emit — ANECCompile
+rejects any nonzero `conv` pad on `h13` and `h13g`, so pad
+evidence cannot come from HWX exports. The four open items above
+stay open — compiler captures only, candidate-only pending Asahi
+proof.
 
 **Truly needs macOS (only):** genuine ANECCompile exports / compiler
 provenance. Everything else above is self-programmable on Asahi with
