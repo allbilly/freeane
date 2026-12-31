@@ -1435,3 +1435,13 @@ Baseline gate `0 bad of 18432` + driver check first, single ioctl
 depth mode): `output: 288 bad of 576` — exactly half, guards intact.
 Src1 D broadcast does not match the expected oracle in depth mode
 at H=2 (contrast channel mode flag 4: 0 bad). No wedge.
+
+### Patch 0x02, H=2 TH=1 (2026-12-31, guarded submit, WEDGED)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=2, step 288, patch 0x02, flag 0,
+tile_height 1, tile_overlap 0): `TimeoutError: [Errno 110]
+Connection timed out`. Patch 0x02 wedges at H=2 TH=1 as well as
+H=4 TH=2 — patch 0x02 descriptors are fatal in this layout
+regardless of tile geometry. Recovered sudo-free by unbind/bind;
+final baseline `0 bad of 18432`. Do not retry patch 0x02.
