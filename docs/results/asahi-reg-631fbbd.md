@@ -1505,3 +1505,13 @@ timed out`. The H16 pad field is fatal in this descriptor family
 (PadTop=1 faulted ENOSPC before; PadBottom=1 wedges now).
 Recovered sudo-free by unbind/bind; final baseline `0 bad of
 18432`. Padding fields stay decode-only; do not retry.
+
+### Aligned transposed, H=2 step 304 (2026-12-31, guarded submits, WEDGED)
+
+Baseline gate `0 bad of 18432` + driver check first, one single
+ioctl each (`scripts/asahi_transpose_aligned_probe.py`, H=2,
+step 304, patch 0x26): Src1 and Src2 both `TimeoutError: [Errno
+110] Connection timed out`. Transposed DMA-plane descriptors are
+fatal at H=2 step 304 as well as H=4 steps 288/304. Recovered
+sudo-free by unbind/bind after each; final baseline `0 bad of
+18432`. Do not retry transposed DMA-plane descriptors.
