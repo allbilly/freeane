@@ -1634,3 +1634,19 @@ Local hardware evidence (distinct from public spec):
   shows only Src1/Src2Transpose in byte 0x221; on H16+ out_trans
   moved to MacCfg bit 28. P1.2 duals show truncation, not a
   permutation. Bits 8/9/10 remain candidate-only.
+
+### P3.1 H=6 W=144 patch limit (2026-12-31, guarded submits)
+
+Baseline gate `0 bad of 18432` first, one single ioctl each
+(`scripts/h13_patch_h6_w144_probe.py`, step 288, overlap 0,
+row-major oracle; selftest PASS before hardware):
+- TH=3 patch 0x26: `output: 0 bad of 864`
+- TH=3 patch 0x36: `output: 0 bad of 864`
+- TH=6 patch 0x26: `output: 0 bad of 864`
+- TH=6 patch 0x36: `output: 0 bad of 864`
+All guards intact. H3A (TH <= Ph hardware cap) rejected: TH=6
+0x26 would have dropped rows y=4,5 (288 bad). H3B (patch-major
+L2) rejected: row-major would have been 704/720 bad. H3C
+(compiler choice, no hardware Ph cap at H=6) is consistent.
+Whether ANECCompile prefers 0x26 or 0x36 still needs compiler
+provenance.
