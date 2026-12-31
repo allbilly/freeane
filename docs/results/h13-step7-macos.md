@@ -60,3 +60,16 @@ proof. The four open compiler-provenance items in `todo.md` stay
 open; this run closes the *compiler-pair existence* gap for the
 stride-288 item (evidence only) and adds a negative result for
 transpose-bit and `0x36` emission.
+
+## Conv follow-up (2026-12-31)
+
+Additional `conv` attempts using the exact `whisper_mil.inc` form
+(separate `const` statements, `pad_type` `"custom"`,
+`pad = [0, 0, 1, 1]`, `strides`/`dilations`/`groups`, weight via
+`BLOBFILE` and via literal) all returned `InvalidMILProgram` from
+the bridge, as did variants dropping `dilations`/`groups` and an
+inline `pad_type`. The already-dumped Whisper staged HWX decode
+also shows `pad_top`/`pad_bottom` = 0 in all 1672 tasks, including
+the `conv1`/`conv2` segments. Nonzero-pad evidence therefore
+still requires a valid `conv` MIL source (e.g. coremltools-generated
+MIL) or stays decode-only/candidate-only.
