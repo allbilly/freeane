@@ -1403,3 +1403,12 @@ channel mode, stride plane):
 Both match the expected oracle in this layout. Bits 6 and 7 are
 hardware-consistent with expected in channel mode (size-1 axes in
 this layout, not discriminating). Bits 8/9/10 remain candidate-only.
+
+### Channel flag 8 (bit 3), H=2 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_channel_probe.py`, H=2, step 288, patch 0x26,
+channel mode): `output: 288 bad of 576` — exactly half, plane 1
+wrong, guards intact. Same freeze pattern as the H=4 flag 8 run
+(plane 0 matches expected/control; Src1 frozen for planes >0).
+Bit 3 freeze model confirmed at H=2 as well as H=4. No wedge.
