@@ -65,22 +65,29 @@ PASS: A->C 144 differing, B->D 432). Self-programmed ways:
 - Genuine ANECCompile pair still needs the queued
   Apple-Neural-Engine `h13-compiler` artifact (macos-15/26).
 
-## Status (2026-12-31)
+## Status (2026-12-31) — all self-programming tasks done
 
-- Patch 0x44 even/odd rule confirmed at H=2 (128 bad of 288) and
-  H=4 (256 bad of 576): odd patches zero, even patches oracle-exact.
-- Depth flag 4 at H=2: 288 bad of 576 — Src1 D broadcast does not
-  match expected in depth mode (contrast channel mode: 0 bad).
-- Apple-Neural-Engine `ci/h13-batch` run (macos-15/26) still
-  queued since 09:22 UTC; no artifacts downloaded yet.
+Executed and recorded in `docs/results/asahi-reg-631fbbd.md`:
+- Patch 0x09 H=2 TH=1: `0 bad of 288`. Patch 0x44 step 304 H=4:
+  same 256 bad (even/odd rule stride-independent). Patch 0x44
+  even/odd rule confirmed at H=2 (128 bad of 288), H=4 (256 bad
+  of 576), and H=6 W=64 (192 bad of 384): odd patches zero,
+  even patches oracle-exact.
+- PadBottom=1: wedged (`err=-110`); padding stays decode-only.
+- H=2 aligned transposed step 304, Src1 and Src2: both wedged.
+  Transposed DMA-plane descriptors are fatal in every layout tried.
+- H=6 tile patch-limit TH=2 and TH=3: `0 bad of 384` both patches,
+  dumps byte-identical — tile does not distinguish 0x26/0x36.
+- Cross-swap + tile: signed -288 TH=2/TH=3 and step 304 H=2:
+  all `0 bad`.
+- Depth flag 4 at H=2: 288 bad of 576 (Src1 D ≠ expected in
+  depth mode; contrast channel mode: 0 bad).
 - Patch 0x02 fatal in this descriptor family (H=2/H=4, TH=1/2,
   steps 288/304 all wedge); patch-matched DMA rejected.
 
-## Order
-1. Patch 0x09 and 0x44 step-304 probes (patch/tile).
-2. PadBottom extended-0x0028 probe (padding).
-3. H=2 aligned transposed step-304 attempts (bits 8/9), one each.
-4. H=6 tile patch-limit probes.
-5. Cross-swap + tile probes.
-6. Download `h13-compiler` artifact when queued jobs complete;
-   decode-validate with `scripts/h13_common_decode.py`.
+Remaining: download the Apple-Neural-Engine `ci/h13-batch`
+`h13-compiler` artifact when the queued macos-15/26 jobs complete
+(still queued since 09:22 UTC); decode-validate with
+`scripts/h13_common_decode.py`. No further self-programmed
+variants are planned — the 4 todos stay open pending that
+compiler provenance and independent captures.
