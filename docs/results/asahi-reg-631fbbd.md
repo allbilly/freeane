@@ -1469,3 +1469,13 @@ neither plain row-major nor patch-major prediction fits (176 bad
 of 192 present positions under the patch-major-as-DMA model).
 Patch 0x44 is a discriminating patch-major observation; the
 even/odd patch stride model needs a dedicated follow-up probe.
+
+### Patch 0x44, H=2 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=2, step 288, patch 0x44, flag 0,
+tile_height 2, tile_overlap 0, dump `.ci/h2p44.bin`):
+`output: 128 bad of 288`, guards intact. Offline analysis: odd
+patches px=1,3,5,7 are zero in both rows; even patches match the
+oracle. The even/odd patch rule holds at H=2 as well as H=4:
+hardware writes only even patches for patch 0x44 (Pw=16, Ph=16).
