@@ -1359,3 +1359,12 @@ tile_height 3, tile_overlap 2, dump `.ci/p16th3ov2.bin`):
 `output: 0 bad of 576`, guards intact. Tile advance hardware-proven
 at TH=3 ov=2 with Ph=2 (0x16), extending the TH=3 ov=1 (0x26)
 and TH=2 ov=1 (0x16/0x36) results.
+
+### Patch 0x36 + tile TH=3 ov=2, H=4 (2026-12-31, guarded submit)
+
+Baseline gate `0 bad of 18432` + driver check first, single ioctl
+(`scripts/asahi_add_probe.py`, H=4, step 288, patch 0x36, flag 0,
+tile_height 3, tile_overlap 2, dump `.ci/p36th3ov2.bin`):
+`output: 0 bad of 576`, guards intact. Tile advance hardware-proven
+at TH=3 ov=2 with Ph=8 (0x36). Tile advance grid now covers
+TH=1/2/3, overlaps 0/1/2, patches 0x16/0x26/0x36, H=2 and H=4.
