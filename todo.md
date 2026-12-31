@@ -108,9 +108,17 @@ cancelled, drift failed). A local macOS run compiled **17/17** and
 decoded every HWX — see
 [docs/results/h13-step5-macos.md](docs/results/h13-step5-macos.md).
 Result: matmul transposes emit `0x0030 = 0` and the exp sweep emits
-`0x002c = 0` everywhere, so the four open items above stay open;
-discriminating cases need PE-heavy MIL (softmax/GELU two-source
-graphs). Decoded fields remain candidate-only pending Asahi proof.
+`0x002c = 0` everywhere. **Step 6** (`~/Apple-Neural-Engine`
+`ci/h13-batch` local commit `95cbe14`, ahead 2, unpushed) adds
+PE-heavy two-source MIL (staged softmax/layernorm, explicit
+`add(x, y)`, `add` fused with GELU): 14/14 compiled locally and
+decoded — see
+[docs/results/h13-step6-macos.md](docs/results/h13-step6-macos.md).
+PE-heavy graphs emit `0x002c` (including `0x26`) and `0x0030 = 0x10`
+(Src2 W broadcast), but no transpose bits, no `0x36`, no stride-288
+pair, and no nonzero pads. The four open items above stay open,
+narrowed by genuine ANECCompile captures. Decoded fields remain
+candidate-only pending Asahi proof.
 
 **Truly needs macOS (only):** genuine ANECCompile exports / compiler
 provenance. Everything else above is self-programmable on Asahi with
