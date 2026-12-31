@@ -15,11 +15,6 @@ candidate-only pending Asahi hardware proof, unwritten bits `0`.
 
 ## Open
 
-- [ ] **Push and validate hosted artifacts.** `ci/h13-batch`
-  (Steps 5–8) and this branch are unpushed — the user must push
-  (no credentials in this session). Then download the hosted
-  `h13-compiler` artifacts and decode-validate with
-  `scripts/decode_hwx_all.py` / `scripts/h13_common_decode.py`.
 - [ ] **Asahi hardware proof.** Authorized sudo access required.
   Run the baseline gate first, then single guarded mutations for:
   padding fields (decode-only; ANECCompile rejects nonzero `conv`
